@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { restaurantDetailQuery } from '../../validators/discovery.validators.js';
 import { HOURS_SERVICES } from '../../models/hours.js';
 import { RESTAURANT_STATUSES } from '../../models/merchants.js';
 import {
@@ -275,6 +276,26 @@ registry.registerPath({
 
 // ---------- Public paths ----------
 
+const eta = { etaMin: z.number().int().nullable(), etaMax: z.number().int().nullable() };
+const EligibilitySchema = registry.register(
+  'RestaurantEligibility',
+  z.object({
+    delivery: z.object({
+      ok: z.boolean(),
+      reason: z.enum(['DELIVERY_DISABLED', 'OUT_OF_AREA']).nullable(),
+      deliveryFeeOre: z.number().int().nullable(),
+      minOrderOre: z.number().int().nullable(),
+      ...eta,
+    }),
+    pickup: z.object({
+      ok: z.boolean(),
+      reason: z.enum(['PICKUP_DISABLED']).nullable(),
+      distanceM: z.number().int().nullable(),
+      ...eta,
+    }),
+  }),
+);
+
 registry.registerPath({
   method: 'get',
   path: '/api/v1/restaurants/{slug}',
@@ -282,9 +303,16 @@ registry.registerPath({
   summary: 'Restaurant page: profile, hours and computed status (Europe/Copenhagen)',
   description:
     'Live and paused restaurants only; drafts and suspended restaurants are 404. ' +
-    'Cache-Control: public, max-age=5.',
-  request: { params: z.object({ slug: z.string() }) },
-  responses: { 200: { description: 'Restaurant', ...json(PublicRestaurantSchema) }, ...notFound },
+    'Cache-Control: public, max-age=5. With `lat` and `lng` (F11) the answer adds `eligibility` ' +
+    'for that point and is `private, no-store`; the query is not logged.',
+  request: { params: z.object({ slug: z.string() }), query: restaurantDetailQuery },
+  responses: {
+    200: {
+      description: 'Restaurant',
+      ...json(PublicRestaurantSchema.extend({ eligibility: EligibilitySchema.optional() })),
+    },
+    ...notFound,
+  },
 });
 
 registry.registerPath({

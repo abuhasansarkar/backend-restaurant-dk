@@ -1,0 +1,79 @@
+import type { DiscoveryCard, Eligibility, SearchResult } from '../services/discovery.service.js';
+import { encodeCursor } from '../validators/discovery.validators.js';
+import { imageOf, type PublicUrl } from './media.view.js';
+
+const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
+
+/** One restaurant in a list: what a card needs, nothing internal (no merchant id, no zone ids). */
+export function cardView(c: DiscoveryCard, url: PublicUrl) {
+  const r = c.restaurant;
+  return {
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    logo: imageOf(c.logo, url),
+    cover: imageOf(c.cover, url),
+    cuisines: c.cuisines,
+    distanceM: c.distanceM,
+    status: {
+      /** Taking orders now for the requested mode. */
+      open: c.service?.acceptingOrders === true,
+      closesAt: iso(c.service?.closesAt),
+      nextOpenAt: iso(c.service?.nextOpenAt),
+    },
+    mode: c.mode,
+    modes: c.modes,
+    deliveryFeeOre: c.zone?.deliveryFeeOre ?? null,
+    minOrderOre: c.zone?.minOrderOre ?? null,
+    etaMin: c.etaMin,
+    etaMax: c.etaMax,
+    badges: c.zone?.deliveryFeeOre === 0 ? ['free_delivery'] : [],
+  };
+}
+
+export const discoveryListView = (
+  r: {
+    items: DiscoveryCard[];
+    total: number;
+    nextOffset: number | null;
+    suggestPickup: boolean;
+  },
+  url: PublicUrl,
+) => ({
+  items: r.items.map((c) => cardView(c, url)),
+  total: r.total,
+  nextCursor: r.nextOffset === null ? null : encodeCursor(r.nextOffset),
+  suggestPickup: r.suggestPickup,
+});
+
+export const searchView = (r: SearchResult, url: PublicUrl) => ({
+  items: r.items.map((i) => ({
+    restaurant: cardView(i.card, url),
+    matchedOn: i.matchedOn,
+    dishes: i.dishes.map((d) => ({
+      id: d.id,
+      nameDa: d.nameDa,
+      nameEn: d.nameEn,
+      basePriceOre: d.basePriceOre,
+    })),
+  })),
+  total: r.total,
+});
+
+export const eligibilityView = (e: Eligibility) => ({
+  delivery: {
+    ok: e.delivery.ok,
+    reason: e.delivery.reason,
+    deliveryFeeOre: e.delivery.zone?.deliveryFeeOre ?? null,
+    minOrderOre: e.delivery.zone?.minOrderOre ?? null,
+    etaMin: e.delivery.etaMin,
+    etaMax: e.delivery.etaMax,
+  },
+  pickup: {
+    ok: e.pickup.ok,
+    reason: e.pickup.reason,
+    distanceM: e.pickup.distanceM,
+    etaMin: e.pickup.etaMin,
+    etaMax: e.pickup.etaMax,
+  },
+});

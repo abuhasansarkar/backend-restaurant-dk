@@ -346,6 +346,17 @@ const QUERY_EXAMPLES: Record<string, string> = {
   'GET /api/v1/addresses/reverse lat': '56.1552',
   'GET /api/v1/addresses/reverse lng': '10.208',
   'GET /api/v1/addresses/reverse accuracy': '25',
+  // Vesterbrogade 10 (the demo customer's home): inside Demo Pizzeria's 3 km zone
+  'GET /api/v1/restaurants lat': '55.6731',
+  'GET /api/v1/restaurants lng': '12.5615',
+  'GET /api/v1/restaurants q': 'pizza',
+  'GET /api/v1/restaurants cuisine': 'pizza,burger',
+  'GET /api/v1/restaurants maxMinOrder': '15000',
+  'GET /api/v1/search lat': '55.6731',
+  'GET /api/v1/search lng': '12.5615',
+  'GET /api/v1/search q': 'margherita',
+  'GET /api/v1/restaurants/{slug} lat': '55.6731',
+  'GET /api/v1/restaurants/{slug} lng': '12.5615',
   // Vesterbrogade 10: inside the demo 3 km zone
   'GET /api/v1/restaurants/{slug}/delivery lat': '55.6731',
   'GET /api/v1/restaurants/{slug}/delivery lng': '12.5615',

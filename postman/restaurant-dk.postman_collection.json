@@ -850,11 +850,25 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/restaurants/{{slug}}",
+              "raw": "{{baseUrl}}/api/v1/restaurants/{{slug}}?",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "restaurants", "{{slug}}"]
+              "path": ["api", "v1", "restaurants", "{{slug}}"],
+              "query": [
+                {
+                  "key": "lat",
+                  "value": "55.6731",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "lng",
+                  "value": "12.5615",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
             },
-            "description": "Live and paused restaurants only; drafts and suspended restaurants are 404. Cache-Control: public, max-age=5."
+            "description": "Live and paused restaurants only; drafts and suspended restaurants are 404. Cache-Control: public, max-age=5. With `lat` and `lng` (F11) the answer adds `eligibility` for that point and is `private, no-store`; the query is not logged."
           }
         },
         {
@@ -921,6 +935,120 @@
               ]
             },
             "description": "Cache-Control: public, max-age=60. Live and paused restaurants only. The query is not logged."
+          }
+        },
+        {
+          "name": "Restaurants for an address: delivering to it, or with pickup nearby",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/restaurants?lat=55.6731&lng=12.5615",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "restaurants"],
+              "query": [
+                {
+                  "key": "lat",
+                  "value": "55.6731",
+                  "disabled": false,
+                  "description": "required"
+                },
+                {
+                  "key": "lng",
+                  "value": "12.5615",
+                  "disabled": false,
+                  "description": "required"
+                },
+                {
+                  "key": "mode",
+                  "value": "delivery",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "cuisine",
+                  "value": "pizza,burger",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "openNow",
+                  "value": "false",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "freeDelivery",
+                  "value": "false",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "maxMinOrder",
+                  "value": "15000",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "q",
+                  "value": "pizza",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "sort",
+                  "value": "recommended",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Delivery: an active zone covers the point (F10). Pickup: within 8 km.\n\nOnly live restaurants of verified merchants; a busy-paused restaurant is left out at once.\n\n20 per page; pass `nextCursor` as `cursor`. `q` matches the name, a cuisine or an orderable dish.\n\nRanking (published per the EU P2B Regulation): restaurants taking orders now come first, closed ones after (soonest opening first). Within each group: `recommended` = ETA, then distance; `distance`; `eta`; `delivery_fee` = fee, then ETA. Ties: name. No paid placement. Delivery ETA = current prep time + zone extra minutes + distance at 15 km/h, rounded up to 5 minutes, shown as a 10-minute range; pickup ETA = prep time.\n\nNot cached (Cache-Control: private, no-store); 60 requests per minute per IP; the query is not logged."
+          }
+        },
+        {
+          "name": "Search restaurants and dishes for an address (\"pizza\", \"butter chicken\")",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/search?lat=55.6731&lng=12.5615&q=margherita",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "search"],
+              "query": [
+                {
+                  "key": "lat",
+                  "value": "55.6731",
+                  "disabled": false,
+                  "description": "required"
+                },
+                {
+                  "key": "lng",
+                  "value": "12.5615",
+                  "disabled": false,
+                  "description": "required"
+                },
+                {
+                  "key": "mode",
+                  "value": "delivery",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "q",
+                  "value": "margherita",
+                  "disabled": false,
+                  "description": "required"
+                }
+              ]
+            },
+            "description": "Among restaurants available for the mode at the point: name, cuisine or dish names (da/en) that contain the query or are similar (trigram word similarity ≥ 0.45, so \"pizzaria\" finds \"Pizzeria\"). Up to 20 restaurants, open first, then by relevance; up to 3 matching dishes each."
           }
         }
       ]
@@ -1358,13 +1486,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T10:39:28.609Z",
+                  "value": "2026-12-06T10:58:25.136Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T10:39:28.609Z",
+                  "value": "2026-12-06T10:58:25.136Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -1561,13 +1689,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T10:39:28.608Z",
+                  "value": "2026-12-06T10:58:25.135Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T10:39:28.609Z",
+                  "value": "2026-12-06T10:58:25.136Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -3226,13 +3354,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T10:39:28.609Z",
+                  "value": "2026-12-06T10:58:25.137Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T10:39:28.609Z",
+                  "value": "2026-12-06T10:58:25.137Z",
                   "disabled": true,
                   "description": "optional"
                 },

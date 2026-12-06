@@ -7,6 +7,7 @@ import { createAuthController } from '../controllers/auth.controller.js';
 import { createMediaController } from '../controllers/media.controller.js';
 import { createMenuController } from '../controllers/menu.controller.js';
 import { createZoneController } from '../controllers/zone.controller.js';
+import { createDiscoveryController } from '../controllers/discovery.controller.js';
 import { createMerchantController } from '../controllers/merchant.controller.js';
 import { createOnboardingController } from '../controllers/onboarding.controller.js';
 import { createRestaurantController } from '../controllers/restaurant.controller.js';
@@ -26,6 +27,7 @@ import { createMenuImportService } from '../services/menu-import.service.js';
 import { createPublicMenuService } from '../services/menu-public.service.js';
 import { createMenuService } from '../services/menu.service.js';
 import { createZoneService } from '../services/zone.service.js';
+import { createDiscoveryService } from '../services/discovery.service.js';
 import { createOnboardingService } from '../services/onboarding.service.js';
 import { createOtpService } from '../services/otp.service.js';
 import { createRestaurantProfileService } from '../services/restaurant-profile.service.js';
@@ -94,8 +96,14 @@ export function apiRoutes(deps: AppDeps): Router {
     config: config.auth,
   });
   const restaurantSetup = createRestaurantSetupService({ db: deps.db, access });
+  const discoveryService = createDiscoveryService({ db: deps.db });
+  const discoveryController = createDiscoveryController({
+    discovery: discoveryService,
+    publicUrl: (key: string) => deps.storage.publicUrl(key),
+  });
   const restaurantController = createRestaurantController({
     profile: createRestaurantProfileService({ db: deps.db, access }),
+    discovery: discoveryService,
     publicUrl: (key: string) => deps.storage.publicUrl(key),
   });
   const onboardingController = createOnboardingController({
@@ -287,7 +295,15 @@ export function apiRoutes(deps: AppDeps): Router {
       ],
     }),
   );
-  router.use(publicRoutes(restaurantController, menuController, zoneController));
+  router.use(
+    publicRoutes(
+      restaurantController,
+      menuController,
+      zoneController,
+      discoveryController,
+      deps.redis,
+    ),
+  );
   router.use(
     '/admin',
     adminRoutes({

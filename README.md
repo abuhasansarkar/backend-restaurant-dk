@@ -112,6 +112,14 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Public quote: `GET /api/v1/restaurants/:slug/delivery?lat=&lng=` returns the fee, minimum order and extra minutes, or `OUT_OF_AREA`. The coordinates are never logged.
 - For later features: `matchZone()` (cart and checkout) and `eligibleRestaurants()` (discovery) in `zone.service.ts`.
 
+## Discovery & search (F11)
+
+- `GET /api/v1/restaurants?lat=&lng=&mode=delivery|pickup` lists restaurants delivering to the point (an active zone covers it) or with pickup within 8 km. Only live restaurants of verified merchants; busy-paused ones are left out at once. Each card has the fee, minimum order, ETA range, distance, status and what the restaurant offers at that point. 20 per page with an opaque `cursor`.
+- Filters: `cuisine=pizza,sushi`, `openNow`, `freeDelivery`, `maxMinOrder`, `q`. Sorts: `recommended` (open first, then ETA), `distance`, `eta`, `delivery_fee`. The ranking rules are public (P2B) and documented in the OpenAPI description.
+- `GET /api/v1/search?lat=&lng=&q=` matches restaurant names, cuisines and orderable dishes (pg_trgm: "pizzaria" finds "Pizzeria"), with up to 3 dishes per restaurant.
+- `GET /api/v1/restaurants/:slug?lat=&lng=` adds delivery/pickup `eligibility` for that address.
+- Computed per request, not cached; 60 requests/min per IP; positions and search terms are never logged.
+
 ## Structure (MVC)
 
 ```
@@ -158,4 +166,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F08 Menu management                         | ✅ done |
 | F09 Addresses & geocoding                   | ✅ done |
 | F10 Delivery zones                          | ✅ done |
-| F11 Discovery                               | next    |
+| F11 Discovery                               | ✅ done |
+| F12 Cart                                    | next    |

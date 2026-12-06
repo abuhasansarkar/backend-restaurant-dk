@@ -304,7 +304,8 @@ describe('address rules', () => {
     expect(redactUrl('/api/v1/addresses/reverse?lat=56.1&lng=10.2')).toBe(
       '/api/v1/addresses/reverse?[redacted]',
     );
-    expect(redactUrl('/api/v1/restaurants?x=1')).toBe('/api/v1/restaurants?x=1');
+    // Discovery (F11) carries positions too; other public URLs keep their query.
+    expect(redactUrl('/api/v1/cuisines?x=1')).toBe('/api/v1/cuisines?x=1');
   });
 
   it('the fake provider finds addresses without Danish letters and filters by postcode', async () => {

@@ -4,10 +4,11 @@ import { pinoHttp } from 'pino-http';
 import type { Logger } from '../config/logger.js';
 
 /**
- * Address lookups and delivery quotes carry what people type and where they are (F09 §8, F10):
- * log the path only. Exported for tests.
+ * Address lookups, delivery quotes, discovery, restaurant pages with a point and search carry what
+ * people type and where they are (F09 §8, F10, F11): log the path only. Exported for tests.
  */
-const LOCATION_QUERY = /^\/api\/v1\/(addresses\/|restaurants\/[^/?]+\/delivery\?)/;
+const LOCATION_QUERY =
+  /^\/api\/v1\/(addresses\/|restaurants\?|restaurants\/[^/?]+(\/delivery)?\?|search\?)/;
 
 export function redactUrl(url: string): string {
   const q = url.indexOf('?');

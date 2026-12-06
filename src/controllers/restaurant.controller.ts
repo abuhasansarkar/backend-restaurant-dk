@@ -17,12 +17,18 @@ import {
   specialHoursView,
   weeklyHoursView,
 } from '../views/restaurant.view.js';
+import type { DiscoveryService } from '../services/discovery.service.js';
+import type { RestaurantDetailQuery } from '../validators/discovery.validators.js';
+import { eligibilityView } from '../views/discovery.view.js';
 
 export function createRestaurantController({
   profile,
+  discovery,
   publicUrl,
 }: {
   profile: RestaurantProfileService;
+  /** F11: `?lat&lng` on the public page adds delivery/pickup eligibility for that point. */
+  discovery?: DiscoveryService;
   publicUrl: (key: string) => string;
 }) {
   const sendProfile = async (
@@ -116,6 +122,20 @@ export function createRestaurantController({
     const result = await profile.publicBySlug(slug);
     if (!result) throw Errors.notFound('Restaurant');
     // Short shared cache: a pause shows publicly within seconds (F06 §11).
+    const point = (req.valid.query ?? {}) as RestaurantDetailQuery;
+    if (discovery && point.lat !== undefined && point.lng !== undefined) {
+      const eligibility = await discovery.eligibility(result.restaurant, {
+        lat: point.lat,
+        lng: point.lng,
+      });
+      // Per customer position: not for shared caches.
+      res.set('Cache-Control', 'private, no-store');
+      res.json({
+        ...publicRestaurantView(result, publicUrl),
+        eligibility: eligibilityView(eligibility),
+      });
+      return;
+    }
     res.set('Cache-Control', `public, max-age=${PUBLIC_PROFILE_MAX_AGE_S}`);
     res.json(publicRestaurantView(result, publicUrl));
   };

@@ -77,7 +77,7 @@ function toHoursError(err: unknown): never {
   throw err;
 }
 
-const weeklyRow = (r: {
+export const weeklyRow = (r: {
   weekday: number;
   service: WeeklyInterval['service'];
   opensAt: string;
@@ -89,7 +89,7 @@ const weeklyRow = (r: {
   closesAt: hm(r.closesAt),
 });
 
-const specialEntry = (r: SpecialHoursRow): SpecialEntry => ({
+export const specialEntry = (r: SpecialHoursRow): SpecialEntry => ({
   date: r.date,
   service: r.service,
   closed: r.closed,
