@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import { DELIVERY_SPEED_KMH } from '../config/discovery.js';
 import {
@@ -8,6 +8,8 @@ import {
   ORDER_HISTORY_PAGE_SIZE,
   SCHEDULED_ALARM_LEAD_MINUTES,
 } from '../config/orders.js';
+import { ACTIVE_ASSIGNMENT_STATUSES, DELIVERY_EVENTS } from '../config/delivery.js';
+import { deliveryAssignments, deliveryStatusHistory } from '../models/delivery.js';
 import { restaurants } from '../models/merchants.js';
 import {
   checkouts,
@@ -31,6 +33,7 @@ import type {
 } from '../validators/order.validators.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
 import { ORDER_EVENTS, type CheckoutActor } from './checkout.service.js';
+import { activeDeliveries, type DeliverySummary } from './delivery-read.js';
 import { enqueueEvent } from './outbox.service.js';
 import {
   loadOrderParts,
@@ -117,6 +120,8 @@ export async function transition(
   if (opts.version !== undefined && opts.version !== order.version) {
     throw OrderErrors.stateConflict({ status: order.status, version: order.version });
   }
+  // A failed delivery the restaurant closed is finished, even though its status allows moves.
+  if (order.closedAt) throw OrderErrors.notAllowed(order.status, to);
   const rule = allowedTransition(order.status, to, actor.kind, order.fulfilment);
   if (!rule) throw OrderErrors.notAllowed(order.status, to);
   if (rule.reasonRequired && !opts.reason) throw OrderErrors.reasonRequired();
@@ -183,6 +188,48 @@ export async function transition(
       .update(payments)
       .set({ status: 'cancelled', updatedAt: opts.now })
       .where(and(eq(payments.restaurantOrderId, order.id), eq(payments.status, 'unpaid')));
+    // F16: a driver holding the order is freed (their app gets `delivery.unassigned`).
+    const freed = await tx
+      .update(deliveryAssignments)
+      .set({
+        status: 'unassigned',
+        unassignedAt: opts.now,
+        unassignReason: 'order_cancelled',
+        version: sql`${deliveryAssignments.version} + 1`,
+        updatedAt: opts.now,
+      })
+      .where(
+        and(
+          eq(deliveryAssignments.restaurantOrderId, order.id),
+          inArray(deliveryAssignments.status, [...ACTIVE_ASSIGNMENT_STATUSES]),
+        ),
+      )
+      .returning();
+    for (const a of freed) {
+      await tx.insert(deliveryStatusHistory).values({
+        assignmentId: a.id,
+        fromStatus: null,
+        toStatus: 'unassigned',
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        reason: 'order_cancelled',
+        createdAt: opts.now,
+      });
+      await enqueueEvent(tx, {
+        aggregate: 'delivery_assignment',
+        aggregateId: a.id,
+        eventType: DELIVERY_EVENTS.unassigned,
+        payload: {
+          assignmentId: a.id,
+          orderId: a.restaurantOrderId,
+          restaurantId: a.restaurantId,
+          driverUserId: a.driverUserId,
+          status: a.status,
+          version: a.version,
+          reason: 'order_cancelled',
+        },
+      });
+    }
   }
   await enqueueEvent(tx, {
     aggregate: 'restaurant_order',
@@ -193,8 +240,21 @@ export async function transition(
   return updated;
 }
 
-export interface MerchantOrderDetail extends OrderWithParts {
+/** Merchant views add the current driver assignment (F16). */
+export interface MerchantOrderParts extends OrderWithParts {
+  delivery: DeliverySummary | null;
+}
+
+export interface MerchantOrderDetail extends MerchantOrderParts {
   history: StatusHistoryRow[];
+}
+
+async function withDeliveries(db: DbOrTx, list: OrderWithParts[]): Promise<MerchantOrderParts[]> {
+  const map = await activeDeliveries(
+    db,
+    list.filter((o) => o.order.fulfilment === 'delivery').map((o) => o.order.id),
+  );
+  return list.map((o) => ({ ...o, delivery: map.get(o.order.id) ?? null }));
 }
 
 /** Staff context: the restaurant and a permission check from the tenant (F03). */
@@ -231,7 +291,7 @@ export function createOrderService({ db }: { db: Db }) {
   };
 
   async function detail(tx: DbOrTx, order: RestaurantOrder): Promise<MerchantOrderDetail> {
-    const [parts] = await loadOrderParts(tx, [{ order, slug: null }]);
+    const [parts] = await withDeliveries(tx, await loadOrderParts(tx, [{ order, slug: null }]));
     return { ...parts!, history: await statusHistory(tx, order.id) };
   }
 
@@ -250,14 +310,17 @@ export function createOrderService({ db }: { db: Db }) {
         const rows = await db
           .select()
           .from(restaurantOrders)
-          .where(and(mine, range, after, inArray(restaurantOrders.status, [...TERMINAL_STATUSES])))
+          .where(and(mine, range, after, isNotNull(restaurantOrders.closedAt)))
           .orderBy(desc(restaurantOrders.createdAt), desc(restaurantOrders.id))
           .limit(ORDER_HISTORY_PAGE_SIZE + 1);
         const page = rows.slice(0, ORDER_HISTORY_PAGE_SIZE);
         return {
-          items: await loadOrderParts(
+          items: await withDeliveries(
             db,
-            page.map((order) => ({ order, slug: null })),
+            await loadOrderParts(
+              db,
+              page.map((order) => ({ order, slug: null })),
+            ),
           ),
           next: rows.length > ORDER_HISTORY_PAGE_SIZE ? page.at(-1)! : null,
         };
@@ -271,6 +334,7 @@ export function createOrderService({ db }: { db: Db }) {
             mine,
             range,
             inArray(restaurantOrders.status, [...OPEN_ORDER_STATUSES]),
+            isNull(restaurantOrders.closedAt),
             scheduled
               ? isNull(restaurantOrders.releasedAt)
               : sql`${restaurantOrders.releasedAt} is not null`,
@@ -282,9 +346,12 @@ export function createOrderService({ db }: { db: Db }) {
         )
         .limit(ACTIVE_ORDERS_LIMIT);
       return {
-        items: await loadOrderParts(
+        items: await withDeliveries(
           db,
-          rows.map((order) => ({ order, slug: null })),
+          await loadOrderParts(
+            db,
+            rows.map((order) => ({ order, slug: null })),
+          ),
         ),
         next: null,
       };

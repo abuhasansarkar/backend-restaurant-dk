@@ -65,6 +65,10 @@ import {
 import { addressRoutes, savedAddressRoutes } from './address.routes.js';
 import { adminRoutes } from './admin.routes.js';
 import { authRoutes, meRoutes, staffAuthRoutes } from './auth.routes.js';
+import { deliveryRoutes } from './delivery.routes.js';
+import { createDeliveryController } from '../controllers/delivery.controller.js';
+import { createDeliveryService } from '../services/delivery.service.js';
+import * as dlv from '../validators/delivery.validators.js';
 import { createStaffController } from '../controllers/staff.controller.js';
 import { createStaffService } from '../services/staff.service.js';
 import { INVITE_RATE_LIMIT } from '../config/staff.js';
@@ -159,8 +163,11 @@ export function apiRoutes(deps: AppDeps): Router {
     checkouts: createCheckoutService({ db: deps.db }),
     idempotency,
   });
-  const orderController = createOrderController({
-    orders: createOrderService({ db: deps.db }),
+  const orderService = createOrderService({ db: deps.db });
+  const orderController = createOrderController({ orders: orderService, idempotency });
+  const deliveryController = createDeliveryController({
+    delivery: createDeliveryService({ db: deps.db, access }),
+    orders: orderService,
     idempotency,
   });
   const staffController = createStaffController({
@@ -225,6 +232,7 @@ export function apiRoutes(deps: AppDeps): Router {
   router.use('/me/addresses', savedAddressRoutes(addressController));
   router.use(addressRoutes(addressController, deps.redis));
   router.use('/cart', cartRoutes(cartController));
+  router.use('/delivery', deliveryRoutes(access, deliveryController));
   router.use(checkoutRoutes(checkoutController, orderController, checkoutLimit));
   router.use(
     '/merchant',
@@ -374,6 +382,26 @@ export function apiRoutes(deps: AppDeps): Router {
       'device.create': [validate({ body: sv.createDeviceBody }), staffController.createDevice],
       'device.pairingCode': [validate({ params: sv.deviceParams }), staffController.newPairingCode],
       'device.revoke': [validate({ params: sv.deviceParams }), staffController.revokeDevice],
+      'delivery.drivers': [
+        validate({ params: dlv.restaurantDriversParams, query: dlv.driversQuery }),
+        deliveryController.listDrivers,
+      ],
+      'delivery.assign': [
+        validate({ params: ov.merchantOrderParams, body: dlv.assignBody }),
+        deliveryController.assign,
+      ],
+      'delivery.unassign': [
+        validate({ params: ov.merchantOrderParams }),
+        deliveryController.unassign,
+      ],
+      'delivery.retry': [
+        validate({ params: ov.merchantOrderParams, body: dlv.resolveBody }),
+        deliveryController.retry,
+      ],
+      'delivery.close': [
+        validate({ params: ov.merchantOrderParams, body: dlv.resolveBody }),
+        deliveryController.close,
+      ],
       'restaurant.activity': [
         validate({ query: merchantActivityQuery }),
         auditController.restaurantActivity,

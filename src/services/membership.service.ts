@@ -14,6 +14,7 @@ import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors, getPgErrorCode } from '../utils/errors.js';
 import type { AccessService, MerchantAccess } from './access.service.js';
 import { recordAudit, SYSTEM_ACTOR, type AuditContext } from './audit.service.js';
+import { releaseDriverTasks } from './delivery.service.js';
 import { enqueueEvent } from './outbox.service.js';
 
 export const MEMBERSHIP_EVENTS = {
@@ -305,6 +306,11 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
         )
         .returning({ id: merchantMemberships.id, userId: merchantMemberships.userId });
       for (const m of members) {
+        await releaseDriverTasks(tx, {
+          driverUserId: m.userId,
+          merchantId,
+          reason: 'driver_removed',
+        });
         await writeRoles(tx, merchantId, m.id, []);
         await changed(tx, ctx, {
           merchantId,
@@ -339,6 +345,17 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
           if (await isDevice(tx, target.userId)) throw Err.deviceRoles();
           const before = await currentRoles(tx, target.id);
           await writeRoles(tx, actor.merchantId, target.id, grants);
+          if (!target.isOwner) {
+            // F16: deliveries in restaurants where they no longer drive go back to the restaurant.
+            await releaseDriverTasks(tx, {
+              driverUserId: target.userId,
+              merchantId: actor.merchantId,
+              keepRestaurantIds: grants
+                .filter((g) => roleHasPermission(g.role, 'delivery.own'))
+                .map((g) => g.restaurantId),
+              reason: 'driver_role_removed',
+            });
+          }
           await changed(tx, ctx, {
             merchantId: actor.merchantId,
             membershipId: target.id,
@@ -402,6 +419,11 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
           .set({ status: 'deactivated' })
           .where(eq(merchantMemberships.id, target.id));
         await revokeSessions(tx, [target.userId]);
+        await releaseDriverTasks(tx, {
+          driverUserId: target.userId,
+          merchantId: actor.merchantId,
+          reason: 'driver_deactivated',
+        });
         await changed(tx, ctx, {
           merchantId: actor.merchantId,
           membershipId: target.id,
@@ -462,6 +484,11 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
           .where(eq(merchantMemberships.id, target.id));
         const before = await currentRoles(tx, target.id);
         await writeRoles(tx, actor.merchantId, target.id, []);
+        await releaseDriverTasks(tx, {
+          driverUserId: target.userId,
+          merchantId: actor.merchantId,
+          reason: 'driver_removed',
+        });
         await changed(tx, ctx, {
           merchantId: actor.merchantId,
           membershipId: target.id,

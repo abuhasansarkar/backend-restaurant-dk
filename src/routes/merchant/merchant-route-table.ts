@@ -507,6 +507,42 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'staff.write',
   },
+  // --- Delivery (F16): the restaurant's side. Drivers use /api/v1/delivery. ---
+  {
+    id: 'delivery.drivers',
+    method: 'get',
+    path: '/restaurants/:restaurantId/drivers',
+    scope: 'restaurant',
+    permission: 'delivery.manage',
+  },
+  {
+    id: 'delivery.assign',
+    method: 'post',
+    path: '/restaurants/:restaurantId/orders/:orderId/assign',
+    scope: 'restaurant',
+    permission: 'delivery.manage',
+  },
+  {
+    id: 'delivery.unassign',
+    method: 'post',
+    path: '/restaurants/:restaurantId/orders/:orderId/unassign',
+    scope: 'restaurant',
+    permission: 'delivery.manage',
+  },
+  {
+    id: 'delivery.retry',
+    method: 'post',
+    path: '/restaurants/:restaurantId/orders/:orderId/delivery-retry',
+    scope: 'restaurant',
+    permission: 'delivery.resolve',
+  },
+  {
+    id: 'delivery.close',
+    method: 'post',
+    path: '/restaurants/:restaurantId/orders/:orderId/delivery-close',
+    scope: 'restaurant',
+    permission: 'delivery.resolve',
+  },
 ] as const satisfies readonly MerchantRouteSpec[];
 
 export type MerchantRouteId = (typeof MERCHANT_ROUTES)[number]['id'];

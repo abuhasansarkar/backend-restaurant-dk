@@ -47,12 +47,19 @@ export const TRANSITIONS: Partial<
   out_for_delivery: {
     delivered: { actor: 'driver' },
     delivery_failed: { actor: 'driver', reasonRequired: true },
+    // The driver was removed with the food on board (F15/F16): back to the restaurant's queue.
+    ready: { actor: 'system', reasonRequired: true },
   },
+  // After a failed delivery the restaurant retries (or closes it: closeFailedDelivery, F16).
+  delivery_failed: { ready: { actor: 'staff', permission: 'delivery.resolve' } },
   picked_up: { completed: { actor: 'system' } },
   delivered: { completed: { actor: 'system' } },
 };
 
-/** Finished: no further transitions (except none). */
+/**
+ * Finished: no further transitions. `delivery_failed` is not here: the restaurant still decides
+ * (retry or close); a closed one has `closed_at` set and `transition` refuses it.
+ */
 export const TERMINAL_STATUSES: readonly OrderStatus[] = [
   'completed',
   'rejected',
@@ -60,7 +67,6 @@ export const TERMINAL_STATUSES: readonly OrderStatus[] = [
   'cancelled_by_restaurant',
   'cancelled_by_admin',
   'expired',
-  'delivery_failed',
 ];
 
 /** Ends that cancel an unpaid COD payment (F14 §3 → F17). */

@@ -33,6 +33,8 @@ const ALLOWED: [OrderStatus, OrderStatus, TransitionActor, ('delivery' | 'pickup
   ['ready', 'out_for_delivery', 'driver', 'delivery'],
   ['out_for_delivery', 'delivered', 'driver'],
   ['out_for_delivery', 'delivery_failed', 'driver'],
+  ['out_for_delivery', 'ready', 'system'], // the driver was removed (F16)
+  ['delivery_failed', 'ready', 'staff'], // retry after a failed delivery (F16)
   ['picked_up', 'completed', 'system'],
   ['delivered', 'completed', 'system'],
   // Admins cancel anything unfinished.

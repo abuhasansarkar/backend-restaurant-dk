@@ -61,6 +61,16 @@ const MerchantOrderSchema = registry.register(
           amountPaidOre: z.number().int(),
         })
         .nullable(),
+      delivery: z
+        .object({
+          assignmentId: z.uuid(),
+          status: z.string(),
+          driver: z.object({ userId: z.uuid(), name: z.string().nullable() }),
+          assignedAt: z.iso.datetime(),
+          failReason: z.string().nullable(),
+        })
+        .nullable()
+        .openapi({ description: 'Current (or last finished) driver assignment (F16)' }),
     })
     .openapi({ description: 'Plus the receipt fields of Checkout.orders[]' }),
 );
@@ -145,7 +155,7 @@ path(
   { params: ov.merchantOrderParams, headers: idempotencyHeader, body: json(ov.orderStatusBody) },
   { 200: { description: 'Updated', ...json(DetailSchema) } },
   { ...conflict, 400: problemResponse('VALIDATION_FAILED, REASON_REQUIRED') },
-  'preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered come with F16.',
+  'preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered: the driver app (/api/v1/delivery, F16).',
 );
 
 registry.registerPath({

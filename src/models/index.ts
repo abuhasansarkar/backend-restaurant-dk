@@ -13,3 +13,4 @@ export * from './zones.js';
 export * from './cart.js';
 export * from './orders.js';
 export * from './staff.js';
+export * from './delivery.js';

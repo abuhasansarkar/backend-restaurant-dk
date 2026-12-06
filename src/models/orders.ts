@@ -43,6 +43,8 @@ export const OPEN_ORDER_STATUSES = [
   'preparing',
   'ready',
   'out_for_delivery',
+  // Waiting for the restaurant's decision (retry or close) after a failed delivery (F16).
+  'delivery_failed',
 ] as const satisfies readonly OrderStatus[];
 
 export const PAYMENT_METHODS = [
@@ -277,6 +279,11 @@ export const payments = pgTable(
     provider: text('provider'),
     providerAccountId: text('provider_account_id'),
     paidConfirmedBy: text('paid_confirmed_by', { enum: ['driver', 'cashier', 'webhook'] }),
+    /** How it was collected at the door or counter (F16/F17). */
+    collectionMethod: text('collection_method', { enum: ['cash', 'terminal', 'prepaid'] }),
+    /** Collected − due: tips (+) or short payments (−), flagged for review (F17). */
+    collectionDifferenceOre: integer('collection_difference_ore'),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

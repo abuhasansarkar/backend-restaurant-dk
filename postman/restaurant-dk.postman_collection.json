@@ -202,6 +202,22 @@
       "value": ""
     },
     {
+      "key": "driverUserId",
+      "value": ""
+    },
+    {
+      "key": "taskId",
+      "value": ""
+    },
+    {
+      "key": "taskAmountDue",
+      "value": "0"
+    },
+    {
+      "key": "shiftId",
+      "value": ""
+    },
+    {
       "key": "challengeToken",
       "value": ""
     },
@@ -2356,13 +2372,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T14:45:32.837Z",
+                  "value": "2026-12-06T15:12:54.570Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T14:45:32.837Z",
+                  "value": "2026-12-06T15:12:54.570Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2559,13 +2575,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T14:45:32.837Z",
+                  "value": "2026-12-06T15:12:54.569Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T14:45:32.837Z",
+                  "value": "2026-12-06T15:12:54.569Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2802,13 +2818,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-06T14:45:32.839Z",
+                  "value": "2026-12-06T15:12:54.572Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T14:45:32.839Z",
+                  "value": "2026-12-06T15:12:54.572Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2945,7 +2961,7 @@
                 "status"
               ]
             },
-            "description": "preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered come with F16.\n\n**Permissions:** `order.status.write`"
+            "description": "preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered: the driver app (/api/v1/delivery, F16).\n\n**Permissions:** `order.status.write`"
           }
         },
         {
@@ -2990,7 +3006,7 @@
                 "status"
               ]
             },
-            "description": "preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered come with F16.\n\n**Permissions:** `order.status.write`"
+            "description": "preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered: the driver app (/api/v1/delivery, F16).\n\n**Permissions:** `order.status.write`"
           }
         },
         {
@@ -3372,6 +3388,875 @@
               ]
             },
             "description": "Remove a kitchen screen: its login stops at once\n\n**Permissions:** `staff.write`"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4d · Delivery (manager + driver)",
+      "item": [
+        {
+          "name": "Sign in as manager",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as manager', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{managerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Signs in as the demo manager (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Drivers of the restaurant (shift state, current load)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = ((b.items || []).find((d) => d.firstName === 'Driver') || (b.items || [])[0] || {}).userId; if (v) pm.collectionVariables.set('driverUserId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/drivers?",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "restaurants", "{{restaurantId}}", "drivers"],
+              "query": [
+                {
+                  "key": "onShift",
+                  "value": "false",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Drivers of the restaurant (shift state, current load)\n\n**Permissions:** `delivery.manage`"
+          }
+        },
+        {
+          "name": "Assign (or re-assign) a delivery order to a driver",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.assignment && b.assignment.id; if (v) pm.collectionVariables.set('taskId', v); }",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"driverUserId\": \"{{driverUserId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/assign",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "assign"
+              ]
+            },
+            "description": "Delivery orders that are accepted, preparing or ready. Re-assigning works until the driver leaves with the food. A driver without an open shift gets the order with a warning.\n\n**Permissions:** `delivery.manage`"
+          }
+        },
+        {
+          "name": "Take the delivery back from the driver (before it leaves)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/unassign",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "unassign"
+              ]
+            },
+            "description": "Take the delivery back from the driver (before it leaves)\n\n**Permissions:** `delivery.manage`"
+          }
+        },
+        {
+          "name": "Assign it again",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.assignment && b.assignment.id; if (v) pm.collectionVariables.set('taskId', v); }",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"driverUserId\": \"{{driverUserId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/assign",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "assign"
+              ]
+            },
+            "description": "Delivery orders that are accepted, preparing or ready. Re-assigning works until the driver leaves with the food. A driver without an open shift gets the order with a warning.\n\n**Permissions:** `delivery.manage`"
+          }
+        },
+        {
+          "name": "Sign in as driver",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as driver', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{driverEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Signs in as the demo driver (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Start my shift in a restaurant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('shiftId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"restaurantId\": \"{{restaurantId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/shifts/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "shifts", "start"]
+            },
+            "description": "Start my shift in a restaurant\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "My open shifts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].id; if (v) pm.collectionVariables.set('shiftId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/shifts/current",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "shifts", "current"]
+            },
+            "description": "My open shifts\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "My deliveries: active, or history (50 per page)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].id; if (v) pm.collectionVariables.set('taskId', v); }",
+                  "  { const v = (b.items || [])[0] && b.items[0].payment && String(b.items[0].payment.amountDueOre); if (v) pm.collectionVariables.set('taskAmountDue', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks?",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "active",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "before",
+                  "value": "2026-12-06T15:12:54.572Z",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Real-time: the /rt socket joins your personal room automatically; `delivery.assigned`, `delivery.updated` and `delivery.unassigned` arrive there. Refetch on every (re)connect.\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "One of my deliveries",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.payment && String(b.payment.amountDueOre); if (v) pm.collectionVariables.set('taskAmountDue', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks/{{taskId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks", "{{taskId}}"]
+            },
+            "description": "One of my deliveries\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "Accept the delivery",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks/{{taskId}}/accept",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks", "{{taskId}}", "accept"]
+            },
+            "description": "Accept the delivery\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "Picked up at the restaurant (the order must be ready)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks/{{taskId}}/picked-up",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks", "{{taskId}}", "picked-up"]
+            },
+            "description": "Picked up at the restaurant (the order must be ready)\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "On the way (the customer is told)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks/{{taskId}}/out-for-delivery",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks", "{{taskId}}", "out-for-delivery"]
+            },
+            "description": "On the way (the customer is told)\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "Could not deliver (reason; a note for \"other\")",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"no_answer\",\n  \"note\": \"Ringede to gange\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks/{{taskId}}/fail",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks", "{{taskId}}", "fail"]
+            },
+            "description": "The order becomes delivery_failed; the restaurant retries or closes it.\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "Sign in as manager",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as manager', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{managerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Signs in as the demo manager (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "After a failed delivery: try again (back to ready)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/delivery-retry",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "delivery-retry"
+              ]
+            },
+            "description": "After a failed delivery: try again (back to ready)\n\n**Permissions:** `delivery.resolve`"
+          }
+        },
+        {
+          "name": "Assign it for a second run",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.assignment && b.assignment.id; if (v) pm.collectionVariables.set('taskId', v); }",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"driverUserId\": \"{{driverUserId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/assign",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "assign"
+              ]
+            },
+            "description": "Delivery orders that are accepted, preparing or ready. Re-assigning works until the driver leaves with the food. A driver without an open shift gets the order with a warning.\n\n**Permissions:** `delivery.manage`"
+          }
+        },
+        {
+          "name": "Sign in as driver",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as driver', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{driverEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Signs in as the demo driver (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Accept the second run",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks/{{taskId}}/accept",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks", "{{taskId}}", "accept"]
+            },
+            "description": "Accept the delivery\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "Picked up (second run)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks/{{taskId}}/picked-up",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks", "{{taskId}}", "picked-up"]
+            },
+            "description": "Picked up at the restaurant (the order must be ready)\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "On the way (second run)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks/{{taskId}}/out-for-delivery",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks", "{{taskId}}", "out-for-delivery"]
+            },
+            "description": "On the way (the customer is told)\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "Delivered, with how the customer paid",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"cash\",\n  \"collectedAmountOre\": {{taskAmountDue}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks/{{taskId}}/complete",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks", "{{taskId}}", "complete"]
+            },
+            "description": "Cash or terminal (with `terminalRef`) for unpaid orders; `prepaid` with 0 for orders paid online. A collected amount different from the amount due is accepted and flagged (F17). The order completes.\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "Delivery history",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].id; if (v) pm.collectionVariables.set('taskId', v); }",
+                  "  { const v = (b.items || [])[0] && b.items[0].payment && String(b.items[0].payment.amountDueOre); if (v) pm.collectionVariables.set('taskAmountDue', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/tasks?status=history",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "tasks"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "history"
+                }
+              ]
+            },
+            "description": "Real-time: the /rt socket joins your personal room automatically; `delivery.assigned`, `delivery.updated` and `delivery.unassigned` arrive there. Refetch on every (re)connect.\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "End my shift",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/delivery/shifts/{{shiftId}}/end",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "delivery", "shifts", "{{shiftId}}", "end"]
+            },
+            "description": "End my shift\n\n**Permissions:** `delivery.own`"
+          }
+        },
+        {
+          "name": "Sign in as manager",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as manager', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{managerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Signs in as the demo manager (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "After a failed delivery: close it (payment uncollected)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/delivery-close",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "delivery-close"
+              ]
+            },
+            "description": "No answer or refused counts as a no-show for the customer (COD limits).\n\n**Permissions:** `delivery.resolve`"
           }
         }
       ]
@@ -4898,13 +5783,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T14:45:32.839Z",
+                  "value": "2026-12-06T15:12:54.572Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T14:45:32.839Z",
+                  "value": "2026-12-06T15:12:54.572Z",
                   "disabled": true,
                   "description": "optional"
                 },

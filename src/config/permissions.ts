@@ -28,6 +28,7 @@ export const MERCHANT_PERMISSIONS = [
   'order.payment.mark_paid',
   'delivery.manage', // assign drivers, see all tasks of the restaurant
   'delivery.own', // a driver's own tasks and shifts
+  'delivery.resolve', // after a failed delivery: retry or close as failed (F16)
   'staff.read',
   'staff.write', // invite, change roles, remove (never owners, F15)
   'report.read',
@@ -78,6 +79,7 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'order.payment.mark_paid': ['manager', 'cashier'],
   'delivery.manage': ['manager', 'cashier'],
   'delivery.own': ['driver'],
+  'delivery.resolve': ['manager'],
   'staff.read': ['manager'],
   'staff.write': ['manager'],
   'report.read': ['manager'],

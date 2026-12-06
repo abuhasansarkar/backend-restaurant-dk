@@ -154,6 +154,20 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Deactivation keeps the roles and revokes every session. The next request is refused, and the worker closes the person's sockets (room `user:{id}`).
 - Kitchen screens: `POST /merchant/restaurants/:restaurantId/devices` (`name`) returns a one-time pairing code (8 characters, 10 minutes). The tablet calls `POST /api/v1/auth/device/pair` (`code`) and stays signed in, 90 days after its last use. `POST …/devices/:deviceId/pairing-code` issues a new code; `DELETE …/devices/:deviceId` removes the screen. Device accounts (`user.kind = device`) have no personal data and only the kitchen role.
 
+## Delivery (F16)
+
+- Driver app (`/api/v1/delivery`, drivers only):
+  - shifts: `POST /shifts/start` (`restaurantId`), `GET /shifts/current`, `POST /shifts/:shiftId/end` (409 `ACTIVE_TASKS` while holding deliveries);
+  - tasks: `GET /tasks?status=active|history` and `GET /tasks/:taskId`;
+  - steps: `POST /tasks/:taskId/accept | picked-up | out-for-delivery | complete | fail`. Each step accepts an optional `version` and `Idempotency-Key`.
+- `complete` needs `{method: cash | terminal | prepaid, collectedAmountOre, terminalRef?}`. It marks the payment paid, logs a `payment_transactions` row and flags any difference.
+- Merchant:
+  - `GET /merchant/restaurants/:restaurantId/drivers?onShift=true`;
+  - `POST …/orders/:orderId/assign` (`driverUserId`), `POST …/unassign`. These need `delivery.manage` and work on delivery orders that are accepted, preparing or ready; a driver who is not on shift gets a warning.
+  - After a failed delivery: `POST …/delivery-retry` (back to ready) or `POST …/delivery-close` (payment uncollected, no-show counted), both with `delivery.resolve`.
+- Drivers see only their own tasks. The phone is masked once a task is finished, and after 24 h only the street remains. Deactivating a driver, or removing their role, unassigns their tasks and returns food that is on the road to `ready`.
+- Real-time: `delivery.assigned | updated | unassigned | failed` reach the driver's `user:{id}` room and `restaurant:{id}`.
+
 ## Structure (MVC)
 
 ```
@@ -205,4 +219,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F13 Checkout                                | ✅ done |
 | F14 Order lifecycle & real-time             | ✅ done |
 | F15 Staff management                        | ✅ done |
-| F16 Delivery operations                     | next    |
+| F16 Delivery operations                     | ✅ done |
+| F17 Payments (cash on delivery)             | next    |

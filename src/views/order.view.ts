@@ -1,11 +1,10 @@
-import type { MerchantOrderDetail } from '../services/order.service.js';
-import type { OrderWithParts } from '../services/order-read.js';
+import type { MerchantOrderDetail, MerchantOrderParts } from '../services/order.service.js';
 import { orderView } from './checkout.view.js';
 
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
 /** What staff see: the customer view plus contact, internal note and lifecycle times. */
-export const merchantOrderView = (o: OrderWithParts) => ({
+export const merchantOrderView = (o: MerchantOrderParts) => ({
   ...orderView(o),
   contact: o.order.contact,
   cancelNote: o.order.cancelNote,
@@ -14,6 +13,8 @@ export const merchantOrderView = (o: OrderWithParts) => ({
   releasedAt: iso(o.order.releasedAt),
   escalatedAt: iso(o.order.escalatedAt),
   closedAt: iso(o.order.closedAt),
+  /** The current (or last finished) driver assignment of a delivery order (F16). */
+  delivery: o.delivery,
 });
 
 export const merchantOrderDetailView = (d: MerchantOrderDetail) => ({

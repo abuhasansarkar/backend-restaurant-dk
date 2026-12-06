@@ -174,6 +174,29 @@ function saveIds(method: string, path: string): string[] {
     lines.push(...set('pairingCode', 'b.pairingCode'));
   }
   if (is('POST', '/pairing-code')) lines.push(...set('pairingCode', 'b.pairingCode'));
+  // Delivery (F16): the demo driver, the task and the shift; the amount due for "complete".
+  if (is('GET', '/drivers'))
+    lines.push(
+      ...set(
+        'driverUserId',
+        "((b.items || []).find((d) => d.firstName === 'Driver') || (b.items || [])[0] || {}).userId",
+      ),
+    );
+  if (is('POST', '/assign')) lines.push(...set('taskId', 'b.assignment && b.assignment.id'));
+  if (is('GET', '/api/v1/delivery/tasks')) {
+    lines.push(...set('taskId', '(b.items || [])[0] && b.items[0].id'));
+    lines.push(
+      ...set(
+        'taskAmountDue',
+        '(b.items || [])[0] && b.items[0].payment && String(b.items[0].payment.amountDueOre)',
+      ),
+    );
+  }
+  if (method === 'GET' && path === '/api/v1/delivery/tasks/{taskId}')
+    lines.push(...set('taskAmountDue', 'b.payment && String(b.payment.amountDueOre)'));
+  if (is('POST', '/shifts/start')) lines.push(...set('shiftId', 'b.id'));
+  if (is('GET', '/shifts/current'))
+    lines.push(...set('shiftId', '(b.items || [])[0] && b.items[0].id'));
   if (path.startsWith('/api/v1/merchant/') && path.includes('/orders/{orderId}'))
     lines.push(...set('orderVersion', 'b.version && String(b.version)'));
   if (is('GET', '/me/addresses'))
@@ -387,6 +410,17 @@ const BODIES: Record<string, unknown> = {
     locale: 'da',
     roles: [{ restaurantId: '{{restaurantId}}', role: 'cashier' }],
   },
+  [`POST ${R}/orders/{orderId}/assign`]: { driverUserId: '{{driverUserId}}' },
+  [`POST ${R}/orders/{orderId}/delivery-retry`]: {},
+  [`POST ${R}/orders/{orderId}/delivery-close`]: {},
+  'POST /api/v1/delivery/shifts/start': { restaurantId: '{{restaurantId}}' },
+  'POST /api/v1/delivery/tasks/{taskId}/accept': {},
+  'POST /api/v1/delivery/tasks/{taskId}/picked-up': {},
+  'POST /api/v1/delivery/tasks/{taskId}/out-for-delivery': {},
+  'POST /api/v1/delivery/tasks/{taskId}/complete': rawJson(
+    '{\n  "method": "cash",\n  "collectedAmountOre": {{taskAmountDue}}\n}',
+  ),
+  'POST /api/v1/delivery/tasks/{taskId}/fail': { reason: 'no_answer', note: 'Ringede to gange' },
   'PATCH /api/v1/merchant/staff/{membershipId}/roles': {
     roles: [
       { restaurantId: '{{restaurantId}}', role: 'driver' },
@@ -585,6 +619,11 @@ const doc = buildOpenApiDocument() as unknown as {
 
 function folderOf(path: string, op: Operation): string {
   const tag = op.tags?.[0] ?? 'Other';
+  if (
+    path.startsWith('/api/v1/delivery/') ||
+    /\/drivers$|\/orders\/\{orderId\}\/(assign|unassign|delivery-retry|delivery-close)$/.test(path)
+  )
+    return '4d · Delivery (manager + driver)';
   if (/\/staff|\/devices|\/device\//.test(path)) return '4c · Merchant · Staff';
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
   if (tag === 'Addresses') return '2b · Addresses (customer)';
@@ -1124,6 +1163,64 @@ for (const [folder, list] of entries) {
       loginRequest('owner', 'ownerEmail'),
       ...pick(() => true).map((i) => (i === pair ? tablet : i)),
     ]);
+  } else if (folder.startsWith('4d ')) {
+    // The ready delivery order from "4b": the manager assigns it, the driver goes out and cannot
+    // reach the customer; the manager sends it out again and the driver delivers it with cash.
+    // Closing a delivered order ends the folder with the expected 409 ORDER_NOT_FAILED.
+    const D = '/api/v1/delivery';
+    const O = `${R}/orders/{orderId}`;
+    const by = (key: string) => {
+      const found = sorted.find((e) => e.key === key);
+      if (!found) throw new Error(`Postman: no endpoint ${key}`);
+      return found.item as ReturnType<typeof request>;
+    };
+    const again = (key: string, name: string) => ({ ...by(key), name });
+    const list = by(`GET ${D}/tasks`);
+    const history = {
+      ...list,
+      name: 'Delivery history',
+      request: {
+        ...list.request,
+        url: {
+          raw: `{{baseUrl}}${D}/tasks?status=history`,
+          host: ['{{baseUrl}}'],
+          path: ['api', 'v1', 'delivery', 'tasks'],
+          query: [{ key: 'status', value: 'history' }],
+        },
+      },
+    } as Item;
+    const flow: Item[] = [
+      loginRequest('manager', 'managerEmail'),
+      by(`GET ${R}/drivers`),
+      by(`POST ${O}/assign`),
+      by(`POST ${O}/unassign`),
+      again(`POST ${O}/assign`, 'Assign it again'),
+      loginRequest('driver', 'driverEmail'),
+      by(`POST ${D}/shifts/start`),
+      by(`GET ${D}/shifts/current`),
+      by(`GET ${D}/tasks`),
+      by(`GET ${D}/tasks/{taskId}`),
+      by(`POST ${D}/tasks/{taskId}/accept`),
+      by(`POST ${D}/tasks/{taskId}/picked-up`),
+      by(`POST ${D}/tasks/{taskId}/out-for-delivery`),
+      by(`POST ${D}/tasks/{taskId}/fail`),
+      loginRequest('manager', 'managerEmail'),
+      by(`POST ${O}/delivery-retry`),
+      again(`POST ${O}/assign`, 'Assign it for a second run'),
+      loginRequest('driver', 'driverEmail'),
+      again(`POST ${D}/tasks/{taskId}/accept`, 'Accept the second run'),
+      again(`POST ${D}/tasks/{taskId}/picked-up`, 'Picked up (second run)'),
+      again(`POST ${D}/tasks/{taskId}/out-for-delivery`, 'On the way (second run)'),
+      by(`POST ${D}/tasks/{taskId}/complete`),
+      history,
+      by(`POST ${D}/shifts/{shiftId}/end`),
+      loginRequest('manager', 'managerEmail'),
+      by(`POST ${O}/delivery-close`),
+    ];
+    const used = new Set(flow);
+    const missing = sorted.filter((e) => !used.has(e.item)).map((e) => e.key);
+    if (missing.length) throw new Error(`Postman: 4d leaves out ${missing.join(', ')}`);
+    folders.set(folder, flow);
   } else if (folder.startsWith('3 ')) {
     folders.set(folder, [
       loginRequest('customer', 'customerEmail'),
@@ -1187,6 +1284,10 @@ const variables: Record<string, string> = {
   inviteId: '',
   deviceId: '',
   pairingCode: '',
+  driverUserId: '',
+  taskId: '',
+  taskAmountDue: '0',
+  shiftId: '',
   challengeToken: '',
   totpCode: '',
   csrfToken: '',

@@ -35,6 +35,11 @@ import {
   STAFF_EVENT_TYPES,
   type StaffEventDeps,
 } from './handlers/staff-events.handler.js';
+import {
+  DELIVERY_EVENT_TYPES,
+  handleDeliveryEvent,
+  type DeliveryEventDeps,
+} from './handlers/delivery-events.handler.js';
 import type { DomainEventJob } from './queues.js';
 
 export type DomainEventDeps = AuthEmailDeps &
@@ -43,7 +48,8 @@ export type DomainEventDeps = AuthEmailDeps &
   MediaEventDeps &
   MenuEventDeps &
   OrderEventDeps &
-  StaffEventDeps;
+  StaffEventDeps &
+  DeliveryEventDeps;
 
 /** Routes each domain event to its handlers. Handlers must be idempotent (at-least-once delivery). */
 export async function handleDomainEvent(
@@ -65,5 +71,7 @@ export async function handleDomainEvent(
     await handleOrderEvent(event, deps);
   } else if (STAFF_EVENT_TYPES.has(event.eventType)) {
     await handleStaffEvent(event, deps);
+  } else if (DELIVERY_EVENT_TYPES.has(event.eventType)) {
+    handleDeliveryEvent(event, deps);
   }
 }
