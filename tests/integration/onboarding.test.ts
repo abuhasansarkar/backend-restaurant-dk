@@ -8,6 +8,7 @@ import { handleMerchantEvent } from '../../src/jobs/handlers/merchant-events.han
 import { FAKE_CVR } from '../../src/integrations/cvr/cvr-provider.js';
 import { MemoryMailer } from '../../src/integrations/email/mailer.js';
 import { auditLogs } from '../../src/models/audit.js';
+import { openingHours } from '../../src/models/hours.js';
 import { merchants, restaurants } from '../../src/models/merchants.js';
 import { posDevices, termsAcceptances } from '../../src/models/onboarding.js';
 import { outbox } from '../../src/models/platform.js';
@@ -16,6 +17,7 @@ import { createAccessService, type AccessService } from '../../src/services/acce
 import { runPosGraceCheck } from '../../src/services/pos-grace.service.js';
 import { goLiveBlockers } from '../../src/services/restaurant-setup.service.js';
 import { createTokenService } from '../../src/services/token.service.js';
+import { insertReadyLogo } from '../helpers/media-fixtures.js';
 import { startTestInfra, testConfig, type TestInfra } from '../helpers/test-app.js';
 
 let infra: TestInfra;
@@ -126,11 +128,28 @@ async function approvedMerchant() {
   return { owner, merchantId: res.body.merchant.id as string, applicationId, serial, cvr };
 }
 
+/** Creates a restaurant and fills in what the F06/F07 go-live checks need (address, pin, hours, logo). */
 async function createRestaurant(ownerId: string, name = 'Pizzeria Ålborg & Søn') {
-  return request(app)
+  const res = await request(app)
     .post('/api/v1/merchant/restaurants')
     .set('Authorization', await bearer(ownerId))
     .send({ name });
+  if (res.status === 201) {
+    await infra.deps.db
+      .update(restaurants)
+      .set({
+        addressStreet: 'Algade 1',
+        addressPostcode: '9000',
+        addressCity: 'Aalborg',
+        location: { lat: 57.048, lng: 9.919 },
+      })
+      .where(eq(restaurants.id, res.body.id));
+    await infra.deps.db
+      .insert(openingHours)
+      .values({ restaurantId: res.body.id, weekday: 1, opensAt: '11:00', closesAt: '21:00' });
+    await insertReadyLogo(infra.deps.db, res.body.id);
+  }
+  return res;
 }
 
 // ---------- tests ----------
@@ -517,6 +536,9 @@ describe('rejected or suspended merchants cannot go live', () => {
     expect(await goLiveBlockers(infra.deps.db, r!)).toEqual([
       'MERCHANT_NOT_VERIFIED',
       'NO_VERIFIED_POS',
+      'NO_OPENING_HOURS',
+      'NO_ADDRESS',
+      'NO_LOGO',
     ]);
   });
 });

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  integer,
   foreignKey,
   index,
   pgTable,
@@ -12,7 +13,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { createdAt, idColumn, updatedAt } from './columns.js';
+import { createdAt, geographyPoint, idColumn, updatedAt } from './columns.js';
 import { users } from './users.js';
 
 export const MERCHANT_STATUSES = ['applied', 'verified', 'rejected', 'suspended'] as const;
@@ -58,7 +59,10 @@ export const merchants = pgTable(
   ],
 );
 
-/** F03 creates the minimal table; F06 adds address, location, hours and service settings. */
+/**
+ * A restaurant (F06). `status` is the long-lived state (draft → live; paused by D7 or after a
+ * reinstatement; suspended by admins). A short "busy" pause is `pausedUntil` and does not change it.
+ */
 export const restaurants = pgTable(
   'restaurants',
   {
@@ -69,10 +73,35 @@ export const restaurants = pgTable(
     slug: text('slug').notNull(),
     name: text('name').notNull(),
     status: text('status', { enum: RESTAURANT_STATUSES }).notNull().default('draft'),
+    descriptionDa: text('description_da'),
+    descriptionEn: text('description_en'),
+    phone: text('phone'), // E.164
+    addressStreet: text('address_street'),
+    addressPostcode: text('address_postcode'),
+    addressCity: text('address_city'),
+    /** The pin customers see and delivery distances use. */
+    location: geographyPoint('location'),
+    /** The geocoder's point for the address (F09); the pin may be at most 200 m from it. */
+    geocodedLocation: geographyPoint('geocoded_location'),
+    deliveryEnabled: boolean('delivery_enabled').notNull().default(true),
+    pickupEnabled: boolean('pickup_enabled').notNull().default(true),
+    /** Busy mode: drives ETAs (F06 §3). */
+    currentPrepMinutes: integer('current_prep_minutes').notNull().default(20),
+    /** Orders are accepted until closing time minus this. */
+    lastOrderMinutes: integer('last_order_minutes').notNull().default(15),
+    pausedUntil: timestamp('paused_until', { withTimezone: true }),
+    pauseReason: text('pause_reason'),
+    acceptScheduledWhenPaused: boolean('accept_scheduled_when_paused').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
+    check('restaurants_prep_minutes_range', sql`${t.currentPrepMinutes} between 5 and 120`),
+    check('restaurants_last_order_range', sql`${t.lastOrderMinutes} between 0 and 60`),
+    index('restaurants_location_gist').using('gist', t.location),
+    index('restaurants_paused_until_idx')
+      .on(t.pausedUntil)
+      .where(sql`${t.pausedUntil} is not null`),
     uniqueIndex('restaurants_slug_uq').on(t.slug),
     index('restaurants_merchant_idx').on(t.merchantId),
     // Target of the composite FK that keeps staff roles inside their merchant.

@@ -36,6 +36,20 @@
       "when": 1796539984128,
       "tag": "0004_merchant_onboarding",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796541074330,
+      "tag": "0005_restaurant_profile_hours",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796542839358,
+      "tag": "0006_media_uploads",
+      "breakpoints": true
     }
   ]
 }

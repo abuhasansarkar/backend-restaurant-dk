@@ -5,3 +5,5 @@ export * from './auth.js';
 export * from './merchants.js';
 export * from './audit.js';
 export * from './onboarding.js';
+export * from './hours.js';
+export * from './media.js';

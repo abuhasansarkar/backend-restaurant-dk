@@ -8,9 +8,22 @@ import {
   MERCHANT_EVENT_TYPES,
   type MerchantEventDeps,
 } from './handlers/merchant-events.handler.js';
+import {
+  handleMediaEvent,
+  MEDIA_EVENT_TYPES,
+  type MediaEventDeps,
+} from './handlers/media-events.handler.js';
+import {
+  handleRestaurantEvent,
+  RESTAURANT_EVENT_TYPES,
+  type RestaurantEventDeps,
+} from './handlers/restaurant-events.handler.js';
 import type { DomainEventJob } from './queues.js';
 
-export type DomainEventDeps = AuthEmailDeps & MerchantEventDeps;
+export type DomainEventDeps = AuthEmailDeps &
+  MerchantEventDeps &
+  RestaurantEventDeps &
+  MediaEventDeps;
 
 /** Routes each domain event to its handlers. Handlers must be idempotent (at-least-once delivery). */
 export async function handleDomainEvent(
@@ -21,5 +34,9 @@ export async function handleDomainEvent(
     await handleAuthEmailEvent(event, deps);
   } else if (MERCHANT_EVENT_TYPES.has(event.eventType)) {
     await handleMerchantEvent(event, deps);
+  } else if (RESTAURANT_EVENT_TYPES.has(event.eventType)) {
+    await handleRestaurantEvent(event, deps);
+  } else if (MEDIA_EVENT_TYPES.has(event.eventType)) {
+    await handleMediaEvent(event, deps);
   }
 }

@@ -1,5 +1,4 @@
 import { permissionsForRoles } from '../config/permissions.js';
-import type { Restaurant } from '../models/merchants.js';
 import type { MerchantAccess, RestaurantAccess } from '../services/access.service.js';
 
 const restaurantSummary = (r: RestaurantAccess) => ({
@@ -36,15 +35,3 @@ export function membershipSummary(access: MerchantAccess | null) {
 }
 
 export type MembershipSummary = ReturnType<typeof membershipSummary>;
-
-export function restaurantView(restaurant: Restaurant, access: RestaurantAccess) {
-  return {
-    id: restaurant.id,
-    merchantId: restaurant.merchantId,
-    name: restaurant.name,
-    slug: restaurant.slug,
-    status: restaurant.status,
-    roles: access.roles,
-    permissions: permissionsForRoles(access.roles),
-  };
-}

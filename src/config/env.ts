@@ -66,12 +66,52 @@ const envSchema = z.object({
   /** Receives "new merchant application" notifications. */
   SALES_INBOX_EMAIL: z.email().default('sales@localhost.test'),
 
+  // --- Restaurant profile (F06) ---
+  /** Next.js on-demand revalidation endpoint; unset = skip (backend-only development). */
+  FRONTEND_REVALIDATE_URL: z.preprocess(emptyToUndefined, z.url().optional()),
+  /** Shared with the web app; sent as the x-revalidate-secret header. */
+  REVALIDATE_SECRET: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
+
+  // --- File storage (F07): any S3-compatible store (AWS S3, Cloudflare R2, Scaleway, MinIO locally) ---
+  /** Unset = uploads answer 503 STORAGE_NOT_CONFIGURED (required in production). */
+  S3_BUCKET: z.preprocess(emptyToUndefined, z.string().min(3).optional()),
+  S3_REGION: z.string().default('eu-north-1'),
+  /** Custom endpoint (R2, Scaleway, MinIO); unset = AWS. */
+  S3_ENDPOINT: z.preprocess(emptyToUndefined, z.url().optional()),
+  S3_FORCE_PATH_STYLE: envBool().transform((v) => v ?? false),
+  /** Unset = the AWS SDK default credential chain (e.g. an IAM role). */
+  S3_ACCESS_KEY_ID: z.preprocess(emptyToUndefined, z.string().optional()),
+  S3_SECRET_ACCESS_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  /** Public (CDN) base URL serving the bucket's `public/` prefix, e.g. https://cdn.example.dk */
+  MEDIA_PUBLIC_BASE_URL: z.preprocess(emptyToUndefined, z.url().optional()),
+
   /** Check new passwords against Have I Been Pwned (k-anonymity range API). */
   HIBP_ENABLED: envBool().transform((v) => v ?? false),
 });
 
 const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
+  if (env.FRONTEND_REVALIDATE_URL && !env.REVALIDATE_SECRET) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['REVALIDATE_SECRET'],
+      message: 'required when FRONTEND_REVALIDATE_URL is set',
+    });
+  }
+  if (env.S3_BUCKET && !env.MEDIA_PUBLIC_BASE_URL) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['MEDIA_PUBLIC_BASE_URL'],
+      message: 'required when S3_BUCKET is set',
+    });
+  }
   if (env.NODE_ENV !== 'production') return;
+  if (!env.S3_BUCKET) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['S3_BUCKET'],
+      message: 'file storage is required in production',
+    });
+  }
   if (env.SMS_PROVIDER === 'console') {
     ctx.addIssue({
       code: 'custom',

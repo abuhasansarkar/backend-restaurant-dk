@@ -33,5 +33,22 @@ services:
       - '1025:1025'
       - '8025:8025'
 
+  # S3-compatible storage for uploads (F07): API :9000, console http://localhost:9001
+  # (minioadmin / minioadmin). Then run: npm run storage:setup
+  minio:
+    image: alpine/minio:latest-release
+    # The image's /data is root-owned while it runs as "minio": run as root (local dev only).
+    user: root
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - '9000:9000'
+      - '9001:9001'
+    volumes:
+      - miniodata:/data
+
 volumes:
   pgdata:
+  miniodata:

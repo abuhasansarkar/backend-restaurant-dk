@@ -5,18 +5,35 @@ import { authConfigFromEnv } from './config/app-config.js';
 import { createDb, createPool } from './config/db.js';
 import { loadEnv } from './config/env.js';
 import { logger } from './config/logger.js';
-import { createBreachChecker, createMailer, createSmsProvider } from './config/providers.js';
+import {
+  createBreachChecker,
+  createMailer,
+  createObjectStorage,
+  createSmsProvider,
+} from './config/providers.js';
 import { createRedis } from './config/redis.js';
 import { handleDomainEvent } from './jobs/domain-events.js';
 import { relayOutboxBatch } from './jobs/outbox-relay.job.js';
-import { QUEUES, createDomainEventsQueue, type DomainEventJob } from './jobs/queues.js';
+import {
+  QUEUES,
+  createDomainEventsQueue,
+  createImageProcessingQueue,
+  type DomainEventJob,
+  type ImageProcessingJob,
+} from './jobs/queues.js';
+import { UnconfiguredStorage } from './integrations/storage/object-storage.js';
+import { media } from './models/media.js';
+import { processMedia } from './services/image-processing.js';
+import { cleanupMedia } from './services/media.service.js';
 import { AUDIT_PARTITION_MONTHS_AHEAD, AUDIT_RETENTION } from './config/audit.js';
 import { createAccessService } from './services/access.service.js';
 import { maintainAuditPartitions } from './services/audit.service.js';
 import { runPosGraceCheck } from './services/pos-grace.service.js';
+import { runAutoResume } from './services/restaurant-profile.service.js';
 import { createAuthService } from './services/auth.service.js';
 import { createOtpService } from './services/otp.service.js';
 import { createTokenService } from './services/token.service.js';
+import { and, eq } from 'drizzle-orm';
 import { onShutdown } from './utils/shutdown.js';
 
 const RELAY_INTERVAL_MS = 500;
@@ -31,7 +48,10 @@ const workerConnection = createRedis(env.REDIS_URL, 'restaurant-dk-worker');
 const mailer = createMailer(env);
 const sms = createSmsProvider(env);
 
+const storage = createObjectStorage(env);
+
 const domainEvents = createDomainEventsQueue(queueConnection);
+const imageQueue = createImageProcessingQueue(queueConnection);
 
 // Outbox relay: DB → BullMQ. jobId = outbox id, so a re-published event is deduplicated by BullMQ.
 let relayRunning = false;
@@ -71,6 +91,13 @@ const domainEventsWorker = new Worker<DomainEventJob>(
       sms,
       appPublicUrl: authConfig.appPublicUrl,
       salesInbox: env.SALES_INBOX_EMAIL,
+      revalidate:
+        env.FRONTEND_REVALIDATE_URL && env.REVALIDATE_SECRET
+          ? { url: env.FRONTEND_REVALIDATE_URL, secret: env.REVALIDATE_SECRET }
+          : null,
+      enqueueImageProcessing: async (mediaId) => {
+        await imageQueue.add('process', { mediaId }, { jobId: `media-${mediaId}` });
+      },
     });
   },
   { connection: workerConnection, concurrency: 10 },
@@ -78,6 +105,26 @@ const domainEventsWorker = new Worker<DomainEventJob>(
 domainEventsWorker.on('failed', (job, err) =>
   logger.error({ err, jobId: job?.id, eventType: job?.name }, 'Domain event job failed'),
 );
+
+// Image processing (F07): CPU-heavy, so low concurrency per worker process.
+const imageWorker = new Worker<ImageProcessingJob>(
+  QUEUES.imageProcessing,
+  async (job) => {
+    const result = await processMedia({ db, storage }, job.data.mediaId);
+    logger.info({ mediaId: job.data.mediaId, result }, 'Image processed');
+  },
+  { connection: workerConnection, concurrency: 2 },
+);
+imageWorker.on('failed', (job, err) => {
+  logger.error({ err, mediaId: job?.data.mediaId }, 'Image processing job failed');
+  // Out of retries (storage/database errors): give the merchant a final answer.
+  if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+    db.update(media)
+      .set({ status: 'failed', failureReason: 'PROCESSING_ERROR', processedAt: new Date() })
+      .where(and(eq(media.id, job.data.mediaId), eq(media.status, 'processing')))
+      .catch((e: unknown) => logger.error({ err: e }, 'Marking media failed did not work'));
+  }
+});
 
 // Hourly housekeeping: expired refresh tokens, email tokens and OTP codes; audit partitions.
 const authService = createAuthService({
@@ -103,6 +150,14 @@ function housekeeping() {
       if (dropped > 0) logger.info({ dropped }, 'Expired audit partitions dropped');
     })
     .catch((err: unknown) => logger.error({ err }, 'Audit partition maintenance failed'));
+  // Uploads (F07): orphans after 24 h, originals after 7 days.
+  if (!(storage instanceof UnconfiguredStorage)) {
+    cleanupMedia(db, storage)
+      .then((r) => {
+        if (r.orphans || r.originals) logger.info(r, 'Media cleanup');
+      })
+      .catch((err: unknown) => logger.error({ err }, 'Media cleanup failed'));
+  }
   // D7: terminal grace period (F05).
   runPosGraceCheck(db, access)
     .then((r) => {
@@ -113,14 +168,26 @@ function housekeeping() {
 housekeeping();
 const cleanupTimer = setInterval(housekeeping, CLEANUP_INTERVAL_MS);
 
+// Every minute: end expired busy pauses so a "resumed" event goes out (F06 §7).
+const AUTO_RESUME_INTERVAL_MS = 60 * 1000;
+const autoResumeTimer = setInterval(() => {
+  if (stopped) return;
+  runAutoResume(db)
+    .then((count) => {
+      if (count > 0) logger.info({ count }, 'Paused restaurants resumed');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Auto-resume failed'));
+}, AUTO_RESUME_INTERVAL_MS);
+
 logger.info('Worker started');
 
 onShutdown(async () => {
   stopped = true;
   clearInterval(relayTimer);
   clearInterval(cleanupTimer);
-  await domainEventsWorker.close();
-  await domainEvents.close();
+  clearInterval(autoResumeTimer);
+  await Promise.all([domainEventsWorker.close(), imageWorker.close()]);
+  await Promise.all([domainEvents.close(), imageQueue.close()]);
   await pool.end();
   await Promise.all([queueConnection.quit(), workerConnection.quit()]);
 });

@@ -12,9 +12,10 @@ Plans and specifications live in [`../docs`](../docs/README.md). The feature pla
 
 ```bash
 cp .env.example .env
-docker compose up -d --wait   # Postgres+PostGIS :5433, Redis :6379, Mailpit UI :8025
+docker compose up -d --wait   # Postgres+PostGIS :5433, Redis :6379, Mailpit UI :8025, MinIO :9000/:9001
 npm install
 npm run db:migrate
+npm run storage:setup         # creates the local upload bucket (once)
 npm run dev                   # API on http://localhost:4000
 npm run dev:worker            # outbox relay + background jobs (second terminal)
 ```
@@ -32,6 +33,7 @@ API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/li
 | `test:integration`                   | Real PostGIS + Redis through Testcontainers (Docker required; the first run pulls images)                                                                |
 | `db:generate`                        | Create a migration from `src/models` changes (commit it)                                                                                                 |
 | `db:migrate` / `db:migrate:prod`     | Apply migrations (dev / compiled release step)                                                                                                           |
+| `storage:setup`                      | Create/configure the local MinIO bucket (public `public/*`, lifecycle). Not for production buckets                                                       |
 | `admin:create` / `admin:create:prod` | Create a platform admin: `npm run admin:create -- --email a@b.dk --role super`. Prints the TOTP setup URL (password from `ADMIN_PASSWORD`, or generated) |
 
 > **Windows note:** run the tests with `npm test…`, not `npx vitest`. The wrapper in `scripts/vitest.mjs` fixes a Vitest problem when the shell reports a lower-case drive letter (`d:\`), which happens in Git Bash.
@@ -58,6 +60,18 @@ API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/li
 
 - Local flow: `CVR_PROVIDER=fake` (any valid CVR is an active test company; `10000017` ceased, `10000025` not found, `99xxxxxx` register unavailable). Applications email `SALES_INBOX_EMAIL` (see Mailpit).
 - New go-live requirements go into `GO_LIVE_CHECKS` in `src/services/restaurant-setup.service.ts`.
+
+## Restaurant profile, hours & status (F06)
+
+- Opening-hours logic is pure and table-tested in `src/services/hours.ts` (`computeStatus`, `serviceStatus`, `validateWeekly`); times are Copenhagen wall-clock, DST-aware.
+- Public reads: `GET /api/v1/restaurants/:slug` (live/paused only, `Cache-Control: public, max-age=5`) and `GET /api/v1/cuisines`.
+- `restaurant.updated/paused/resumed` events POST to `FRONTEND_REVALIDATE_URL` with the `x-revalidate-secret` header (`REVALIDATE_SECRET`); unset = skipped. The worker ends expired busy pauses every minute.
+
+## Uploads (F07)
+
+- Browser → presigned POST straight to S3-compatible storage (`POST …/uploads/presign`, then `…/complete`); the API never handles file bytes. The worker's `image-processing` queue (sharp) checks magic bytes, strips EXIF/GPS and writes `thumb`/`card`/`full` as WebP + AVIF (+ JPEG for `full`) under `public/media/{id}/`.
+- Only `public/*` is readable (served via `MEDIA_PUBLIC_BASE_URL`, a CDN in production); originals stay private and are deleted after 7 days, unattached uploads after 24 h.
+- Attach images in the owning transaction with `attachMedia()` / `detachMedia()` from `src/services/media.service.ts` (one image per entity; F08 uses `menu_item`).
 
 ## Structure (MVC)
 
@@ -97,4 +111,9 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | ------------------------------------------- | ------- |
 | F01 Foundation                              | ✅ done |
 | F02 Authentication                          | ✅ done |
-| F03 Authorization (RBAC) & tenant isolation | next    |
+| F03 Authorization (RBAC) & tenant isolation | ✅ done |
+| F04 Audit log                               | ✅ done |
+| F05 Merchant onboarding                     | ✅ done |
+| F06 Restaurant profile, hours & status      | ✅ done |
+| F07 Uploads (logo, cover, images)           | ✅ done |
+| F08 Menu management                         | next    |

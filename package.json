@@ -25,10 +25,13 @@
     "db:migrate:prod": "node dist/db/migrate.cli.js",
     "db:studio": "drizzle-kit studio",
     "admin:create": "tsx src/scripts/create-admin.ts",
-    "admin:create:prod": "node dist/scripts/create-admin.js"
+    "admin:create:prod": "node dist/scripts/create-admin.js",
+    "storage:setup": "tsx src/scripts/setup-storage.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",
+    "@aws-sdk/client-s3": "^3.1185.0",
+    "@aws-sdk/s3-presigned-post": "^3.1185.0",
     "@node-rs/argon2": "^2.2.2",
     "@sentry/node": "^11.23.0",
     "bullmq": "^6.7.12",
@@ -46,6 +49,7 @@
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
     "rate-limiter-flexible": "^11.7.1",
+    "sharp": "^0.35.6",
     "uuid": "^14.0.3",
     "zod": "^4.6.7"
   },

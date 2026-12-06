@@ -101,6 +101,92 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'restaurant.write',
   },
+  // --- Profile, hours and status (F06) ---
+  {
+    id: 'restaurant.update',
+    method: 'patch',
+    path: '/restaurants/:restaurantId',
+    scope: 'restaurant',
+    permission: 'restaurant.write',
+  },
+  {
+    id: 'hours.get',
+    method: 'get',
+    path: '/restaurants/:restaurantId/opening-hours',
+    scope: 'restaurant',
+    permission: 'restaurant.read',
+  },
+  {
+    id: 'hours.put',
+    method: 'put',
+    path: '/restaurants/:restaurantId/opening-hours',
+    scope: 'restaurant',
+    permission: 'restaurant.hours.write',
+  },
+  {
+    id: 'special.list',
+    method: 'get',
+    path: '/restaurants/:restaurantId/special-hours',
+    scope: 'restaurant',
+    permission: 'restaurant.read',
+  },
+  {
+    id: 'special.create',
+    method: 'post',
+    path: '/restaurants/:restaurantId/special-hours',
+    scope: 'restaurant',
+    permission: 'restaurant.hours.write',
+  },
+  {
+    id: 'special.delete',
+    method: 'delete',
+    path: '/restaurants/:restaurantId/special-hours/:specialHoursId',
+    scope: 'restaurant',
+    permission: 'restaurant.hours.write',
+  },
+  {
+    id: 'restaurant.pause',
+    method: 'post',
+    path: '/restaurants/:restaurantId/pause',
+    scope: 'restaurant',
+    permission: 'restaurant.pause',
+  },
+  {
+    id: 'restaurant.resume',
+    method: 'post',
+    path: '/restaurants/:restaurantId/resume',
+    scope: 'restaurant',
+    permission: 'restaurant.pause',
+  },
+  {
+    id: 'restaurant.prepTime',
+    method: 'patch',
+    path: '/restaurants/:restaurantId/prep-time',
+    scope: 'restaurant',
+    permission: 'restaurant.pause',
+  },
+  // --- Uploads (F07) ---
+  {
+    id: 'media.presign',
+    method: 'post',
+    path: '/restaurants/:restaurantId/uploads/presign',
+    scope: 'restaurant',
+    permission: 'media.upload',
+  },
+  {
+    id: 'media.complete',
+    method: 'post',
+    path: '/restaurants/:restaurantId/uploads/:mediaId/complete',
+    scope: 'restaurant',
+    permission: 'media.upload',
+  },
+  {
+    id: 'media.get',
+    method: 'get',
+    path: '/restaurants/:restaurantId/uploads/:mediaId',
+    scope: 'restaurant',
+    permission: 'restaurant.read',
+  },
 ] as const satisfies readonly MerchantRouteSpec[];
 
 export type MerchantRouteId = (typeof MERCHANT_ROUTES)[number]['id'];

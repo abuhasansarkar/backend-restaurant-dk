@@ -5,6 +5,7 @@ import type { Db } from './config/db.js';
 import type { CvrProvider } from './integrations/cvr/cvr-provider.js';
 import type { PasswordBreachChecker } from './integrations/passwords/breach-checker.js';
 import type { SmsProvider } from './integrations/sms/sms-provider.js';
+import type { ObjectStorage } from './integrations/storage/object-storage.js';
 
 /** Everything the HTTP app needs, injected so tests can pass real containers or fakes. */
 export interface AppDeps {
@@ -15,4 +16,5 @@ export interface AppDeps {
   sms: SmsProvider;
   breachChecker: PasswordBreachChecker;
   cvr: CvrProvider;
+  storage: ObjectStorage;
 }

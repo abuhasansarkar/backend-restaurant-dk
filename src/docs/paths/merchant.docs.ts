@@ -16,7 +16,10 @@ import {
 import { problemResponse, registry } from '../registry.js';
 
 export const TenantRoleSchema = z.enum([...STAFF_ROLES, 'owner']);
-const PermissionSchema = registry.register('MerchantPermission', z.enum(MERCHANT_PERMISSIONS));
+export const PermissionSchema = registry.register(
+  'MerchantPermission',
+  z.enum(MERCHANT_PERMISSIONS),
+);
 
 const RestaurantAccessSchema = registry.register(
   'RestaurantAccess',
@@ -40,24 +43,11 @@ const MerchantMeSchema = registry.register(
   }),
 );
 
-const RestaurantSchema = registry.register(
-  'MerchantRestaurant',
-  z.object({
-    id: z.uuid(),
-    merchantId: z.uuid(),
-    name: z.string(),
-    slug: z.string(),
-    status: z.enum(RESTAURANT_STATUSES),
-    roles: z.array(TenantRoleSchema),
-    permissions: z.array(PermissionSchema),
-  }),
-);
-
-const json = (schema: z.ZodType) => ({ content: { 'application/json': { schema } } });
-const restaurantParams = z.object({ restaurantId: z.uuid() });
+export const json = (schema: z.ZodType) => ({ content: { 'application/json': { schema } } });
+export const restaurantParams = z.object({ restaurantId: z.uuid() });
 
 /** OpenAPI path + `x-permissions` straight from the route table, so docs cannot drift. */
-function route(id: MerchantRouteId) {
+export function route(id: MerchantRouteId) {
   const spec = MERCHANT_ROUTES.find((r) => r.id === id)!;
   return {
     method: spec.method,
@@ -68,7 +58,7 @@ function route(id: MerchantRouteId) {
   };
 }
 
-const tenantErrors = {
+export const tenantErrors = {
   401: problemResponse('UNAUTHORIZED'),
   403: problemResponse('FORBIDDEN, MERCHANT_SUSPENDED'),
 };
@@ -78,19 +68,6 @@ registry.registerPath({
   summary: 'My merchant, role and restaurants (with my permissions per restaurant)',
   responses: {
     200: { description: 'Merchant access', ...json(MerchantMeSchema) },
-    ...tenantErrors,
-  },
-});
-
-registry.registerPath({
-  ...route('restaurant.get'),
-  summary: 'One of my restaurants',
-  description:
-    'Restaurants of other merchants, and of my merchant that I am not assigned to, return 404 (never 403).',
-  request: { params: restaurantParams },
-  responses: {
-    200: { description: 'Restaurant', ...json(RestaurantSchema) },
-    404: problemResponse('NOT_FOUND'),
     ...tenantErrors,
   },
 });
@@ -299,7 +276,7 @@ registry.registerPath({
           canGoLive: z.boolean(),
           blockers: z.array(z.string()).openapi({
             description:
-              'RESTAURANT_SUSPENDED, MERCHANT_NOT_VERIFIED, NO_VERIFIED_POS (+ hours, menu, zones in later features)',
+              'RESTAURANT_SUSPENDED, MERCHANT_NOT_VERIFIED, NO_VERIFIED_POS, NO_OPENING_HOURS, NO_ADDRESS, NO_SERVICE_ENABLED, NO_LOGO (+ menu, zones in later features)',
           }),
         }),
       ),

@@ -13,6 +13,7 @@ export const MERCHANT_PERMISSIONS = [
   'restaurant.write', // profile, settings (F06)
   'restaurant.hours.write',
   'restaurant.pause', // pause/resume, busy mode, prep time
+  'media.upload', // images; attaching them still needs restaurant.write / menu.write (F07)
   'zone.write',
   'menu.read',
   'menu.write',
@@ -59,6 +60,7 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'restaurant.write': ['manager'],
   'restaurant.hours.write': ['manager'],
   'restaurant.pause': ['manager', 'cashier'],
+  'media.upload': ['manager'],
   'zone.write': ['manager'],
   'menu.read': FLOOR,
   'menu.write': ['manager'],

@@ -1,6 +1,8 @@
-import { and, eq, like, or } from 'drizzle-orm';
+import { and, eq, like, ne, or } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import type { RestaurantTenantContext, TenantContext } from '../middlewares/tenant.js';
+import { openingHours } from '../models/hours.js';
+import { media } from '../models/media.js';
 import { merchants, restaurants, type Restaurant } from '../models/merchants.js';
 import { posDevices } from '../models/onboarding.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
@@ -16,6 +18,9 @@ export type GoLiveBlocker =
   | 'NO_VERIFIED_POS'
   // Added by later features:
   | 'NO_OPENING_HOURS' // F06
+  | 'NO_ADDRESS' // F06: address and map pin
+  | 'NO_SERVICE_ENABLED' // F06: neither delivery nor pickup
+  | 'NO_LOGO' // F07
   | 'NO_MENU_ITEMS' // F08
   | 'NO_DELIVERY_ZONE_OR_PICKUP'; // F10
 
@@ -45,6 +50,33 @@ export const GO_LIVE_CHECKS: GoLiveCheck[] = [
       .limit(1);
     return device ? null : 'NO_VERIFIED_POS';
   },
+  // F06
+  async (db, restaurant) => {
+    const [interval] = await db
+      .select({ id: openingHours.id })
+      .from(openingHours)
+      .where(eq(openingHours.restaurantId, restaurant.id))
+      .limit(1);
+    return interval ? null : 'NO_OPENING_HOURS';
+  },
+  async (_db, r) =>
+    r.addressStreet && r.addressPostcode && r.addressCity && r.location ? null : 'NO_ADDRESS',
+  async (_db, r) => (r.deliveryEnabled || r.pickupEnabled ? null : 'NO_SERVICE_ENABLED'),
+  // F07
+  async (db, restaurant) => {
+    const [logo] = await db
+      .select({ id: media.id })
+      .from(media)
+      .where(
+        and(
+          eq(media.attachedToType, 'restaurant_logo'),
+          eq(media.attachedToId, restaurant.id),
+          eq(media.status, 'ready'),
+        ),
+      )
+      .limit(1);
+    return logo ? null : 'NO_LOGO';
+  },
 ];
 
 export async function goLiveBlockers(db: DbOrTx, restaurant: Restaurant): Promise<GoLiveBlocker[]> {
@@ -52,21 +84,31 @@ export async function goLiveBlockers(db: DbOrTx, restaurant: Restaurant): Promis
   return results.filter((r): r is GoLiveBlocker => r !== null);
 }
 
-export function createRestaurantSetupService({ db, access }: { db: Db; access: AccessService }) {
-  async function uniqueSlug(tx: DbOrTx, name: string): Promise<string> {
-    const base = slugify(name);
-    const taken = new Set(
-      (
-        await tx
-          .select({ slug: restaurants.slug })
-          .from(restaurants)
-          .where(or(eq(restaurants.slug, base), like(restaurants.slug, `${base}-%`)))
-      ).map((r) => r.slug),
-    );
-    if (!taken.has(base)) return base;
-    for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
-  }
+/**
+ * A free slug for `source` (name, or name + city): `pizza-roma-aarhus-c`, `-2`, `-3`, …
+ * `excludeId` lets a restaurant keep (or re-take) its own slug.
+ */
+export async function uniqueRestaurantSlug(
+  tx: DbOrTx,
+  source: string,
+  excludeId?: string,
+): Promise<string> {
+  const base = slugify(source);
+  const conditions = [or(eq(restaurants.slug, base), like(restaurants.slug, `${base}-%`))];
+  if (excludeId) conditions.push(ne(restaurants.id, excludeId));
+  const taken = new Set(
+    (
+      await tx
+        .select({ slug: restaurants.slug })
+        .from(restaurants)
+        .where(and(...conditions))
+    ).map((r) => r.slug),
+  );
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+}
 
+export function createRestaurantSetupService({ db, access }: { db: Db; access: AccessService }) {
   async function loadForTenant(tx: DbOrTx, tenant: RestaurantTenantContext) {
     const [restaurant] = await tx
       .select()
@@ -104,7 +146,7 @@ export function createRestaurantSetupService({ db, access }: { db: Db; access: A
               .values({
                 merchantId: tenant.merchantId,
                 name: input.name.trim(),
-                slug: await uniqueSlug(tx, input.name),
+                slug: await uniqueRestaurantSlug(tx, input.name),
               })
               .returning();
             await recordAudit(tx, ctx, {

@@ -11,6 +11,10 @@ import { runMigrations } from '../../src/db/migrate.js';
 import { FakeCvrProvider } from '../../src/integrations/cvr/cvr-provider.js';
 import { NoopBreachChecker } from '../../src/integrations/passwords/breach-checker.js';
 import { ConsoleSmsProvider } from '../../src/integrations/sms/sms-provider.js';
+import {
+  MemoryObjectStorage,
+  type ObjectStorage,
+} from '../../src/integrations/storage/object-storage.js';
 
 export const POSTGIS_IMAGE = 'postgis/postgis:17-3.5';
 export const REDIS_IMAGE = 'redis:7-alpine';
@@ -34,7 +38,7 @@ export const testConfig = (overrides: Partial<AppConfig> = {}): AppConfig => ({
 
 export interface TestInfra {
   deps: Omit<AppDeps, 'config'> & { sms: ConsoleSmsProvider };
-  makeApp: (config?: Partial<AppConfig>) => Express;
+  makeApp: (config?: Partial<AppConfig>, overrides?: Partial<Omit<AppDeps, 'config'>>) => Express;
   pgContainer: StartedPostgreSqlContainer;
   redisContainer: StartedRedisContainer;
   stop: () => Promise<void>;
@@ -58,13 +62,15 @@ export async function startTestInfra(): Promise<TestInfra> {
     sms: new ConsoleSmsProvider('Test'),
     breachChecker: new NoopBreachChecker(),
     cvr: new FakeCvrProvider(),
+    storage: new MemoryObjectStorage() as ObjectStorage,
   };
 
   return {
     deps,
     pgContainer,
     redisContainer,
-    makeApp: (config) => createApp({ ...deps, config: testConfig(config) }),
+    makeApp: (config, overrides) =>
+      createApp({ ...deps, ...overrides, config: testConfig(config) }),
     stop: async () => {
       await redis.quit();
       await pool.end();
