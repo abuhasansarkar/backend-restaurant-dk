@@ -5,6 +5,7 @@ import type { AuthConfig } from '../config/app-config.js';
 import type { Db } from '../config/db.js';
 import type { PasswordBreachChecker } from '../integrations/passwords/breach-checker.js';
 import { emailTokens, refreshTokens } from '../models/auth.js';
+import { merchantMemberships } from '../models/merchants.js';
 import { adminUsers, type AdminRole, type Locale, type User } from '../models/users.js';
 import { usersRepository, type DbOrTx } from '../repositories/users.repository.js';
 import type { IssuedSession } from '../utils/cookies.js';
@@ -12,6 +13,7 @@ import { decrypt, randomToken, sha256 } from '../utils/crypto.js';
 import { AppError, getPgErrorCode } from '../utils/errors.js';
 import { checkPasswordPolicy } from '../utils/password-policy.js';
 import { verifyTotp } from '../utils/totp.js';
+import { recordAudit, type AuditContext } from './audit.service.js';
 import { enqueueEvent } from './outbox.service.js';
 import type { TokenService } from './token.service.js';
 
@@ -29,7 +31,24 @@ export const AUTH_EVENTS = {
 export interface RequestMeta {
   ip?: string;
   userAgent?: string;
+  requestId?: string;
 }
+
+/** Audit actions written by this service (F04 §3). */
+export const AUTH_AUDIT = {
+  login: 'auth.login',
+  loginFailed: 'auth.login_failed',
+  logoutAll: 'auth.logout_all',
+  passwordReset: 'auth.password_reset',
+} as const;
+
+const auditCtx = (meta: RequestMeta, userId: string, actorRole: string): AuditContext => ({
+  actorUserId: userId,
+  actorRole,
+  ip: meta.ip ?? null,
+  userAgent: meta.userAgent ?? null,
+  requestId: meta.requestId ?? null,
+});
 
 export interface SessionResult extends IssuedSession {
   user: User;
@@ -189,15 +208,47 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
         await verify(await dummyHashPromise, input.password);
         throw Err.invalidCredentials();
       }
-      if (!(await verify(user.passwordHash, input.password))) throw Err.invalidCredentials();
+      const passwordOk = await verify(user.passwordHash, input.password);
+      const adminRole = await usersRepository.findAdminRole(db, user.id);
+      if (!passwordOk) {
+        // Failed admin logins are security events (F04 §3); customer failures are not audited.
+        if (adminRole) {
+          await recordAudit(db, auditCtx(meta, user.id, `admin:${adminRole}`), {
+            action: AUTH_AUDIT.loginFailed,
+            entity: 'user',
+            entityId: user.id,
+            reason: 'wrong_password',
+          });
+        }
+        throw Err.invalidCredentials();
+      }
       if (user.status === 'blocked') throw Err.blocked();
 
-      if (await usersRepository.findAdminRole(db, user.id)) {
+      if (adminRole) {
         return { kind: 'mfa_challenge', challengeToken: await tokens.signMfaChallenge(user.id) };
       }
 
       return db.transaction(async (tx) => {
         await usersRepository.update(tx, user.id, { lastLoginAt: new Date() });
+        // Staff logins are audited (with their merchant); customer logins are not.
+        const [membership] = await tx
+          .select({
+            merchantId: merchantMemberships.merchantId,
+            isOwner: merchantMemberships.isOwner,
+          })
+          .from(merchantMemberships)
+          .where(
+            and(eq(merchantMemberships.userId, user.id), eq(merchantMemberships.status, 'active')),
+          )
+          .limit(1);
+        if (membership) {
+          await recordAudit(tx, auditCtx(meta, user.id, membership.isOwner ? 'owner' : 'staff'), {
+            action: AUTH_AUDIT.login,
+            entity: 'user',
+            entityId: user.id,
+            merchantId: membership.merchantId,
+          });
+        }
         return {
           kind: 'session' as const,
           ...(await issueSession(tx, user, { mfa: false, meta })),
@@ -218,10 +269,21 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
       ]);
       if (!user || !admin || user.status !== 'active') throw Err.invalidCredentials();
 
-      const step = verifyTotp(decrypt(config.encryptionKey, admin.totpSecretEnc), input.code);
-      if (step === null) throw Err.totpInvalid();
+      const ctx = auditCtx(meta, user.id, `admin:${admin.role}`);
+      const failed = async (reason: string) => {
+        await recordAudit(db, ctx, {
+          action: AUTH_AUDIT.loginFailed,
+          entity: 'user',
+          entityId: user.id,
+          reason,
+        });
+        return Err.totpInvalid();
+      };
 
-      return db.transaction(async (tx) => {
+      const step = verifyTotp(decrypt(config.encryptionKey, admin.totpSecretEnc), input.code);
+      if (step === null) throw await failed('totp_invalid');
+
+      const session = await db.transaction(async (tx) => {
         // Accept each code once: the update only succeeds for a step newer than the last one used.
         const updated = await tx
           .update(adminUsers)
@@ -233,11 +295,14 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
             ),
           )
           .returning({ userId: adminUsers.userId });
-        if (updated.length === 0) throw Err.totpInvalid();
+        if (updated.length === 0) return null; // replayed code
 
         await usersRepository.update(tx, user.id, { lastLoginAt: new Date() });
+        await recordAudit(tx, ctx, { action: AUTH_AUDIT.login, entity: 'user', entityId: user.id });
         return issueSession(tx, user, { mfa: true, meta });
       });
+      if (!session) throw await failed('totp_replay');
+      return session;
     },
 
     async refresh(rawToken: string, meta: RequestMeta): Promise<SessionResult> {
@@ -300,8 +365,15 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
       if (row) await revokeFamily(db, row.familyId);
     },
 
-    async logoutAll(userId: string): Promise<void> {
-      await revokeAllForUser(db, userId);
+    async logoutAll(userId: string, meta: RequestMeta, actorRole = 'user'): Promise<void> {
+      await db.transaction(async (tx) => {
+        await revokeAllForUser(tx, userId);
+        await recordAudit(tx, auditCtx(meta, userId, actorRole), {
+          action: AUTH_AUDIT.logoutAll,
+          entity: 'user',
+          entityId: userId,
+        });
+      });
     },
 
     async verifyEmail(rawToken: string): Promise<void> {
@@ -335,7 +407,10 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
       });
     },
 
-    async resetPassword(input: { token: string; password: string }): Promise<void> {
+    async resetPassword(
+      input: { token: string; password: string },
+      meta: RequestMeta = {},
+    ): Promise<void> {
       const tokenHash = sha256(input.token);
       const [token] = await db
         .select()
@@ -377,6 +452,12 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
           emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
         });
         await revokeAllForUser(tx, user.id);
+        await recordAudit(tx, auditCtx(meta, user.id, 'user'), {
+          action: AUTH_AUDIT.passwordReset,
+          entity: 'user',
+          entityId: user.id,
+          metadata: { sessionsRevoked: true },
+        });
       });
     },
 

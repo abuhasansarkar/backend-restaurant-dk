@@ -1,6 +1,7 @@
 import type { Request, RequestHandler, Response } from 'express';
 import type { AuthConfig } from '../config/app-config.js';
 import type { AccessService } from '../services/access.service.js';
+import { actorRoleFromRequest } from '../services/audit.service.js';
 import type { AuthService, RequestMeta, SessionResult } from '../services/auth.service.js';
 import type { OtpService } from '../services/otp.service.js';
 import type { TokenService } from '../services/token.service.js';
@@ -33,6 +34,7 @@ interface Deps {
 }
 
 const meta = (req: Request): RequestMeta => ({
+  requestId: req.requestId,
   ...(req.ip ? { ip: req.ip } : {}),
   ...(req.get('user-agent') ? { userAgent: req.get('user-agent') } : {}),
 });
@@ -91,7 +93,7 @@ export function createAuthController({ config, authService, otpService, tokens, 
   };
 
   const logoutAll: RequestHandler = async (req, res) => {
-    await authService.logoutAll(req.auth!.userId);
+    await authService.logoutAll(req.auth!.userId, meta(req), actorRoleFromRequest(req));
     clearSessionCookies(res, config);
     res.status(204).end();
   };
@@ -107,7 +109,7 @@ export function createAuthController({ config, authService, otpService, tokens, 
   };
 
   const resetPassword: RequestHandler = async (req, res) => {
-    await authService.resetPassword(req.valid.body as ResetPasswordBody);
+    await authService.resetPassword(req.valid.body as ResetPasswordBody, meta(req));
     clearSessionCookies(res, config);
     res.status(204).end();
   };

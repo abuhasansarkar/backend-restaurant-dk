@@ -10,6 +10,7 @@ import {
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors, getPgErrorCode } from '../utils/errors.js';
 import type { AccessService, MerchantAccess } from './access.service.js';
+import { recordAudit, SYSTEM_ACTOR, type AuditContext } from './audit.service.js';
 import { enqueueEvent } from './outbox.service.js';
 
 export const MEMBERSHIP_EVENTS = {
@@ -20,6 +21,11 @@ export interface RoleGrant {
   restaurantId: string;
   role: StaffRole;
 }
+
+const sortGrants = (grants: readonly RoleGrant[]) =>
+  [...grants]
+    .map((g) => ({ restaurantId: g.restaurantId, role: g.role }))
+    .sort((a, b) => `${a.restaurantId}:${a.role}`.localeCompare(`${b.restaurantId}:${b.role}`));
 
 const Err = {
   memberElsewhere: () =>
@@ -127,13 +133,46 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
       .onConflictDoNothing();
   }
 
-  const changed = (tx: DbOrTx, merchantId: string, userId: string, change: string) =>
-    enqueueEvent(tx, {
+  async function currentRoles(tx: DbOrTx, membershipId: string) {
+    const rows = await tx
+      .select({
+        restaurantId: membershipRestaurantRoles.restaurantId,
+        role: membershipRestaurantRoles.role,
+      })
+      .from(membershipRestaurantRoles)
+      .where(eq(membershipRestaurantRoles.membershipId, membershipId));
+    return sortGrants(rows);
+  }
+
+  /** Outbox event (sockets, cache) + audit entry, in the same transaction as the change. */
+  async function changed(
+    tx: DbOrTx,
+    ctx: AuditContext,
+    c: {
+      merchantId: string;
+      membershipId: string;
+      userId: string;
+      change: string;
+      before: Record<string, unknown> | null;
+      after: Record<string, unknown> | null;
+    },
+  ) {
+    await enqueueEvent(tx, {
       aggregate: 'merchant',
-      aggregateId: merchantId,
+      aggregateId: c.merchantId,
       eventType: MEMBERSHIP_EVENTS.changed,
-      payload: { merchantId, userId, change },
+      payload: { merchantId: c.merchantId, userId: c.userId, change: c.change },
     });
+    await recordAudit(tx, ctx, {
+      action: `staff.${c.change}`,
+      entity: 'membership',
+      entityId: c.membershipId,
+      merchantId: c.merchantId,
+      before: c.before,
+      after: c.after,
+      metadata: { userId: c.userId },
+    });
+  }
 
   function mapDbError(err: unknown): never {
     const code = getPgErrorCode(err);
@@ -147,12 +186,15 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
      * Adds a person to a merchant (system use: onboarding, accepted invites). Callers check who
      * is allowed to trigger it. Re-activates a previously removed membership.
      */
-    async addMember(input: {
-      merchantId: string;
-      userId: string;
-      isOwner?: boolean;
-      roles?: readonly RoleGrant[];
-    }): Promise<string> {
+    async addMember(
+      input: {
+        merchantId: string;
+        userId: string;
+        isOwner?: boolean;
+        roles?: readonly RoleGrant[];
+      },
+      ctx: AuditContext = SYSTEM_ACTOR,
+    ): Promise<string> {
       let membershipId: string;
       try {
         membershipId = await db.transaction(async (tx) => {
@@ -169,7 +211,14 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
             })
             .returning({ id: merchantMemberships.id });
           await writeRoles(tx, input.merchantId, row!.id, input.roles ?? []);
-          await changed(tx, input.merchantId, input.userId, 'added');
+          await changed(tx, ctx, {
+            merchantId: input.merchantId,
+            membershipId: row!.id,
+            userId: input.userId,
+            change: 'added',
+            before: null,
+            after: { isOwner: input.isOwner ?? false, roles: sortGrants(input.roles ?? []) },
+          });
           return row!.id;
         });
       } catch (err) {
@@ -180,15 +229,28 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
     },
 
     /** Replaces a member's restaurant roles. */
-    async setRoles(actor: MerchantAccess, membershipId: string, grants: readonly RoleGrant[]) {
+    async setRoles(
+      actor: MerchantAccess,
+      membershipId: string,
+      grants: readonly RoleGrant[],
+      ctx: AuditContext = SYSTEM_ACTOR,
+    ) {
       assertCanGrant(actor, grants);
       let userId: string;
       try {
         userId = await db.transaction(async (tx) => {
           const target = await loadTarget(tx, actor, membershipId);
           await assertCanManage(tx, actor, target);
+          const before = await currentRoles(tx, target.id);
           await writeRoles(tx, actor.merchantId, target.id, grants);
-          await changed(tx, actor.merchantId, target.userId, 'roles');
+          await changed(tx, ctx, {
+            merchantId: actor.merchantId,
+            membershipId: target.id,
+            userId: target.userId,
+            change: 'roles_changed',
+            before: { roles: before },
+            after: { roles: sortGrants(grants) },
+          });
           return target.userId;
         });
       } catch (err) {
@@ -198,7 +260,12 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
     },
 
     /** Grants or revokes owner status. Owners only; the last owner cannot be demoted. */
-    async setOwner(actor: MerchantAccess, membershipId: string, isOwner: boolean) {
+    async setOwner(
+      actor: MerchantAccess,
+      membershipId: string,
+      isOwner: boolean,
+      ctx: AuditContext = SYSTEM_ACTOR,
+    ) {
       if (!actor.isOwner) throw Err.ownerProtected();
       const userId = await db.transaction(async (tx) => {
         const target = await loadTarget(tx, actor, membershipId);
@@ -207,19 +274,25 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
           .update(merchantMemberships)
           .set({ isOwner })
           .where(eq(merchantMemberships.id, target.id));
-        await changed(
-          tx,
-          actor.merchantId,
-          target.userId,
-          isOwner ? 'owner_granted' : 'owner_revoked',
-        );
+        await changed(tx, ctx, {
+          merchantId: actor.merchantId,
+          membershipId: target.id,
+          userId: target.userId,
+          change: isOwner ? 'owner_granted' : 'owner_revoked',
+          before: { isOwner: target.isOwner },
+          after: { isOwner },
+        });
         return target.userId;
       });
       await access.invalidateUsers([userId]);
     },
 
     /** Removes a member (keeps the row for history; roles are deleted). */
-    async removeMember(actor: MerchantAccess, membershipId: string) {
+    async removeMember(
+      actor: MerchantAccess,
+      membershipId: string,
+      ctx: AuditContext = SYSTEM_ACTOR,
+    ) {
       const userId = await db.transaction(async (tx) => {
         const target = await loadTarget(tx, actor, membershipId);
         await assertCanManage(tx, actor, target);
@@ -228,8 +301,16 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
           .update(merchantMemberships)
           .set({ status: 'removed', isOwner: false })
           .where(eq(merchantMemberships.id, target.id));
+        const before = await currentRoles(tx, target.id);
         await writeRoles(tx, actor.merchantId, target.id, []);
-        await changed(tx, actor.merchantId, target.userId, 'removed');
+        await changed(tx, ctx, {
+          merchantId: actor.merchantId,
+          membershipId: target.id,
+          userId: target.userId,
+          change: 'removed',
+          before: { status: 'active', isOwner: target.isOwner, roles: before },
+          after: { status: 'removed', isOwner: false, roles: [] },
+        });
         return target.userId;
       });
       await access.invalidateUsers([userId]);

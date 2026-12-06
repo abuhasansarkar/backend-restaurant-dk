@@ -10,6 +10,8 @@ import { createRedis } from './config/redis.js';
 import { handleDomainEvent } from './jobs/domain-events.js';
 import { relayOutboxBatch } from './jobs/outbox-relay.job.js';
 import { QUEUES, createDomainEventsQueue, type DomainEventJob } from './jobs/queues.js';
+import { AUDIT_PARTITION_MONTHS_AHEAD, AUDIT_RETENTION } from './config/audit.js';
+import { maintainAuditPartitions } from './services/audit.service.js';
 import { createAuthService } from './services/auth.service.js';
 import { createOtpService } from './services/otp.service.js';
 import { createTokenService } from './services/token.service.js';
@@ -68,7 +70,7 @@ domainEventsWorker.on('failed', (job, err) =>
   logger.error({ err, jobId: job?.id, eventType: job?.name }, 'Domain event job failed'),
 );
 
-// Hourly housekeeping: expired refresh tokens, email tokens and OTP codes.
+// Hourly housekeeping: expired refresh tokens, email tokens and OTP codes; audit partitions.
 const authService = createAuthService({
   db,
   config: authConfig,
@@ -81,11 +83,19 @@ const otpService = createOtpService({
   sms: createSmsProvider(env),
   config: authConfig,
 });
-const cleanupTimer = setInterval(() => {
+function housekeeping() {
   Promise.all([authService.cleanupExpired(), otpService.cleanupExpired()]).catch((err: unknown) =>
     logger.error({ err }, 'Auth cleanup failed'),
   );
-}, CLEANUP_INTERVAL_MS);
+  // Audit log (F04): create upcoming monthly partitions, drop partitions past retention.
+  maintainAuditPartitions(db, AUDIT_PARTITION_MONTHS_AHEAD, AUDIT_RETENTION)
+    .then((dropped) => {
+      if (dropped > 0) logger.info({ dropped }, 'Expired audit partitions dropped');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Audit partition maintenance failed'));
+}
+housekeeping();
+const cleanupTimer = setInterval(housekeeping, CLEANUP_INTERVAL_MS);
 
 logger.info('Worker started');
 

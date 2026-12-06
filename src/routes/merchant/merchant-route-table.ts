@@ -24,6 +24,20 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'restaurant.read',
   },
+  {
+    id: 'restaurant.activity',
+    method: 'get',
+    path: '/restaurants/:restaurantId/activity',
+    scope: 'restaurant',
+    permission: 'activity.read',
+  },
+  {
+    id: 'merchant.activity',
+    method: 'get',
+    path: '/activity',
+    scope: 'merchant',
+    permission: 'merchant.activity.read',
+  },
 ] as const satisfies readonly MerchantRouteSpec[];
 
 export type MerchantRouteId = (typeof MERCHANT_ROUTES)[number]['id'];

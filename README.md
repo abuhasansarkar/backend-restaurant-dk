@@ -49,6 +49,11 @@ API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/li
 - Merchant endpoints are added as rows in `src/routes/merchant/merchant-route-table.ts` plus a handler with the same id. That automatically applies `tenantScope` (404 for other tenants) and `authorize(permission)`, and adds the route to the cross-tenant test matrix.
 - Admin endpoints use `authorizeAdmin('admin.…')` (admin role + TOTP + permission).
 
+## Audit log (F04)
+
+- Inside the transaction of every audited change: `await recordAudit(tx, auditContextFromRequest(req), { action, entity, entityId, merchantId, restaurantId, before, after })`. Only changed fields are stored; secrets are redacted.
+- `audit_logs` is append-only (DB triggers) and partitioned by month; the worker creates partitions and drops those older than 5 years.
+
 ## Structure (MVC)
 
 ```

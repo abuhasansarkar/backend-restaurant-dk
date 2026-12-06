@@ -76,6 +76,7 @@ exports[`merchant permission table > matches the reviewed role × permission mat
     "staff.read",
     "staff.write",
     "report.read",
+    "activity.read",
   ],
   "owner": [
     "restaurant.read",
@@ -96,6 +97,8 @@ exports[`merchant permission table > matches the reviewed role × permission mat
     "staff.read",
     "staff.write",
     "report.read",
+    "activity.read",
+    "merchant.activity.read",
     "merchant.settings.write",
   ],
 }

@@ -4,6 +4,7 @@ import { registry } from './registry.js';
 import './paths/health.docs.js';
 import './paths/auth.docs.js';
 import './paths/merchant.docs.js';
+import './paths/admin.docs.js';
 
 let cached: ReturnType<OpenApiGeneratorV31['generateDocument']> | undefined;
 

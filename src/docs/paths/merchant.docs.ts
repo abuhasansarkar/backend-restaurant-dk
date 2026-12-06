@@ -6,6 +6,7 @@ import {
   MERCHANT_ROUTES,
   type MerchantRouteId,
 } from '../../routes/merchant/merchant-route-table.js';
+import { merchantActivityQuery } from '../../validators/audit.validators.js';
 import { problemResponse, registry } from '../registry.js';
 
 export const TenantRoleSchema = z.enum([...STAFF_ROLES, 'owner']);
@@ -84,6 +85,62 @@ registry.registerPath({
   responses: {
     200: { description: 'Restaurant', ...json(RestaurantSchema) },
     404: problemResponse('NOT_FOUND'),
+    ...tenantErrors,
+  },
+});
+
+// ---------- Activity (F04) ----------
+
+const ActivityEntrySchema = registry.register(
+  'ActivityEntry',
+  z.object({
+    id: z.uuid(),
+    createdAt: z.string(),
+    actor: z.object({
+      userId: z.uuid().nullable(),
+      role: z
+        .string()
+        .openapi({ description: 'owner, manager, cashier+kitchen, platform_support…' }),
+      name: z.string().nullable(),
+    }),
+    action: z.string().openapi({ example: 'staff.roles_changed' }),
+    entity: z.string(),
+    entityId: z.string().nullable(),
+    restaurantId: z.uuid().nullable(),
+    before: z.record(z.string(), z.unknown()).nullable(),
+    after: z.record(z.string(), z.unknown()).nullable(),
+    reason: z.string().nullable(),
+  }),
+);
+
+const activityPage = json(
+  z.object({ items: z.array(ActivityEntrySchema), nextCursor: z.string().nullable() }),
+);
+const activityQuery = merchantActivityQuery;
+const rangeErrors = problemResponse(
+  'VALIDATION_FAILED, INVALID_RANGE, RANGE_TOO_LARGE, INVALID_CURSOR',
+);
+
+registry.registerPath({
+  ...route('restaurant.activity'),
+  summary: 'Audit trail of one restaurant (newest first)',
+  description: 'Date range max 92 days, default the last 7 days. Paginate with `nextCursor`.',
+  request: { params: restaurantParams, query: activityQuery },
+  responses: {
+    200: { description: 'Activity', ...activityPage },
+    400: rangeErrors,
+    404: problemResponse('NOT_FOUND'),
+    ...tenantErrors,
+  },
+});
+
+registry.registerPath({
+  ...route('merchant.activity'),
+  summary: 'Audit trail of the whole merchant, incl. staff changes and logins (owners)',
+  request: { query: activityQuery },
+  responses: {
+    200: { description: 'Activity', ...activityPage },
+    400: rangeErrors,
     ...tenantErrors,
   },
 });

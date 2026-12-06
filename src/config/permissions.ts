@@ -27,6 +27,8 @@ export const MERCHANT_PERMISSIONS = [
   'staff.read',
   'staff.write', // invite, change roles, remove (never owners, F15)
   'report.read',
+  'activity.read', // audit trail of one restaurant (F04)
+  'merchant.activity.read', // owner only: audit trail of the whole merchant, incl. staff changes
   'merchant.settings.write', // owner only: company, billing, owners
 ] as const;
 
@@ -71,6 +73,8 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'staff.read': ['manager'],
   'staff.write': ['manager'],
   'report.read': ['manager'],
+  'activity.read': ['manager'],
+  'merchant.activity.read': [],
   'merchant.settings.write': [],
 };
 
@@ -98,6 +102,8 @@ export const ALLOWED_WHEN_SUSPENDED: ReadonlySet<MerchantPermission> = new Set([
   'order.read',
   'report.read',
   'staff.read',
+  'activity.read',
+  'merchant.activity.read',
 ]);
 
 export function roleHasPermission(role: StaffRole | 'owner', permission: MerchantPermission) {

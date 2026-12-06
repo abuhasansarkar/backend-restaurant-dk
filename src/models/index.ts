@@ -3,3 +3,4 @@ export * from './platform.js';
 export * from './users.js';
 export * from './auth.js';
 export * from './merchants.js';
+export * from './audit.js';
