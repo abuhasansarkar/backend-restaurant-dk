@@ -60,6 +60,12 @@ const envSchema = z.object({
   SMS_PROVIDER: z.enum(['console']).default('console'),
   SMS_SENDER: z.string().max(11).default('Restaurant'),
 
+  // --- Merchant onboarding (F05) ---
+  /** "manual" = admins verify companies by hand; "fake" is for development/tests only. */
+  CVR_PROVIDER: z.enum(['manual', 'fake']).default('manual'),
+  /** Receives "new merchant application" notifications. */
+  SALES_INBOX_EMAIL: z.email().default('sales@localhost.test'),
+
   /** Check new passwords against Have I Been Pwned (k-anonymity range API). */
   HIBP_ENABLED: envBool().transform((v) => v ?? false),
 });
@@ -71,6 +77,13 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       code: 'custom',
       path: ['SMS_PROVIDER'],
       message: 'the console SMS provider cannot be used in production',
+    });
+  }
+  if (env.CVR_PROVIDER === 'fake') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['CVR_PROVIDER'],
+      message: 'the fake CVR provider cannot be used in production',
     });
   }
   if (env.COOKIE_SECURE === false) {

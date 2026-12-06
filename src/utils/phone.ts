@@ -53,3 +53,12 @@ export function normalizePhone(input: string): string | null {
 export function maskPhone(e164: string): string {
   return `${e164.slice(0, 3)} •• •• •• ${e164.slice(-2)}`;
 }
+
+/** Business phone numbers (landlines allowed), Danish by default. Returns E.164 or null. */
+export function normalizeBusinessPhone(input: string): string | null {
+  const parsed = parsePhoneNumberFromString(input.trim(), 'DK');
+  if (!parsed || !parsed.isValid() || !parsed.country || !ALLOWED_COUNTRIES.has(parsed.country)) {
+    return null;
+  }
+  return parsed.number;
+}

@@ -1,17 +1,29 @@
 import { Router } from 'express';
 import type { AppDeps } from '../app-deps.js';
 import { createAuditController } from '../controllers/audit.controller.js';
+import { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
 import { createAuthController } from '../controllers/auth.controller.js';
 import { createMerchantController } from '../controllers/merchant.controller.js';
+import { createOnboardingController } from '../controllers/onboarding.controller.js';
 import { authenticate } from '../middlewares/authenticate.js';
 import { csrfProtection } from '../middlewares/csrf.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
 import { validate } from '../middlewares/validate.js';
 import { createAccessService } from '../services/access.service.js';
+import { createAdminMerchantsService } from '../services/admin-merchants.service.js';
 import { createAuthService } from '../services/auth.service.js';
+import { createMembershipService } from '../services/membership.service.js';
+import { createOnboardingService } from '../services/onboarding.service.js';
 import { createOtpService } from '../services/otp.service.js';
+import { createRestaurantSetupService } from '../services/restaurant-setup.service.js';
 import { createTokenService } from '../services/token.service.js';
 import { merchantActivityQuery } from '../validators/audit.validators.js';
+import {
+  applyBody,
+  createRestaurantBody,
+  cvrParams,
+  posClaimBody,
+} from '../validators/onboarding.validators.js';
 import { adminRoutes } from './admin.routes.js';
 import { authRoutes, meRoutes } from './auth.routes.js';
 import { docsRoutes } from './docs.routes.js';
@@ -46,6 +58,32 @@ export function apiRoutes(deps: AppDeps): Router {
   });
   const merchantController = createMerchantController({ db: deps.db });
   const auditController = createAuditController({ db: deps.db });
+  const memberships = createMembershipService({ db: deps.db, access });
+  const onboarding = createOnboardingService({
+    db: deps.db,
+    cvr: deps.cvr,
+    access,
+    memberships,
+    config: config.auth,
+  });
+  const restaurantSetup = createRestaurantSetupService({ db: deps.db, access });
+  const onboardingController = createOnboardingController({
+    db: deps.db,
+    onboarding,
+    restaurantSetup,
+  });
+  const adminMerchantsController = createAdminMerchantsController({
+    db: deps.db,
+    admin: createAdminMerchantsService({ db: deps.db, access, memberships }),
+  });
+  // CVR lookups are rate-limited per user to prevent scraping (F05 §8).
+  const cvrLookupLimit = rateLimit(deps.redis, {
+    keyPrefix: 'merchant:cvr-lookup',
+    points: 10,
+    durationSeconds: 60,
+    failOpen: false,
+    key: (req) => req.auth?.userId ?? req.ip ?? 'unknown',
+  });
 
   router.use(
     rateLimit(deps.redis, {
@@ -66,6 +104,21 @@ export function apiRoutes(deps: AppDeps): Router {
   router.use(
     '/merchant',
     merchantRoutes(access, {
+      'onboarding.cvrLookup': [
+        cvrLookupLimit,
+        validate({ params: cvrParams }),
+        onboardingController.cvrLookup,
+      ],
+      'onboarding.apply': [validate({ body: applyBody }), onboardingController.apply],
+      'onboarding.myApplication': onboardingController.myApplication,
+      'pos.list': onboardingController.listPos,
+      'pos.claim': [validate({ body: posClaimBody }), onboardingController.claimPos],
+      'restaurant.create': [
+        validate({ body: createRestaurantBody }),
+        onboardingController.createRestaurant,
+      ],
+      'restaurant.goLiveCheck': onboardingController.goLiveCheck,
+      'restaurant.goLive': onboardingController.goLive,
       'merchant.me': merchantController.me,
       'restaurant.get': merchantController.getRestaurant,
       'restaurant.activity': [
@@ -78,7 +131,10 @@ export function apiRoutes(deps: AppDeps): Router {
       ],
     }),
   );
-  router.use('/admin', adminRoutes(auditController));
+  router.use(
+    '/admin',
+    adminRoutes({ audit: auditController, merchants: adminMerchantsController }),
+  );
 
   return router;
 }

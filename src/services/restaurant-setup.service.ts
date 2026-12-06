@@ -1,0 +1,170 @@
+import { and, eq, like, or } from 'drizzle-orm';
+import type { Db } from '../config/db.js';
+import type { RestaurantTenantContext, TenantContext } from '../middlewares/tenant.js';
+import { merchants, restaurants, type Restaurant } from '../models/merchants.js';
+import { posDevices } from '../models/onboarding.js';
+import type { DbOrTx } from '../repositories/users.repository.js';
+import { AppError, Errors, getPgConstraint } from '../utils/errors.js';
+import { slugify } from '../utils/slug.js';
+import type { AccessService } from './access.service.js';
+import { recordAudit, type AuditContext } from './audit.service.js';
+
+/** Why a restaurant cannot go live yet (shown as a checklist in the merchant app). */
+export type GoLiveBlocker =
+  | 'RESTAURANT_SUSPENDED'
+  | 'MERCHANT_NOT_VERIFIED'
+  | 'NO_VERIFIED_POS'
+  // Added by later features:
+  | 'NO_OPENING_HOURS' // F06
+  | 'NO_MENU_ITEMS' // F08
+  | 'NO_DELIVERY_ZONE_OR_PICKUP'; // F10
+
+type GoLiveCheck = (db: DbOrTx, restaurant: Restaurant) => Promise<GoLiveBlocker | null>;
+
+/**
+ * F05 §3: a restaurant can go live only if its merchant is verified and has a verified terminal.
+ * F06/F08/F10 append their checks (hours, menu, delivery zone or pickup) to this list.
+ */
+export const GO_LIVE_CHECKS: GoLiveCheck[] = [
+  async (_db, restaurant) => (restaurant.status === 'suspended' ? 'RESTAURANT_SUSPENDED' : null),
+  async (db, restaurant) => {
+    const [merchant] = await db
+      .select({ status: merchants.status })
+      .from(merchants)
+      .where(eq(merchants.id, restaurant.merchantId))
+      .limit(1);
+    return merchant?.status === 'verified' ? null : 'MERCHANT_NOT_VERIFIED';
+  },
+  async (db, restaurant) => {
+    const [device] = await db
+      .select({ id: posDevices.id })
+      .from(posDevices)
+      .where(
+        and(eq(posDevices.merchantId, restaurant.merchantId), eq(posDevices.status, 'verified')),
+      )
+      .limit(1);
+    return device ? null : 'NO_VERIFIED_POS';
+  },
+];
+
+export async function goLiveBlockers(db: DbOrTx, restaurant: Restaurant): Promise<GoLiveBlocker[]> {
+  const results = await Promise.all(GO_LIVE_CHECKS.map((check) => check(db, restaurant)));
+  return results.filter((r): r is GoLiveBlocker => r !== null);
+}
+
+export function createRestaurantSetupService({ db, access }: { db: Db; access: AccessService }) {
+  async function uniqueSlug(tx: DbOrTx, name: string): Promise<string> {
+    const base = slugify(name);
+    const taken = new Set(
+      (
+        await tx
+          .select({ slug: restaurants.slug })
+          .from(restaurants)
+          .where(or(eq(restaurants.slug, base), like(restaurants.slug, `${base}-%`)))
+      ).map((r) => r.slug),
+    );
+    if (!taken.has(base)) return base;
+    for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+  }
+
+  async function loadForTenant(tx: DbOrTx, tenant: RestaurantTenantContext) {
+    const [restaurant] = await tx
+      .select()
+      .from(restaurants)
+      .where(
+        and(eq(restaurants.id, tenant.restaurantId), eq(restaurants.merchantId, tenant.merchantId)),
+      )
+      .limit(1)
+      .for('update');
+    if (!restaurant) throw Errors.notFound('Restaurant');
+    return restaurant;
+  }
+
+  return {
+    /** Owners of a verified merchant create restaurants (as drafts). */
+    async create(tenant: TenantContext, input: { name: string }, ctx: AuditContext) {
+      let restaurant: Restaurant;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          restaurant = await db.transaction(async (tx) => {
+            const [merchant] = await tx
+              .select({ status: merchants.status })
+              .from(merchants)
+              .where(eq(merchants.id, tenant.merchantId))
+              .limit(1);
+            if (merchant?.status !== 'verified') {
+              throw new AppError(
+                'MERCHANT_NOT_VERIFIED',
+                403,
+                'Restaurants can be created once your application is approved',
+              );
+            }
+            const [row] = await tx
+              .insert(restaurants)
+              .values({
+                merchantId: tenant.merchantId,
+                name: input.name.trim(),
+                slug: await uniqueSlug(tx, input.name),
+              })
+              .returning();
+            await recordAudit(tx, ctx, {
+              action: 'restaurant.created',
+              entity: 'restaurant',
+              entityId: row!.id,
+              merchantId: tenant.merchantId,
+              restaurantId: row!.id,
+              after: { name: row!.name, slug: row!.slug, status: row!.status },
+            });
+            return row!;
+          });
+          break;
+        } catch (err) {
+          // Two restaurants with the same name created at once: retry with the next free slug.
+          if (getPgConstraint(err) === 'restaurants_slug_uq' && attempt < 3) continue;
+          throw err;
+        }
+      }
+      // Owners see every restaurant of the merchant: refresh their access.
+      await access.invalidateMerchant(tenant.merchantId);
+      return restaurant;
+    },
+
+    async goLiveCheck(tenant: RestaurantTenantContext) {
+      const restaurant = await loadForTenant(db, tenant);
+      const blockers = await goLiveBlockers(db, restaurant);
+      return { status: restaurant.status, canGoLive: blockers.length === 0, blockers };
+    },
+
+    async goLive(tenant: RestaurantTenantContext, ctx: AuditContext) {
+      const restaurant = await db.transaction(async (tx) => {
+        const current = await loadForTenant(tx, tenant);
+        if (current.status === 'live') return current;
+        const blockers = await goLiveBlockers(tx, current);
+        if (blockers.length > 0) {
+          throw new AppError('GO_LIVE_BLOCKED', 409, 'The restaurant cannot go live yet', {
+            blockers,
+          });
+        }
+        const [updated] = await tx
+          .update(restaurants)
+          .set({ status: 'live' })
+          .where(eq(restaurants.id, current.id))
+          .returning();
+        await recordAudit(tx, ctx, {
+          action: 'restaurant.went_live',
+          entity: 'restaurant',
+          entityId: current.id,
+          merchantId: current.merchantId,
+          restaurantId: current.id,
+          before: { status: current.status },
+          after: { status: 'live' },
+        });
+        return updated!;
+      });
+      await access.invalidateMerchant(tenant.merchantId);
+      return restaurant;
+    },
+  };
+}
+
+export type RestaurantSetupService = ReturnType<typeof createRestaurantSetupService>;

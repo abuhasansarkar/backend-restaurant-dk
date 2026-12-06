@@ -54,6 +54,11 @@ API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/li
 - Inside the transaction of every audited change: `await recordAudit(tx, auditContextFromRequest(req), { action, entity, entityId, merchantId, restaurantId, before, after })`. Only changed fields are stored; secrets are redacted.
 - `audit_logs` is append-only (DB triggers) and partitioned by month; the worker creates partitions and drops those older than 5 years.
 
+## Merchant onboarding (F05)
+
+- Local flow: `CVR_PROVIDER=fake` (any valid CVR is an active test company; `10000017` ceased, `10000025` not found, `99xxxxxx` register unavailable). Applications email `SALES_INBOX_EMAIL` (see Mailpit).
+- New go-live requirements go into `GO_LIVE_CHECKS` in `src/services/restaurant-setup.service.ts`.
+
 ## Structure (MVC)
 
 ```

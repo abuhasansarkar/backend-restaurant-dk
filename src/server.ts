@@ -6,7 +6,7 @@ import { appConfigFromEnv } from './config/app-config.js';
 import { createDb, createPool } from './config/db.js';
 import { loadEnv } from './config/env.js';
 import { logger } from './config/logger.js';
-import { createBreachChecker, createSmsProvider } from './config/providers.js';
+import { createBreachChecker, createCvrProvider, createSmsProvider } from './config/providers.js';
 import { createRedis } from './config/redis.js';
 import { onShutdown } from './utils/shutdown.js';
 
@@ -22,6 +22,7 @@ const app = createApp({
   redis,
   sms: createSmsProvider(env),
   breachChecker: createBreachChecker(env),
+  cvr: createCvrProvider(env),
 });
 const server = createServer(app);
 server.keepAliveTimeout = 65_000; // longer than typical load balancer idle timeout

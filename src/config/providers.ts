@@ -1,3 +1,8 @@
+import {
+  FakeCvrProvider,
+  ManualCvrProvider,
+  type CvrProvider,
+} from '../integrations/cvr/cvr-provider.js';
 import { SmtpMailer, type Mailer } from '../integrations/email/mailer.js';
 import {
   HibpBreachChecker,
@@ -21,4 +26,8 @@ export function createBreachChecker(env: Env): PasswordBreachChecker {
 
 export function createMailer(env: Env): Mailer {
   return new SmtpMailer(env.SMTP_URL, env.EMAIL_FROM);
+}
+
+export function createCvrProvider(env: Env): CvrProvider {
+  return env.CVR_PROVIDER === 'fake' ? new FakeCvrProvider() : new ManualCvrProvider();
 }

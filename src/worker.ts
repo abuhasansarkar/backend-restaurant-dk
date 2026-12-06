@@ -11,7 +11,9 @@ import { handleDomainEvent } from './jobs/domain-events.js';
 import { relayOutboxBatch } from './jobs/outbox-relay.job.js';
 import { QUEUES, createDomainEventsQueue, type DomainEventJob } from './jobs/queues.js';
 import { AUDIT_PARTITION_MONTHS_AHEAD, AUDIT_RETENTION } from './config/audit.js';
+import { createAccessService } from './services/access.service.js';
 import { maintainAuditPartitions } from './services/audit.service.js';
+import { runPosGraceCheck } from './services/pos-grace.service.js';
 import { createAuthService } from './services/auth.service.js';
 import { createOtpService } from './services/otp.service.js';
 import { createTokenService } from './services/token.service.js';
@@ -27,6 +29,7 @@ const db = createDb(pool);
 const queueConnection = createRedis(env.REDIS_URL, 'restaurant-dk-worker-queue');
 const workerConnection = createRedis(env.REDIS_URL, 'restaurant-dk-worker');
 const mailer = createMailer(env);
+const sms = createSmsProvider(env);
 
 const domainEvents = createDomainEventsQueue(queueConnection);
 
@@ -62,7 +65,13 @@ const relayTimer = setInterval(() => {
 const domainEventsWorker = new Worker<DomainEventJob>(
   QUEUES.domainEvents,
   async (job) => {
-    await handleDomainEvent(job.data, { db, mailer, appPublicUrl: authConfig.appPublicUrl });
+    await handleDomainEvent(job.data, {
+      db,
+      mailer,
+      sms,
+      appPublicUrl: authConfig.appPublicUrl,
+      salesInbox: env.SALES_INBOX_EMAIL,
+    });
   },
   { connection: workerConnection, concurrency: 10 },
 );
@@ -80,9 +89,10 @@ const authService = createAuthService({
 const otpService = createOtpService({
   db,
   redis: queueConnection,
-  sms: createSmsProvider(env),
+  sms,
   config: authConfig,
 });
+const access = createAccessService({ db, redis: queueConnection });
 function housekeeping() {
   Promise.all([authService.cleanupExpired(), otpService.cleanupExpired()]).catch((err: unknown) =>
     logger.error({ err }, 'Auth cleanup failed'),
@@ -93,6 +103,12 @@ function housekeeping() {
       if (dropped > 0) logger.info({ dropped }, 'Expired audit partitions dropped');
     })
     .catch((err: unknown) => logger.error({ err }, 'Audit partition maintenance failed'));
+  // D7: terminal grace period (F05).
+  runPosGraceCheck(db, access)
+    .then((r) => {
+      if (r.started || r.expired || r.cleared) logger.info(r, 'POS grace check');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'POS grace check failed'));
 }
 housekeeping();
 const cleanupTimer = setInterval(housekeeping, CLEANUP_INTERVAL_MS);

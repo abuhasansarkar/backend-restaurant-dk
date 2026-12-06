@@ -8,6 +8,7 @@ import type { AppConfig } from '../../src/config/app-config.js';
 import { createDb, createPool } from '../../src/config/db.js';
 import { createRedis } from '../../src/config/redis.js';
 import { runMigrations } from '../../src/db/migrate.js';
+import { FakeCvrProvider } from '../../src/integrations/cvr/cvr-provider.js';
 import { NoopBreachChecker } from '../../src/integrations/passwords/breach-checker.js';
 import { ConsoleSmsProvider } from '../../src/integrations/sms/sms-provider.js';
 
@@ -56,6 +57,7 @@ export async function startTestInfra(): Promise<TestInfra> {
     redis,
     sms: new ConsoleSmsProvider('Test'),
     breachChecker: new NoopBreachChecker(),
+    cvr: new FakeCvrProvider(),
   };
 
   return {

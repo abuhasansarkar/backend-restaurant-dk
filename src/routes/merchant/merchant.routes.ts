@@ -1,4 +1,5 @@
 import { Router, type RequestHandler } from 'express';
+import { requireAuth } from '../../middlewares/authenticate.js';
 import { authorize, tenantScope } from '../../middlewares/tenant.js';
 import type { AccessService } from '../../services/access.service.js';
 import {
@@ -16,8 +17,13 @@ export function assertRouteSpec(spec: MerchantRouteSpec) {
       `Merchant route ${spec.id}: restaurant scope needs /restaurants/:${RESTAURANT_PARAM}`,
     );
   }
-  if (spec.scope === 'merchant' && spec.path.includes(`:${RESTAURANT_PARAM}`)) {
-    throw new Error(`Merchant route ${spec.id}: merchant scope must not take :${RESTAURANT_PARAM}`);
+  if (spec.scope !== 'restaurant' && spec.path.includes(`:${RESTAURANT_PARAM}`)) {
+    throw new Error(
+      `Merchant route ${spec.id}: ${spec.scope} scope must not take :${RESTAURANT_PARAM}`,
+    );
+  }
+  if (spec.scope === 'user' && spec.permission !== null) {
+    throw new Error(`Merchant route ${spec.id}: user scope routes cannot require a permission`);
   }
 }
 
@@ -33,7 +39,9 @@ export function merchantRoutes(
   for (const spec of MERCHANT_ROUTES as readonly MerchantRouteSpec[]) {
     assertRouteSpec(spec);
     const chain: RequestHandler[] = [
-      tenantScope(access, spec.scope === 'restaurant' ? { param: RESTAURANT_PARAM } : {}),
+      spec.scope === 'user'
+        ? requireAuth // onboarding: signed-in users who are not merchant staff yet
+        : tenantScope(access, spec.scope === 'restaurant' ? { param: RESTAURANT_PARAM } : {}),
     ];
     if (spec.permission) chain.push(authorize(spec.permission));
     const handler = handlers[spec.id as MerchantRouteId];

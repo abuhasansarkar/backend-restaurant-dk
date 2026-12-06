@@ -7,6 +7,7 @@ import {
   pgTable,
   primaryKey,
   text,
+  timestamp,
   unique,
   uniqueIndex,
   uuid,
@@ -14,7 +15,7 @@ import {
 import { createdAt, idColumn, updatedAt } from './columns.js';
 import { users } from './users.js';
 
-export const MERCHANT_STATUSES = ['applied', 'verified', 'suspended'] as const;
+export const MERCHANT_STATUSES = ['applied', 'verified', 'rejected', 'suspended'] as const;
 export const RESTAURANT_STATUSES = ['draft', 'live', 'paused', 'suspended'] as const;
 export const MEMBERSHIP_STATUSES = ['active', 'removed'] as const;
 /** Restaurant-level staff roles. "Owner" is a merchant-wide flag on the membership, not a role here. */
@@ -26,7 +27,7 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
  * Tenant root: the company (CVR) that bought the POS terminal.
- * F03 creates the minimal table; F05 (onboarding) adds address, VAT, DAC7 and POS fields.
+ * Status: applied → verified | rejected; verified → suspended → verified (reinstated) (F05 §3).
  */
 export const merchants = pgTable(
   'merchants',
@@ -35,6 +36,19 @@ export const merchants = pgTable(
     legalName: text('legal_name').notNull(),
     cvr: text('cvr').notNull(),
     status: text('status', { enum: MERCHANT_STATUSES }).notNull().default('applied'),
+    /** false = the CVR register was unavailable and an admin must verify the company by hand. */
+    cvrVerified: boolean('cvr_verified').notNull().default(false),
+    companyType: text('company_type'),
+    addressStreet: text('address_street'),
+    addressPostcode: text('address_postcode'),
+    addressCity: text('address_city'),
+    companyPhone: text('company_phone'), // E.164
+    contactEmail: text('contact_email'),
+    /** DAC7 (F05 §3): AES-GCM encrypted "regNo accountNo"; required before the first reporting year. */
+    bankAccountEnc: text('bank_account_enc'),
+    /** D7: set when the merchant has no verified terminal left; cleared when one is verified again. */
+    posGraceStartedAt: timestamp('pos_grace_started_at', { withTimezone: true }),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

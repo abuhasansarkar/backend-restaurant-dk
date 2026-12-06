@@ -159,9 +159,17 @@ describe('cross-tenant matrix (every merchant route)', () => {
 
   const restaurantRoutes = MERCHANT_ROUTES.filter((r) => r.scope === 'restaurant');
   const merchantRoutes = MERCHANT_ROUTES.filter((r) => r.scope === 'merchant');
+  // Onboarding routes for signed-in users who are not staff yet: they only require a login.
+  const userRoutes = MERCHANT_ROUTES.filter((r) => r.scope === 'user');
 
   it('covers every route in the table', () => {
-    expect(restaurantRoutes.length + merchantRoutes.length).toBe(MERCHANT_ROUTES.length);
+    expect(restaurantRoutes.length + merchantRoutes.length + userRoutes.length).toBe(
+      MERCHANT_ROUTES.length,
+    );
+    // A user-scope route must never expose tenant data: it is the explicit exception list.
+    expect(userRoutes.map((r) => r.id).sort()).toEqual(
+      ['onboarding.apply', 'onboarding.cvrLookup', 'onboarding.myApplication'].sort(),
+    );
     expect(restaurantRoutes.length).toBeGreaterThan(0);
   });
 
@@ -208,6 +216,16 @@ describe('cross-tenant matrix (every merchant route)', () => {
       it('is refused to non-staff and anonymous users', async () => {
         const url = MERCHANT_BASE_PATH + spec.path;
         expect((await call(spec.method, url, await bearer(customer.id))).status).toBe(403);
+        expect((await call(spec.method, url)).status).toBe(401);
+      });
+    },
+  );
+
+  describe.each(userRoutes.map((r) => [`${r.method.toUpperCase()} ${r.path}`, r] as const))(
+    '%s',
+    (_name, spec) => {
+      it('requires authentication', async () => {
+        const url = MERCHANT_BASE_PATH + spec.path.replace(/:(\w+)/g, '10000009');
         expect((await call(spec.method, url)).status).toBe(401);
       });
     },

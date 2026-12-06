@@ -41,3 +41,18 @@ export function getPgErrorCode(err: unknown): string | undefined {
   }
   return undefined;
 }
+
+/** Name of the violated constraint/index (e.g. "merchants_cvr_uq") from a pg or Drizzle error. */
+export function getPgConstraint(err: unknown): string | undefined {
+  for (let current: unknown = err, depth = 0; current && depth < 3; depth++) {
+    if (typeof current !== 'object' || current === null) break;
+    const constraint = (current as { constraint?: unknown }).constraint;
+    if (typeof constraint === 'string') return constraint;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+export function getPgCodeAndConstraint(err: unknown) {
+  return { code: getPgErrorCode(err), constraint: getPgConstraint(err) };
+}

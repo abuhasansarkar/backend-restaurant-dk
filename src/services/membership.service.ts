@@ -17,6 +17,13 @@ export const MEMBERSHIP_EVENTS = {
   changed: 'membership.changed',
 } as const;
 
+export interface AddMemberInput {
+  merchantId: string;
+  userId: string;
+  isOwner?: boolean;
+  roles?: readonly RoleGrant[];
+}
+
 export interface RoleGrant {
   restaurantId: string;
   role: StaffRole;
@@ -181,52 +188,91 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
     throw err;
   }
 
+  async function addMemberInTx(
+    tx: DbOrTx,
+    input: AddMemberInput,
+    ctx: AuditContext = SYSTEM_ACTOR,
+  ): Promise<string> {
+    const [row] = await tx
+      .insert(merchantMemberships)
+      .values({
+        merchantId: input.merchantId,
+        userId: input.userId,
+        isOwner: input.isOwner ?? false,
+      })
+      .onConflictDoUpdate({
+        target: [merchantMemberships.merchantId, merchantMemberships.userId],
+        set: { status: 'active', isOwner: input.isOwner ?? false, updatedAt: new Date() },
+      })
+      .returning({ id: merchantMemberships.id });
+    await writeRoles(tx, input.merchantId, row!.id, input.roles ?? []);
+    await changed(tx, ctx, {
+      merchantId: input.merchantId,
+      membershipId: row!.id,
+      userId: input.userId,
+      change: 'added',
+      before: null,
+      after: { isOwner: input.isOwner ?? false, roles: sortGrants(input.roles ?? []) },
+    });
+    return row!.id;
+  }
+
   return {
     /**
      * Adds a person to a merchant (system use: onboarding, accepted invites). Callers check who
      * is allowed to trigger it. Re-activates a previously removed membership.
      */
-    async addMember(
-      input: {
-        merchantId: string;
-        userId: string;
-        isOwner?: boolean;
-        roles?: readonly RoleGrant[];
-      },
-      ctx: AuditContext = SYSTEM_ACTOR,
-    ): Promise<string> {
+    async addMember(input: AddMemberInput, ctx: AuditContext = SYSTEM_ACTOR): Promise<string> {
       let membershipId: string;
       try {
-        membershipId = await db.transaction(async (tx) => {
-          const [row] = await tx
-            .insert(merchantMemberships)
-            .values({
-              merchantId: input.merchantId,
-              userId: input.userId,
-              isOwner: input.isOwner ?? false,
-            })
-            .onConflictDoUpdate({
-              target: [merchantMemberships.merchantId, merchantMemberships.userId],
-              set: { status: 'active', isOwner: input.isOwner ?? false, updatedAt: new Date() },
-            })
-            .returning({ id: merchantMemberships.id });
-          await writeRoles(tx, input.merchantId, row!.id, input.roles ?? []);
-          await changed(tx, ctx, {
-            merchantId: input.merchantId,
-            membershipId: row!.id,
-            userId: input.userId,
-            change: 'added',
-            before: null,
-            after: { isOwner: input.isOwner ?? false, roles: sortGrants(input.roles ?? []) },
-          });
-          return row!.id;
-        });
+        membershipId = await db.transaction((tx) => addMemberInTx(tx, input, ctx));
       } catch (err) {
         mapDbError(err);
       }
       await access.invalidateUsers([input.userId]);
       return membershipId;
     },
+
+    /**
+     * Same as addMember inside the caller's transaction (onboarding). The caller maps DB errors and
+     * calls `access.invalidateUsers([userId])` after commit.
+     */
+    addMemberInTx,
+
+    /**
+     * Removes every active member of a merchant (application rejected). Returns their user ids so
+     * the caller can invalidate the access cache after commit.
+     */
+    async removeAllMembersInTx(
+      tx: DbOrTx,
+      merchantId: string,
+      ctx: AuditContext,
+    ): Promise<string[]> {
+      const members = await tx
+        .update(merchantMemberships)
+        .set({ status: 'removed', isOwner: false })
+        .where(
+          and(
+            eq(merchantMemberships.merchantId, merchantId),
+            eq(merchantMemberships.status, 'active'),
+          ),
+        )
+        .returning({ id: merchantMemberships.id, userId: merchantMemberships.userId });
+      for (const m of members) {
+        await writeRoles(tx, merchantId, m.id, []);
+        await changed(tx, ctx, {
+          merchantId,
+          membershipId: m.id,
+          userId: m.userId,
+          change: 'removed',
+          before: { status: 'active' },
+          after: { status: 'removed' },
+        });
+      }
+      return members.map((m) => m.userId);
+    },
+
+    mapDbError,
 
     /** Replaces a member's restaurant roles. */
     async setRoles(

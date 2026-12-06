@@ -4,6 +4,7 @@ import { AUDIT_REDACT_KEY, REDACTED } from '../config/audit.js';
 import type { Db } from '../config/db.js';
 import { auditLogs, type AuditLog } from '../models/audit.js';
 import { users } from '../models/users.js';
+import { decodeCursor, encodeCursor } from '../utils/cursor.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 
 /** Who did it and from where. Built once per request with `auditContextFromRequest`. */
@@ -129,16 +130,8 @@ export interface AuditQuery {
 
 export type AuditRow = AuditLog & { actorName: string | null };
 
-export function encodeAuditCursor(row: { createdAt: Date; id: string }): string {
-  return Buffer.from(`${row.createdAt.toISOString()}|${row.id}`).toString('base64url');
-}
-
-export function decodeAuditCursor(cursor: string): { createdAt: Date; id: string } | null {
-  const [iso, id] = Buffer.from(cursor, 'base64url').toString().split('|');
-  const createdAt = new Date(iso ?? '');
-  if (!id || Number.isNaN(createdAt.getTime())) return null;
-  return { createdAt, id };
-}
+export const encodeAuditCursor = encodeCursor;
+export const decodeAuditCursor = decodeCursor;
 
 /** Newest first, keyset-paginated. Always bounded by a date range (partition pruning). */
 export async function queryAuditLogs(db: Db, q: AuditQuery) {

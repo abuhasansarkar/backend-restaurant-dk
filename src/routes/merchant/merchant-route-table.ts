@@ -5,7 +5,11 @@ export interface MerchantRouteSpec {
   method: 'get' | 'post' | 'put' | 'patch' | 'delete';
   /** Relative to /api/v1/merchant. Restaurant-scoped paths start with /restaurants/:restaurantId. */
   path: string;
-  scope: 'restaurant' | 'merchant';
+  /**
+   * restaurant: tenantScope on :restaurantId (404 outside access) · merchant: any staff member of
+   * the merchant · user: any signed-in user (onboarding only, before a membership exists).
+   */
+  scope: 'restaurant' | 'merchant' | 'user';
   /** null = any active staff member of the merchant. */
   permission: MerchantPermission | null;
 }
@@ -16,6 +20,29 @@ export interface MerchantRouteSpec {
  * routes automatically. Features add rows here and a handler with the same id.
  */
 export const MERCHANT_ROUTES = [
+  // --- Onboarding (F05): signed-in users, no membership yet ---
+  {
+    id: 'onboarding.cvrLookup',
+    method: 'get',
+    path: '/cvr-lookup/:cvr',
+    scope: 'user',
+    permission: null,
+  },
+  {
+    id: 'onboarding.apply',
+    method: 'post',
+    path: '/applications',
+    scope: 'user',
+    permission: null,
+  },
+  {
+    id: 'onboarding.myApplication',
+    method: 'get',
+    path: '/applications/me',
+    scope: 'user',
+    permission: null,
+  },
+  // --- Merchant level ---
   { id: 'merchant.me', method: 'get', path: '/me', scope: 'merchant', permission: null },
   {
     id: 'restaurant.get',
@@ -37,6 +64,42 @@ export const MERCHANT_ROUTES = [
     path: '/activity',
     scope: 'merchant',
     permission: 'merchant.activity.read',
+  },
+  // --- Terminals and restaurants (F05) ---
+  {
+    id: 'pos.list',
+    method: 'get',
+    path: '/pos-devices',
+    scope: 'merchant',
+    permission: 'merchant.settings.write',
+  },
+  {
+    id: 'pos.claim',
+    method: 'post',
+    path: '/pos-devices',
+    scope: 'merchant',
+    permission: 'merchant.settings.write',
+  },
+  {
+    id: 'restaurant.create',
+    method: 'post',
+    path: '/restaurants',
+    scope: 'merchant',
+    permission: 'merchant.settings.write',
+  },
+  {
+    id: 'restaurant.goLiveCheck',
+    method: 'get',
+    path: '/restaurants/:restaurantId/go-live-check',
+    scope: 'restaurant',
+    permission: 'restaurant.write',
+  },
+  {
+    id: 'restaurant.goLive',
+    method: 'post',
+    path: '/restaurants/:restaurantId/go-live',
+    scope: 'restaurant',
+    permission: 'restaurant.write',
   },
 ] as const satisfies readonly MerchantRouteSpec[];
 
