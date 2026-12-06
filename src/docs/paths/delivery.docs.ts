@@ -195,7 +195,7 @@ driverPath(
     ...stepConflict,
     400: problemResponse('VALIDATION_FAILED, COLLECTION_REQUIRED'),
   },
-  'Cash or terminal (with `terminalRef`) for unpaid orders; `prepaid` with 0 for orders paid online. A collected amount different from the amount due is accepted and flagged (F17). The order completes.',
+  'Cash or terminal (with `terminalRef`) for unpaid orders, or `collections` for a split (part cash, part card); `prepaid` with 0 for orders paid online. More than due is a tip; less is flagged for review (cash within 25 øre is rounding). The collection belongs to your open shift (one is opened if needed) for the cash count. The order completes.',
 );
 driverPath(
   'post',

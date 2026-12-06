@@ -195,6 +195,15 @@ function saveIds(method: string, path: string): string[] {
   if (method === 'GET' && path === '/api/v1/delivery/tasks/{taskId}')
     lines.push(...set('taskAmountDue', 'b.payment && String(b.payment.amountDueOre)'));
   if (is('POST', '/shifts/start')) lines.push(...set('shiftId', 'b.id'));
+  // Payments (F17): the shift to count and the cash it should hold.
+  if (path.startsWith('/api/v1/merchant/') && is('GET', '/shifts')) {
+    lines.push(...set('shiftId', '(b.items || [])[0] && b.items[0].id'));
+    lines.push(
+      ...set('shiftExpectedCash', '(b.items || [])[0] && String(b.items[0].cash.expectedOre)'),
+    );
+  }
+  if (path.startsWith('/api/v1/merchant/') && is('GET', '/shifts/{shiftId}'))
+    lines.push(...set('shiftExpectedCash', 'b.cash && String(b.cash.expectedOre)'));
   if (is('GET', '/shifts/current'))
     lines.push(...set('shiftId', '(b.items || [])[0] && b.items[0].id'));
   if (path.startsWith('/api/v1/merchant/') && path.includes('/orders/{orderId}'))
@@ -268,7 +277,8 @@ const BODIES: Record<string, unknown> = {
     lastName: 'Bruger',
     locale: 'da',
   },
-  'POST /api/v1/auth/login': { email: '{{ownerEmail}}', password: '{{password}}' },
+  // The customer: the owner signs in once per merchant folder and is near the login limit.
+  'POST /api/v1/auth/login': { email: '{{customerEmail}}', password: '{{password}}' },
   'POST /api/v1/auth/admin/totp/verify': {
     challengeToken: '{{challengeToken}}',
     code: '{{totpCode}}',
@@ -414,6 +424,15 @@ const BODIES: Record<string, unknown> = {
   [`POST ${R}/orders/{orderId}/delivery-retry`]: {},
   [`POST ${R}/orders/{orderId}/delivery-close`]: {},
   'POST /api/v1/delivery/shifts/start': { restaurantId: '{{restaurantId}}' },
+  [`POST ${R}/orders/{orderId}/mark-paid`]: { method: 'cash', amountOre: 10000 },
+  [`POST ${R}/orders/{orderId}/refunds`]: {
+    amountOre: 2000,
+    reason: 'Manglende dip, refunderet kontant',
+  },
+  [`POST ${R}/shifts/{shiftId}/reconcile`]: rawJson(
+    '{\n  "handedInCashOre": {{shiftExpectedCash}},\n  "note": "Talt ved vagtens slut"\n}',
+  ),
+  [`POST ${R}/shifts/{shiftId}/adjustments`]: { amountOre: 100, reason: 'Fundet i bilen' },
   'POST /api/v1/delivery/tasks/{taskId}/accept': {},
   'POST /api/v1/delivery/tasks/{taskId}/picked-up': {},
   'POST /api/v1/delivery/tasks/{taskId}/out-for-delivery': {},
@@ -521,6 +540,8 @@ const HEADERS: Record<string, { key: string; value: string }[]> = {
 
 /** Extra notes shown in Postman's request docs. */
 const NOTES: Record<string, string> = {
+  [`POST ${R}/orders/{orderId}/mark-paid`]:
+    'For pickup orders at the counter. In the collection run the demo order was already paid on delivery, so this shows the expected 409 `PAYMENT_STATE_CONFLICT`.',
   [`PUT ${M}/categories/order`]:
     'Send **all** category ids in the new order (otherwise `ORDER_MISMATCH`). The pre-request script fills `{{categoryOrder}}` with the current order reversed.',
   [`PUT ${M}/categories/{categoryId}/items/order`]:
@@ -624,6 +645,8 @@ function folderOf(path: string, op: Operation): string {
     /\/drivers$|\/orders\/\{orderId\}\/(assign|unassign|delivery-retry|delivery-close)$/.test(path)
   )
     return '4d · Delivery (manager + driver)';
+  if (/\/orders\/\{orderId\}\/(mark-paid|refunds)$|\/shifts(\/|$)|\/payments\/summary$/.test(path))
+    return '4e · Merchant · Payments & cash';
   if (/\/staff|\/devices|\/device\//.test(path)) return '4c · Merchant · Staff';
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
   if (tag === 'Addresses') return '2b · Addresses (customer)';
@@ -1221,6 +1244,44 @@ for (const [folder, list] of entries) {
     const missing = sorted.filter((e) => !used.has(e.item)).map((e) => e.key);
     if (missing.length) throw new Error(`Postman: 4d leaves out ${missing.join(', ')}`);
     folders.set(folder, flow);
+  } else if (folder.startsWith('4e ')) {
+    // The owner counts the cash of the shift that ended in "4d" (0 difference; managers may do
+    // this too), records an offline refund on the delivered order, checks the summary and adjusts
+    // the reconciled shift (owner only). One sign-in: the owner is near the login rate limit.
+    const by = (key: string) => {
+      const found = sorted.find((e) => e.key === key);
+      if (!found) throw new Error(`Postman: no endpoint ${key}`);
+      return found.item as ReturnType<typeof request>;
+    };
+    const S = `${R}/shifts`;
+    const list = by(`GET ${S}`);
+    const toReconcile = {
+      ...list,
+      name: 'Shifts to reconcile',
+      request: {
+        ...list.request,
+        url: {
+          raw: '{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/shifts?status=to_reconcile',
+          host: ['{{baseUrl}}'],
+          path: ['api', 'v1', 'merchant', 'restaurants', '{{restaurantId}}', 'shifts'],
+          query: [{ key: 'status', value: 'to_reconcile' }],
+        },
+      },
+    } as Item;
+    const flow: Item[] = [
+      loginRequest('owner', 'ownerEmail'),
+      toReconcile,
+      by(`GET ${S}/{shiftId}`),
+      by(`POST ${S}/{shiftId}/reconcile`),
+      by(`POST ${R}/orders/{orderId}/mark-paid`),
+      by(`POST ${R}/orders/{orderId}/refunds`),
+      by(`GET ${R}/payments/summary`),
+      by(`POST ${S}/{shiftId}/adjustments`),
+    ];
+    const used = new Set<Item>([...flow, list]);
+    const missing = sorted.filter((e) => !used.has(e.item)).map((e) => e.key);
+    if (missing.length) throw new Error(`Postman: 4e leaves out ${missing.join(', ')}`);
+    folders.set(folder, flow);
   } else if (folder.startsWith('3 ')) {
     folders.set(folder, [
       loginRequest('customer', 'customerEmail'),
@@ -1288,6 +1349,7 @@ const variables: Record<string, string> = {
   taskId: '',
   taskAmountDue: '0',
   shiftId: '',
+  shiftExpectedCash: '0',
   challengeToken: '',
   totpCode: '',
   csrfToken: '',

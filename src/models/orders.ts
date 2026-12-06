@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   index,
   integer,
@@ -10,6 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { PAYMENT_COLLECTION_METHODS } from '../config/payments.js';
 import type { CartAddress } from './cart.js';
 import { FULFILMENTS } from './cart.js';
 import { createdAt, geographyPoint, idColumn, updatedAt } from './columns.js';
@@ -280,9 +282,13 @@ export const payments = pgTable(
     providerAccountId: text('provider_account_id'),
     paidConfirmedBy: text('paid_confirmed_by', { enum: ['driver', 'cashier', 'webhook'] }),
     /** How it was collected at the door or counter (F16/F17). */
-    collectionMethod: text('collection_method', { enum: ['cash', 'terminal', 'prepaid'] }),
-    /** Collected − due: tips (+) or short payments (−), flagged for review (F17). */
+    collectionMethod: text('collection_method', { enum: PAYMENT_COLLECTION_METHODS }),
+    /** Collected − due: tips (+) or short payments (−) (F17). */
     collectionDifferenceOre: integer('collection_difference_ore'),
+    /** The difference needs a look (short payment, or more than rounding when tips are off). */
+    needsReview: boolean('needs_review').notNull().default(false),
+    /** Refunded by the restaurant outside the platform (F17); never more than paid. */
+    amountRefundedOre: integer('amount_refunded_ore').notNull().default(0),
     paidAt: timestamp('paid_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -293,6 +299,10 @@ export const payments = pgTable(
     check(
       'payments_amounts',
       sql`${t.amountDueOre} >= 0 and ${t.amountPaidOre} >= 0 and ${t.amountPaidOre} <= ${t.amountDueOre}`,
+    ),
+    check(
+      'payments_refunds',
+      sql`${t.amountRefundedOre} >= 0 and ${t.amountRefundedOre} <= ${t.amountPaidOre}`,
     ),
   ],
 );

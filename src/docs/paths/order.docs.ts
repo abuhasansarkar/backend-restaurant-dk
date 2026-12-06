@@ -59,6 +59,16 @@ const MerchantOrderSchema = registry.register(
           status: z.string(),
           amountDueOre: z.number().int(),
           amountPaidOre: z.number().int(),
+          amountRefundedOre: z.number().int(),
+          collectionMethod: z.enum(['cash', 'terminal', 'prepaid', 'mixed']).nullable(),
+          collectionDifferenceOre: z
+            .number()
+            .int()
+            .nullable()
+            .openapi({ description: 'Collected − due: tips (+) or short (−)' }),
+          needsReview: z.boolean(),
+          paidConfirmedBy: z.enum(['driver', 'cashier', 'webhook']).nullable(),
+          paidAt: z.iso.datetime().nullable(),
         })
         .nullable(),
       delivery: z
@@ -83,6 +93,30 @@ const DetailSchema = MerchantOrderSchema.extend({
       actorRole: z.string(),
       reason: z.string().nullable(),
       at: z.iso.datetime(),
+    }),
+  ),
+  transactions: z
+    .array(
+      z.object({
+        id: z.uuid(),
+        type: z.enum(['cash_collection', 'terminal_collection', 'refund_offline', 'adjustment']),
+        amountOre: z.number().int().openapi({ description: 'Refunds are negative' }),
+        terminalRef: z.string().nullable(),
+        reason: z.string().nullable(),
+        shiftId: z.uuid().nullable(),
+        recordedBy: z.uuid().nullable(),
+        createdAt: z.iso.datetime(),
+      }),
+    )
+    .openapi({ description: 'Collections and offline refunds of the payment (F17)' }),
+  refunds: z.array(
+    z.object({
+      id: z.uuid(),
+      amountOre: z.number().int(),
+      reason: z.string(),
+      handled: z.enum(['offline']),
+      recordedBy: z.uuid().nullable(),
+      createdAt: z.iso.datetime(),
     }),
   ),
 });

@@ -543,6 +543,56 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'delivery.resolve',
   },
+  // --- Payments (F17): counter payments, offline refunds, driver cash, summaries. ---
+  {
+    id: 'payment.markPaid',
+    method: 'post',
+    path: '/restaurants/:restaurantId/orders/:orderId/mark-paid',
+    scope: 'restaurant',
+    permission: 'order.payment.mark_paid',
+  },
+  {
+    id: 'payment.refund',
+    method: 'post',
+    path: '/restaurants/:restaurantId/orders/:orderId/refunds',
+    scope: 'restaurant',
+    permission: 'payment.manage',
+  },
+  {
+    id: 'payment.shifts',
+    method: 'get',
+    path: '/restaurants/:restaurantId/shifts',
+    scope: 'restaurant',
+    permission: 'cash.reconcile',
+  },
+  {
+    id: 'payment.shift',
+    method: 'get',
+    path: '/restaurants/:restaurantId/shifts/:shiftId',
+    scope: 'restaurant',
+    permission: 'cash.reconcile',
+  },
+  {
+    id: 'payment.reconcile',
+    method: 'post',
+    path: '/restaurants/:restaurantId/shifts/:shiftId/reconcile',
+    scope: 'restaurant',
+    permission: 'cash.reconcile',
+  },
+  {
+    id: 'payment.adjust',
+    method: 'post',
+    path: '/restaurants/:restaurantId/shifts/:shiftId/adjustments',
+    scope: 'restaurant',
+    permission: 'cash.adjust',
+  },
+  {
+    id: 'payment.summary',
+    method: 'get',
+    path: '/restaurants/:restaurantId/payments/summary',
+    scope: 'restaurant',
+    permission: 'report.read',
+  },
 ] as const satisfies readonly MerchantRouteSpec[];
 
 export type MerchantRouteId = (typeof MERCHANT_ROUTES)[number]['id'];

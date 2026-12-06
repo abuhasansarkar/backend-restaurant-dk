@@ -9,12 +9,12 @@ import {
   REQUIRE_SHIFT_FOR_ASSIGNMENT,
   TASK_HISTORY_PAGE_SIZE,
 } from '../config/delivery.js';
+import { PAYMENT_EVENTS } from '../config/payments.js';
 import { roleHasPermission } from '../config/permissions.js';
 import {
   deliveryAssignments,
   deliveryStatusHistory,
   driverShifts,
-  paymentTransactions,
   type AssignmentStatus,
   type DeliveryAssignment,
 } from '../models/delivery.js';
@@ -29,10 +29,11 @@ import {
 import { customers } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors } from '../utils/errors.js';
-import type {
-  CompleteTaskBody,
-  FailTaskBody,
-  TaskListQuery,
+import {
+  collectionsOf,
+  type CompleteTaskBody,
+  type FailTaskBody,
+  type TaskListQuery,
 } from '../validators/delivery.validators.js';
 import type { AccessService, MerchantAccess } from './access.service.js';
 import { ORDER_EVENTS } from './checkout.service.js';
@@ -45,6 +46,7 @@ import {
   type StaffContext,
 } from './order.service.js';
 import { enqueueEvent } from './outbox.service.js';
+import { recordCollection } from './payment-collect.js';
 
 /*
  * Delivery operations (F16): driver shifts, assignment of delivery orders to the restaurant's own
@@ -54,7 +56,7 @@ import { enqueueEvent } from './outbox.service.js';
 
 export { DELIVERY_EVENTS } from '../config/delivery.js';
 export { activeDeliveries, type DeliverySummary } from './delivery-read.js';
-export const PAYMENT_EVENTS = { paid: 'payment.paid', uncollected: 'payment.uncollected' } as const;
+export { PAYMENT_EVENTS } from '../config/payments.js';
 
 export const DeliveryErrors = {
   notAssignable: (status: string) =>
@@ -177,6 +179,16 @@ async function openShift(tx: DbOrTx, driverUserId: string, restaurantId: string)
     )
     .limit(1);
   return shift ?? null;
+}
+
+/** A collection without an open shift opens one (`started_by = auto`), ended by the driver. */
+async function autoStartShift(tx: DbOrTx, driverUserId: string, restaurantId: string, now: Date) {
+  const [shift] = await tx
+    .insert(driverShifts)
+    .values({ restaurantId, driverUserId, startedAt: now, startedBy: 'auto' })
+    .onConflictDoNothing()
+    .returning();
+  return shift ?? (await openShift(tx, driverUserId, restaurantId))!;
 }
 
 async function lockOrder(tx: DbOrTx, orderId: string, restaurantId?: string) {
@@ -528,44 +540,20 @@ export function createDeliveryService({ db, access }: { db: Db; access: AccessSe
           .for('update');
         if (payment) {
           if (payment.status === 'unpaid') {
-            if (body.method === 'prepaid') throw DeliveryErrors.collectionRequired();
-            const shift = await openShift(tx, driver.userId, a.restaurantId);
-            await tx.insert(paymentTransactions).values({
-              paymentId: payment.id,
-              restaurantId: a.restaurantId,
-              type: body.method === 'cash' ? 'cash_collection' : 'terminal_collection',
-              amountOre: body.collectedAmountOre,
-              terminalRef: body.terminalRef ?? null,
-              shiftId: shift?.id ?? a.shiftId,
-              assignmentId: a.id,
+            const parts = collectionsOf(body);
+            if (parts === 'prepaid') throw DeliveryErrors.collectionRequired();
+            // Every collection belongs to a shift, so no cash escapes reconciliation (F17).
+            const shift =
+              (await openShift(tx, driver.userId, a.restaurantId)) ??
+              (await autoStartShift(tx, driver.userId, a.restaurantId, now));
+            await recordCollection(tx, {
+              payment,
+              collections: parts,
+              confirmedBy: 'driver',
               recordedBy: driver.userId,
-              createdAt: now,
-            });
-            await tx
-              .update(payments)
-              .set({
-                status: 'paid',
-                amountPaidOre: Math.min(body.collectedAmountOre, payment.amountDueOre),
-                collectionMethod: body.method,
-                collectionDifferenceOre: body.collectedAmountOre - payment.amountDueOre,
-                paidConfirmedBy: 'driver',
-                paidAt: now,
-                updatedAt: now,
-              })
-              .where(eq(payments.id, payment.id));
-            await enqueueEvent(tx, {
-              aggregate: 'payment',
-              aggregateId: payment.id,
-              eventType: PAYMENT_EVENTS.paid,
-              payload: {
-                paymentId: payment.id,
-                orderId: order.id,
-                restaurantId: a.restaurantId,
-                method: body.method,
-                amountDueOre: payment.amountDueOre,
-                collectedOre: body.collectedAmountOre,
-                differenceOre: body.collectedAmountOre - payment.amountDueOre,
-              },
+              shiftId: shift.id,
+              assignmentId: a.id,
+              now,
             });
           } else if (payment.status !== 'paid') {
             throw DeliveryErrors.paymentConflict(payment.status);

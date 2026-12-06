@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { COLLECTION_KINDS, MAX_COLLECTION_PARTS } from '../config/payments.js';
+import type { Collection } from '../services/payment-collect.js';
 import {
   COLLECTION_METHODS,
   FAIL_REASONS,
@@ -21,18 +23,43 @@ export const taskListQuery = z.object({
 
 export const taskStepBody = z.object({ version }).default({});
 
-export const completeTaskBody = z
+const terminalRef = z.string().trim().min(1).max(TERMINAL_REF_MAX).optional();
+
+/** One part of a split payment (F17: part cash, part card). */
+export const collectionPart = z.object({
+  method: z.enum(COLLECTION_KINDS),
+  amountOre: z.number().int().min(1).max(MAX_COLLECTED_ORE),
+  terminalRef,
+});
+export const collectionParts = z.array(collectionPart).min(2).max(MAX_COLLECTION_PARTS);
+
+const singleCollection = z
   .object({
     method: z.enum(COLLECTION_METHODS),
     /** What the driver actually received (a difference from the amount due is flagged). */
     collectedAmountOre: z.number().int().min(0).max(MAX_COLLECTED_ORE),
-    terminalRef: z.string().trim().min(1).max(TERMINAL_REF_MAX).optional(),
+    terminalRef,
     version,
   })
   .refine((b) => b.method !== 'prepaid' || b.collectedAmountOre === 0, {
     message: 'Prepaid orders collect nothing at the door',
     path: ['collectedAmountOre'],
   });
+
+/** One method with the amount received, or `collections` for a split payment. */
+export const completeTaskBody = z.union([
+  singleCollection,
+  z.object({ collections: collectionParts, version }),
+]);
+
+/** The parts of what the customer paid, or `prepaid` when nothing was collected. */
+export function collectionsOf(body: CompleteTaskBody): Collection[] | 'prepaid' {
+  if ('collections' in body) return body.collections;
+  if (body.method === 'prepaid') return 'prepaid';
+  return [
+    { method: body.method, amountOre: body.collectedAmountOre, terminalRef: body.terminalRef },
+  ];
+}
 
 export const failTaskBody = z
   .object({

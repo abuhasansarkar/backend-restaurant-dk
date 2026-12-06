@@ -69,6 +69,9 @@ import { deliveryRoutes } from './delivery.routes.js';
 import { createDeliveryController } from '../controllers/delivery.controller.js';
 import { createDeliveryService } from '../services/delivery.service.js';
 import * as dlv from '../validators/delivery.validators.js';
+import { createPaymentController } from '../controllers/payment.controller.js';
+import { createPaymentService } from '../services/payment.service.js';
+import * as pv from '../validators/payment.validators.js';
 import { createStaffController } from '../controllers/staff.controller.js';
 import { createStaffService } from '../services/staff.service.js';
 import { INVITE_RATE_LIMIT } from '../config/staff.js';
@@ -165,6 +168,11 @@ export function apiRoutes(deps: AppDeps): Router {
   });
   const orderService = createOrderService({ db: deps.db });
   const orderController = createOrderController({ orders: orderService, idempotency });
+  const paymentController = createPaymentController({
+    payments: createPaymentService({ db: deps.db }),
+    orders: orderService,
+    idempotency,
+  });
   const deliveryController = createDeliveryController({
     delivery: createDeliveryService({ db: deps.db, access }),
     orders: orderService,
@@ -401,6 +409,31 @@ export function apiRoutes(deps: AppDeps): Router {
       'delivery.close': [
         validate({ params: ov.merchantOrderParams, body: dlv.resolveBody }),
         deliveryController.close,
+      ],
+      'payment.markPaid': [
+        validate({ params: ov.merchantOrderParams, body: pv.markPaidBody }),
+        paymentController.markPaid,
+      ],
+      'payment.refund': [
+        validate({ params: ov.merchantOrderParams, body: pv.refundBody }),
+        paymentController.refund,
+      ],
+      'payment.shifts': [
+        validate({ params: ov.restaurantOrdersParams, query: pv.shiftsQuery }),
+        paymentController.listShifts,
+      ],
+      'payment.shift': [validate({ params: pv.shiftParams }), paymentController.getShift],
+      'payment.reconcile': [
+        validate({ params: pv.shiftParams, body: pv.reconcileBody }),
+        paymentController.reconcile,
+      ],
+      'payment.adjust': [
+        validate({ params: pv.shiftParams, body: pv.adjustmentBody }),
+        paymentController.adjust,
+      ],
+      'payment.summary': [
+        validate({ params: ov.restaurantOrdersParams, query: pv.summaryQuery }),
+        paymentController.summary,
       ],
       'restaurant.activity': [
         validate({ query: merchantActivityQuery }),

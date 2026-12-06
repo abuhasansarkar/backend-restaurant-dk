@@ -38,18 +38,22 @@ afterAll(async () => {
 });
 
 const fx = createOrderFixtures(() => ({ infra, app, memberships }), tokens);
-const { shop, customer, placeOrder, orderRow, paymentOf, user, bearerFor } = fx;
+const {
+  shop,
+  customer,
+  placeOrder,
+  orderRow,
+  paymentOf,
+  user,
+  bearerFor,
+  driverApi,
+  acceptedDelivery,
+  markReady,
+  assign,
+  onTheRoad,
+} = fx;
 
 // ---------- helpers ----------
-
-/** The driver app: /api/v1/delivery with the driver's bearer. */
-const driverApi =
-  (bearer: string) =>
-  (method: 'get' | 'post', path: string, body?: object, headers: Record<string, string> = {}) => {
-    let r = request(app)[method](`/api/v1/delivery${path}`).set('Authorization', bearer);
-    for (const [k, v] of Object.entries(headers)) r = r.set(k, v);
-    return body ? r.send(body) : r;
-  };
 
 /** A second driver in the shop's restaurant. */
 async function extraDriver(s: Shop) {
@@ -61,48 +65,6 @@ async function extraDriver(s: Shop) {
     roles: [{ restaurantId: s.id, role: 'driver' }],
   });
   return { id: u.id, bearer: await bearerFor(u.id), membershipId };
-}
-
-/** A delivery order, accepted (and optionally ready). */
-async function acceptedDelivery(s: Shop, opts: { ready?: boolean } = {}) {
-  const c = await customer();
-  const o = await placeOrder(s, c, 'delivery');
-  const acc = await s.api('post', `/${o.id}/accept`, 'manager', { prepMinutes: 15, version: 1 });
-  expect(acc.status, JSON.stringify(acc.body)).toBe(200);
-  if (opts.ready) await markReady(s, o.id);
-  return { o, c };
-}
-
-async function markReady(s: Shop, orderId: string) {
-  const { version } = await orderRow(orderId);
-  const res = await s.api('post', `/${orderId}/status`, 'kitchen', { to: 'ready', version });
-  expect(res.status, JSON.stringify(res.body)).toBe(200);
-}
-
-async function assign(
-  s: Shop,
-  orderId: string,
-  driverUserId: string,
-  role: 'manager' | 'cashier' = 'manager',
-) {
-  return s.api('post', `/${orderId}/assign`, role, { driverUserId });
-}
-
-/** Assigned → accepted → picked up → out for delivery. Returns the task id. */
-async function onTheRoad(
-  s: Shop,
-  orderId: string,
-  driverId = s.staff.driver.id,
-  bearer = s.staff.driver.bearer,
-) {
-  const a = await assign(s, orderId, driverId);
-  expect(a.status, JSON.stringify(a.body)).toBe(200);
-  const id = a.body.assignment.id as string;
-  const d = driverApi(bearer);
-  expect((await d('post', `/tasks/${id}/accept`)).status).toBe(200);
-  expect((await d('post', `/tasks/${id}/picked-up`)).status).toBe(200);
-  expect((await d('post', `/tasks/${id}/out-for-delivery`)).status).toBe(200);
-  return id;
 }
 
 // ---------- tests ----------

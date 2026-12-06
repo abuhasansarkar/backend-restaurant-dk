@@ -25,7 +25,10 @@ export const MERCHANT_PERMISSIONS = [
   'order.status.write', // preparing / ready
   'order.handover', // ready → picked up at the counter (F14)
   'order.cancel', // cancel an accepted order, with a reason (F14)
-  'order.payment.mark_paid',
+  'order.payment.mark_paid', // paid at the counter (pickup orders, F17)
+  'payment.manage', // offline refunds; payment corrections on delivery orders (F17)
+  'cash.reconcile', // driver shifts: expected vs handed-in cash (F17)
+  'cash.adjust', // owner only: corrections after a shift is reconciled (F17)
   'delivery.manage', // assign drivers, see all tasks of the restaurant
   'delivery.own', // a driver's own tasks and shifts
   'delivery.resolve', // after a failed delivery: retry or close as failed (F16)
@@ -77,6 +80,9 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'order.handover': ['manager', 'cashier'],
   'order.cancel': ['manager'],
   'order.payment.mark_paid': ['manager', 'cashier'],
+  'payment.manage': ['manager'],
+  'cash.reconcile': ['manager'],
+  'cash.adjust': [],
   'delivery.manage': ['manager', 'cashier'],
   'delivery.own': ['driver'],
   'delivery.resolve': ['manager'],

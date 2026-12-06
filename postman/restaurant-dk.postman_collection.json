@@ -218,6 +218,10 @@
       "value": ""
     },
     {
+      "key": "shiftExpectedCash",
+      "value": "0"
+    },
+    {
       "key": "challengeToken",
       "value": ""
     },
@@ -649,7 +653,7 @@
             "header": [],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2372,13 +2376,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T15:12:54.570Z",
+                  "value": "2026-12-06T15:36:56.004Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T15:12:54.570Z",
+                  "value": "2026-12-06T15:36:56.004Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2575,13 +2579,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T15:12:54.569Z",
+                  "value": "2026-12-06T15:36:56.004Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T15:12:54.569Z",
+                  "value": "2026-12-06T15:36:56.004Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2818,13 +2822,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-06T15:12:54.572Z",
+                  "value": "2026-12-06T15:36:56.005Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T15:12:54.572Z",
+                  "value": "2026-12-06T15:36:56.005Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -3738,7 +3742,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-06T15:12:54.572Z",
+                  "value": "2026-12-06T15:36:56.005Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -4122,7 +4126,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "delivery", "tasks", "{{taskId}}", "complete"]
             },
-            "description": "Cash or terminal (with `terminalRef`) for unpaid orders; `prepaid` with 0 for orders paid online. A collected amount different from the amount due is accepted and flagged (F17). The order completes.\n\n**Permissions:** `delivery.own`"
+            "description": "Cash or terminal (with `terminalRef`) for unpaid orders, or `collections` for a split (part cash, part card); `prepaid` with 0 for orders paid online. More than due is a tip; less is flagged for review (cash within 25 øre is rounding). The collection belongs to your open shift (one is opened if needed) for the cash count. The order completes.\n\n**Permissions:** `delivery.own`"
           }
         },
         {
@@ -4257,6 +4261,309 @@
               ]
             },
             "description": "No answer or refused counts as a no-show for the customer (COD limits).\n\n**Permissions:** `delivery.resolve`"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4e · Merchant · Payments & cash",
+      "item": [
+        {
+          "name": "Sign in as owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as owner', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Shifts to reconcile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].id; if (v) pm.collectionVariables.set('shiftId', v); }",
+                  "  { const v = (b.items || [])[0] && String(b.items[0].cash.expectedOre); if (v) pm.collectionVariables.set('shiftExpectedCash', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/shifts?status=to_reconcile",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "restaurants", "{{restaurantId}}", "shifts"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "to_reconcile"
+                }
+              ]
+            },
+            "description": "`all` and `reconciled` use `date` (Copenhagen, default today); `open` and `to_reconcile` cover every day.\n\n**Permissions:** `cash.reconcile`"
+          }
+        },
+        {
+          "name": "One shift with every collection and adjustment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.cash && String(b.cash.expectedOre); if (v) pm.collectionVariables.set('shiftExpectedCash', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/shifts/{{shiftId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "shifts",
+                "{{shiftId}}"
+              ]
+            },
+            "description": "One shift with every collection and adjustment\n\n**Permissions:** `cash.reconcile`"
+          }
+        },
+        {
+          "name": "Count the cash a driver hands in (locks the shift)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"handedInCashOre\": {{shiftExpectedCash}},\n  \"note\": \"Talt ved vagtens slut\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/shifts/{{shiftId}}/reconcile",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "shifts",
+                "{{shiftId}}",
+                "reconcile"
+              ]
+            },
+            "description": "Expected = the cash collected in the shift. The difference is stored and the shift is locked; later corrections are owner adjustments. Audited.\n\n**Permissions:** `cash.reconcile`"
+          }
+        },
+        {
+          "name": "Paid at the counter (cash, terminal or split)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"cash\",\n  \"amountOre\": 10000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/mark-paid",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "mark-paid"
+              ]
+            },
+            "description": "Pickup orders: cashier, manager or owner. Delivery orders only as a correction with `payment.manage` (manager, owner) when no driver holds them, e.g. a failed delivery the customer paid later (`uncollected` → `paid`). A difference from the amount due is stored; tips are accepted, short payments flagged. No customer request can mark a payment paid.\n\n**Permissions:** `order.payment.mark_paid`\n\nFor pickup orders at the counter. In the collection run the demo order was already paid on delivery, so this shows the expected 409 `PAYMENT_STATE_CONFLICT`."
+          }
+        },
+        {
+          "name": "Record an offline refund (the restaurant paid the customer back)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amountOre\": 2000,\n  \"reason\": \"Manglende dip, refunderet kontant\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/refunds",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "refunds"
+              ]
+            },
+            "description": "A record only: the money is returned outside the platform. Several partial refunds are allowed up to the amount paid; the payment becomes `partially_refunded` or `refunded`. Audited.\n\n**Permissions:** `payment.manage`"
+          }
+        },
+        {
+          "name": "Paid, unpaid, uncollected and refunded amounts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/payments/summary?",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "payments",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-24",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-24",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Orders placed between `from` and `to` (Copenhagen dates, inclusive, at most 31 days; one date = that day; none = today).\n\n**Permissions:** `report.read`"
+          }
+        },
+        {
+          "name": "Correct a reconciled shift (owner)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amountOre\": 100,\n  \"reason\": \"Fundet i bilen\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/shifts/{{shiftId}}/adjustments",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "shifts",
+                "{{shiftId}}",
+                "adjustments"
+              ]
+            },
+            "description": "+ more cash handed in after all; − a correction the other way. Counts towards `adjustedDifferenceOre`. Audited.\n\n**Permissions:** `cash.adjust`"
           }
         }
       ]
@@ -5783,13 +6090,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T15:12:54.572Z",
+                  "value": "2026-12-06T15:36:56.006Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T15:12:54.572Z",
+                  "value": "2026-12-06T15:36:56.006Z",
                   "disabled": true,
                   "description": "optional"
                 },

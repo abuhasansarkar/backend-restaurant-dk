@@ -9,7 +9,14 @@ import {
   SCHEDULED_ALARM_LEAD_MINUTES,
 } from '../config/orders.js';
 import { ACTIVE_ASSIGNMENT_STATUSES, DELIVERY_EVENTS } from '../config/delivery.js';
-import { deliveryAssignments, deliveryStatusHistory } from '../models/delivery.js';
+import {
+  deliveryAssignments,
+  deliveryStatusHistory,
+  paymentTransactions,
+  refunds,
+  type PaymentTransaction,
+  type Refund,
+} from '../models/delivery.js';
 import { restaurants } from '../models/merchants.js';
 import {
   checkouts,
@@ -247,6 +254,9 @@ export interface MerchantOrderParts extends OrderWithParts {
 
 export interface MerchantOrderDetail extends MerchantOrderParts {
   history: StatusHistoryRow[];
+  /** Collections, offline refunds (F17), oldest first. */
+  transactions: PaymentTransaction[];
+  refunds: Refund[];
 }
 
 async function withDeliveries(db: DbOrTx, list: OrderWithParts[]): Promise<MerchantOrderParts[]> {
@@ -292,7 +302,23 @@ export function createOrderService({ db }: { db: Db }) {
 
   async function detail(tx: DbOrTx, order: RestaurantOrder): Promise<MerchantOrderDetail> {
     const [parts] = await withDeliveries(tx, await loadOrderParts(tx, [{ order, slug: null }]));
-    return { ...parts!, history: await statusHistory(tx, order.id) };
+    const paymentId = parts!.payment?.id;
+    const [history, transactions, refundRows] = await Promise.all([
+      statusHistory(tx, order.id),
+      paymentId
+        ? tx
+            .select()
+            .from(paymentTransactions)
+            .where(eq(paymentTransactions.paymentId, paymentId))
+            .orderBy(asc(paymentTransactions.createdAt))
+        : [],
+      tx
+        .select()
+        .from(refunds)
+        .where(eq(refunds.restaurantOrderId, order.id))
+        .orderBy(asc(refunds.createdAt)),
+    ]);
+    return { ...parts!, history, transactions, refunds: refundRows };
   }
 
   return {

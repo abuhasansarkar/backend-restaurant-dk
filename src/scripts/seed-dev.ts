@@ -153,7 +153,8 @@ async function reset(db: Db, redis: Redis) {
          delete from menu_items where restaurant_id = '${r.id}';
          delete from menu_categories where restaurant_id = '${r.id}';
          delete from modifier_options where restaurant_id = '${r.id}';
-         delete from modifier_groups where restaurant_id = '${r.id}';`),
+         delete from modifier_groups where restaurant_id = '${r.id}';
+         delete from payment_transactions where restaurant_id = '${r.id}';`),
       );
     }
     await db.delete(restaurants).where(eq(restaurants.merchantId, merchant.id));

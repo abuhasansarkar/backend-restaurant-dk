@@ -31,6 +31,7 @@ import { clearExpiredSoldOut } from './services/menu.service.js';
 import { cleanupExpiredCarts } from './services/cart.service.js';
 import { cleanupIdempotencyKeys } from './services/idempotency.service.js';
 import { runOrderLifecycle } from './services/order.service.js';
+import { runShiftAutoEnd } from './services/payment.service.js';
 import { createRealtimeEmitter } from './realtime/emitter.js';
 import { LIFECYCLE_SWEEP_MS } from './config/orders.js';
 import { MENU_REVALIDATE_DEBOUNCE_MS } from './config/menu.js';
@@ -225,6 +226,12 @@ function housekeeping() {
       if (r.started || r.expired || r.cleared) logger.info(r, 'POS grace check');
     })
     .catch((err: unknown) => logger.error({ err }, 'POS grace check failed'));
+  // F17: shifts a driver forgot to end are ended and flagged for the cash count.
+  runShiftAutoEnd(db)
+    .then((n) => {
+      if (n) logger.info({ shifts: n }, 'Forgotten driver shifts ended');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Shift auto-end failed'));
 }
 housekeeping();
 const cleanupTimer = setInterval(housekeeping, CLEANUP_INTERVAL_MS);

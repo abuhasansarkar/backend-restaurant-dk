@@ -168,6 +168,19 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Drivers see only their own tasks. The phone is masked once a task is finished, and after 24 h only the street remains. Deactivating a driver, or removing their role, unassigns their tasks and returns food that is on the road to `ready`.
 - Real-time: `delivery.assigned | updated | unassigned | failed` reach the driver's `user:{id}` room and `restaurant:{id}`.
 
+## Payments (F17)
+
+- Collections: the driver's `complete` (F16) or the counter's `POST /merchant/restaurants/:restaurantId/orders/:orderId/mark-paid`. Send one method (`cash | terminal`, amount, `terminalRef?`) or a split `collections[]`.
+  - The payment becomes paid with at most the amount due. Tips are kept as the difference; short payments get `needsReview`.
+  - Pickup orders: cashier and up. Delivery orders: manager corrections only, and only while no driver holds them.
+- Offline refunds: `POST …/orders/:orderId/refunds` (`amountOre`, `reason`, `payment.manage`). This is a record only, up to the amount paid.
+- Driver cash (`cash.reconcile`):
+  - `GET …/shifts?date=&status=all|open|to_reconcile|reconciled` and `GET …/shifts/:shiftId` (every collection);
+  - `POST …/shifts/:shiftId/reconcile` (`handedInCashOre`) locks the shift. Owners correct it later with `POST …/adjustments`.
+  - The worker ends shifts open longer than 14 h.
+- `GET …/payments/summary?from&to` (`report.read`): paid, unpaid, uncollected, refunded, cash vs terminal, tips. Commission is always 0.
+- No customer or unauthenticated request can mark a payment paid.
+
 ## Structure (MVC)
 
 ```
@@ -220,4 +233,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F14 Order lifecycle & real-time             | ✅ done |
 | F15 Staff management                        | ✅ done |
 | F16 Delivery operations                     | ✅ done |
-| F17 Payments (cash on delivery)             | next    |
+| F17 Payments (cash on delivery)             | ✅ done |
+| F18 Notifications                           | next    |
