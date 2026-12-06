@@ -3,6 +3,13 @@ import {
   ManualCvrProvider,
   type CvrProvider,
 } from '../integrations/cvr/cvr-provider.js';
+import {
+  UnconfiguredAddressProvider,
+  type AddressProvider,
+} from '../integrations/address/address-provider.js';
+import { DawaCompatibleProvider } from '../integrations/address/dawa-compatible-provider.js';
+import { FailoverAddressProvider } from '../integrations/address/failover-provider.js';
+import { FakeAddressProvider } from '../integrations/address/fake-address-provider.js';
 import { SmtpMailer, type Mailer } from '../integrations/email/mailer.js';
 import {
   HibpBreachChecker,
@@ -35,6 +42,28 @@ export function createMailer(env: Env): Mailer {
 
 export function createCvrProvider(env: Env): CvrProvider {
   return env.CVR_PROVIDER === 'fake' ? new FakeCvrProvider() : new ManualCvrProvider();
+}
+
+export function createAddressProvider(env: Env): AddressProvider {
+  if (env.ADDRESS_PROVIDER === 'fake') return new FakeAddressProvider();
+  if (env.ADDRESS_PROVIDER !== 'dawa-compatible' || !env.ADDRESS_API_URL) {
+    return new UnconfiguredAddressProvider();
+  }
+  const primary = new DawaCompatibleProvider({
+    baseUrl: env.ADDRESS_API_URL,
+    apiKey: env.ADDRESS_API_KEY,
+    apiKeyHeader: env.ADDRESS_API_KEY_HEADER,
+  });
+  if (!env.ADDRESS_FALLBACK_API_URL) return primary;
+  const fallback = new DawaCompatibleProvider(
+    {
+      baseUrl: env.ADDRESS_FALLBACK_API_URL,
+      apiKey: env.ADDRESS_FALLBACK_API_KEY,
+      apiKeyHeader: env.ADDRESS_API_KEY_HEADER,
+    },
+    'dawa-compatible-fallback',
+  );
+  return new FailoverAddressProvider(primary, fallback);
 }
 
 export function createObjectStorage(env: Env): ObjectStorage {

@@ -85,6 +85,20 @@ const envSchema = z.object({
   /** Public (CDN) base URL serving the bucket's `public/` prefix, e.g. https://cdn.example.dk */
   MEDIA_PUBLIC_BASE_URL: z.preprocess(emptyToUndefined, z.url().optional()),
 
+  // --- Addresses & geocoding (F09) ---
+  /**
+   * "dawa-compatible" = a service speaking the DAWA API format (ADDRESS_API_URL); "fake" = sample
+   * data for development/tests; "none" = address lookups answer 503 (required in production).
+   */
+  ADDRESS_PROVIDER: z.enum(['none', 'fake', 'dawa-compatible']).default('none'),
+  ADDRESS_API_URL: z.preprocess(emptyToUndefined, z.url().optional()),
+  ADDRESS_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  /** Header carrying the key; "Authorization" sends "Bearer <key>". */
+  ADDRESS_API_KEY_HEADER: z.string().default('Authorization'),
+  /** Optional second DAWA-format service, used when the first fails (circuit breaker). */
+  ADDRESS_FALLBACK_API_URL: z.preprocess(emptyToUndefined, z.url().optional()),
+  ADDRESS_FALLBACK_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+
   /** Check new passwords against Have I Been Pwned (k-anonymity range API). */
   HIBP_ENABLED: envBool().transform((v) => v ?? false),
 });
@@ -104,7 +118,21 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       message: 'required when S3_BUCKET is set',
     });
   }
+  if (env.ADDRESS_PROVIDER === 'dawa-compatible' && !env.ADDRESS_API_URL) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ADDRESS_API_URL'],
+      message: 'required when ADDRESS_PROVIDER is dawa-compatible',
+    });
+  }
   if (env.NODE_ENV !== 'production') return;
+  if (env.ADDRESS_PROVIDER !== 'dawa-compatible') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ADDRESS_PROVIDER'],
+      message: 'a real address provider is required in production',
+    });
+  }
   if (!env.S3_BUCKET) {
     ctx.addIssue({
       code: 'custom',

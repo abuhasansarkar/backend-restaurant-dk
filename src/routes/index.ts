@@ -1,5 +1,6 @@
 import express, { Router } from 'express';
 import type { AppDeps } from '../app-deps.js';
+import { createAddressController } from '../controllers/address.controller.js';
 import { createAuditController } from '../controllers/audit.controller.js';
 import { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
 import { createAuthController } from '../controllers/auth.controller.js';
@@ -14,6 +15,8 @@ import { csrfProtection } from '../middlewares/csrf.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
 import { validate } from '../middlewares/validate.js';
 import { createAccessService } from '../services/access.service.js';
+import { createAddressService } from '../services/address.service.js';
+import { createCustomerAddressService } from '../services/customer-address.service.js';
 import { createAdminMerchantsService } from '../services/admin-merchants.service.js';
 import { createAuthService } from '../services/auth.service.js';
 import { createMediaService } from '../services/media.service.js';
@@ -43,6 +46,7 @@ import {
   specialHoursParams,
   updateRestaurantBody,
 } from '../validators/restaurant.validators.js';
+import { addressRoutes, savedAddressRoutes } from './address.routes.js';
 import { adminRoutes } from './admin.routes.js';
 import { authRoutes, meRoutes } from './auth.routes.js';
 import { docsRoutes } from './docs.routes.js';
@@ -113,6 +117,15 @@ export function apiRoutes(deps: AppDeps): Router {
     publicMenu: createPublicMenuService({ db: deps.db, redis: deps.redis, publicUrl }),
     publicUrl,
   });
+  const addressService = createAddressService({
+    db: deps.db,
+    redis: deps.redis,
+    provider: deps.address,
+  });
+  const addressController = createAddressController({
+    addresses: addressService,
+    saved: createCustomerAddressService({ db: deps.db, addresses: addressService }),
+  });
   const presignLimit = rateLimit(deps.redis, {
     keyPrefix: 'merchant:upload-presign',
     points: 30,
@@ -144,6 +157,8 @@ export function apiRoutes(deps: AppDeps): Router {
 
   router.use('/auth', authRoutes(deps, authController));
   router.use('/me', meRoutes(authController));
+  router.use('/me/addresses', savedAddressRoutes(addressController));
+  router.use(addressRoutes(addressController, deps.redis));
   router.use(
     '/merchant',
     merchantRoutes(access, {

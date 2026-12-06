@@ -1,0 +1,353 @@
+import 'dotenv/config';
+import { hash } from '@node-rs/argon2';
+import { eq, inArray, sql } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
+import { authConfigFromEnv } from '../config/app-config.js';
+import { createDb, createPool, type Db } from '../config/db.js';
+import { loadEnv } from '../config/env.js';
+import { originalKey, variantKey } from '../config/media.js';
+import { createAddressProvider } from '../config/providers.js';
+import { createRedis } from '../config/redis.js';
+import { UnconfiguredAddressProvider } from '../integrations/address/address-provider.js';
+import type { Redis } from 'ioredis';
+import { openingHours, restaurantCuisines } from '../models/hours.js';
+import { media, type MediaVariants } from '../models/media.js';
+import { merchants, restaurants, type StaffRole } from '../models/merchants.js';
+import { posDevices, soldTerminals } from '../models/onboarding.js';
+import { adminUsers, customers, users } from '../models/users.js';
+import { SYSTEM_ACTOR } from '../services/audit.service.js';
+import { createAccessService } from '../services/access.service.js';
+import { createAddressService, syncPostcodes } from '../services/address.service.js';
+import { createCustomerAddressService } from '../services/customer-address.service.js';
+import { createMembershipService } from '../services/membership.service.js';
+import { createMenuImportService } from '../services/menu-import.service.js';
+import { createMenuService } from '../services/menu.service.js';
+import { encrypt } from '../utils/crypto.js';
+import { otpauthUrl } from '../utils/totp.js';
+import { DEMO } from './demo-data.js';
+
+/**
+ * Local demo data for trying the API by hand (Postman, the docs UI). Development only.
+ *   npm run db:seed:dev            creates the demo accounts once (skips if they exist)
+ *   npm run db:seed:dev -- --reset deletes the demo data first, then seeds again
+ *
+ * All demo accounts share one password. The admin's TOTP secret is fixed so the Postman
+ * collection can compute the code itself; never use this in a shared or production database.
+ */
+/* eslint-disable no-console -- CLI output */
+
+const email = (local: string) => `${local}@${DEMO.domain}`;
+const STAFF: StaffRole[] = ['manager', 'cashier', 'kitchen', 'driver'];
+
+const MENU_CSV = [
+  'category;sku;name_da;name_en;price;allergens;dietary;variants;modifier_groups',
+  'Pizza;P1;Margherita;Margherita;79;"gluten;milk";vegetarian;"Lille=79;Stor=99*;Familie=189";"toppings;dressing"',
+  'Pizza;P2;Pepperoni;Pepperoni;89;"gluten;milk";spicy_1;"Lille=89;Stor=109*;Familie=199";"toppings;dressing"',
+  'Pizza;P3;Vegetariana;Vegetarian;85;"gluten;milk;celery";vegetarian;"Lille=85;Stor=105*";"toppings;dressing"',
+  'Salater;S1;Kyllingesalat;Chicken salad;75;"eggs;mustard";;;dressing',
+  'Drikke;D1;Coca-Cola 0,5 l;Coca-Cola 0.5 l;25;none;;;',
+  'Drikke;D2;Danskvand 0,5 l;Sparkling water 0.5 l;20;none;vegan;;',
+].join('\n');
+
+const MENU_GROUPS = [
+  {
+    code: 'toppings',
+    nameDa: 'Ekstra fyld',
+    nameEn: 'Extra toppings',
+    minSelect: 0,
+    maxSelect: 5,
+    options: ['Skinke', 'Pepperoni', 'Champignon', 'Oliven', 'Jalapeño'].map((nameDa) => ({
+      nameDa,
+      priceDeltaOre: 1000,
+    })),
+  },
+  {
+    code: 'dressing',
+    nameDa: 'Vælg dressing',
+    nameEn: 'Choose dressing',
+    minSelect: 1,
+    maxSelect: 1,
+    options: [
+      { nameDa: 'Hvidløg', priceDeltaOre: 0 },
+      { nameDa: 'Chili', priceDeltaOre: 0 },
+      { nameDa: 'Uden dressing', priceDeltaOre: 0 },
+    ],
+  },
+];
+
+async function reset(db: Db, redis: Redis) {
+  const demoUsers = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      inArray(users.email, [
+        email('admin'),
+        email('owner'),
+        email('customer'),
+        ...STAFF.map((r) => email(r)),
+      ]),
+    );
+  // The demo merchant, and the one created by approving the demo application (Postman).
+  const demoMerchants = await db
+    .select({ id: merchants.id })
+    .from(merchants)
+    .where(inArray(merchants.cvr, [DEMO.merchantCvr, DEMO.applyCvr]));
+  // Restaurant children cascade, except inside the menu (restrict FKs between menu tables).
+  for (const merchant of demoMerchants) {
+    const rs = await db
+      .select({ id: restaurants.id })
+      .from(restaurants)
+      .where(eq(restaurants.merchantId, merchant.id));
+    for (const r of rs) {
+      // r.id is a uuid read from the database, never user input.
+      await db.execute(
+        sql.raw(`delete from menu_item_allergens where restaurant_id = '${r.id}';
+         delete from menu_item_modifier_groups where restaurant_id = '${r.id}';
+         delete from item_variants where restaurant_id = '${r.id}';
+         delete from menu_items where restaurant_id = '${r.id}';
+         delete from menu_categories where restaurant_id = '${r.id}';
+         delete from modifier_options where restaurant_id = '${r.id}';
+         delete from modifier_groups where restaurant_id = '${r.id}';`),
+      );
+    }
+    await db.delete(restaurants).where(eq(restaurants.merchantId, merchant.id));
+    await db.delete(merchants).where(eq(merchants.id, merchant.id));
+  }
+  if (demoUsers.length) {
+    await db.delete(users).where(
+      inArray(
+        users.id,
+        demoUsers.map((u) => u.id),
+      ),
+    );
+  }
+  await db
+    .delete(soldTerminals)
+    .where(inArray(soldTerminals.serialNo, ['SN-DEMO-0001', 'SN-DEMO-0002']));
+  // Local auth rate limits (login, TOTP, password reset): repeated Postman runs hit them quickly.
+  const keys = await redis.keys('rl:auth:*');
+  if (keys.length) await redis.del(...keys);
+  console.log('Demo data removed.');
+}
+
+const fakeVariants = (id: string): MediaVariants =>
+  Object.fromEntries(
+    (['thumb', 'card', 'full'] as const).map((name) => [
+      name,
+      {
+        width: 256,
+        height: 256,
+        webp: { key: variantKey(id, name, 'webp'), bytes: 1 },
+        avif: { key: variantKey(id, name, 'avif'), bytes: 1 },
+      },
+    ]),
+  );
+
+async function main() {
+  const env = loadEnv();
+  if (env.NODE_ENV === 'production') {
+    console.error('Refusing to seed demo data in production.');
+    process.exit(1);
+  }
+  const pool = createPool(env.DATABASE_URL, 2);
+  const db = createDb(pool);
+  const redis = createRedis(env.REDIS_URL, 'seed-dev');
+  const access = createAccessService({ db, redis });
+  const memberships = createMembershipService({ db, access });
+  const menu = createMenuService({ db, redis });
+  const imports = createMenuImportService({ db, menu });
+
+  try {
+    if (process.argv.includes('--reset')) await reset(db, redis);
+
+    const [existing] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email('owner')));
+    if (existing) {
+      console.log('Demo data already exists (use `npm run db:seed:dev -- --reset` to recreate).');
+      return;
+    }
+
+    const passwordHash = await hash(DEMO.password);
+    const newUser = async (local: string, firstName: string) => {
+      const [u] = await db
+        .insert(users)
+        .values({ email: email(local), emailVerifiedAt: new Date(), passwordHash, firstName })
+        .returning();
+      return u!;
+    };
+
+    // Platform admin (super) with a fixed TOTP secret.
+    const admin = await newUser('admin', 'Admin');
+    await db.insert(adminUsers).values({
+      userId: admin.id,
+      role: 'super',
+      totpSecretEnc: encrypt(authConfigFromEnv(env).encryptionKey, DEMO.adminTotpSecret),
+    });
+
+    // Customer.
+    const customer = await newUser('customer', 'Kunde');
+    await db.insert(customers).values({ userId: customer.id });
+
+    // Verified merchant with a verified POS terminal.
+    const [merchant] = await db
+      .insert(merchants)
+      .values({
+        legalName: 'Demo Restaurant ApS',
+        cvr: DEMO.merchantCvr,
+        cvrVerified: true,
+        status: 'verified',
+        verifiedAt: new Date(),
+        addressStreet: 'Vesterbrogade 1',
+        addressPostcode: '1620',
+        addressCity: 'København V',
+        contactEmail: email('owner'),
+      })
+      .returning();
+    const batch = uuidv7();
+    await db.insert(soldTerminals).values([
+      {
+        provider: 'default',
+        serialNo: 'SN-DEMO-0001',
+        invoiceNo: 'INV-DEMO-0001',
+        soldToCvr: DEMO.merchantCvr,
+        importedBatchId: batch,
+      },
+      // Unclaimed terminal for trying the onboarding application flow (CVR 20000007).
+      {
+        provider: 'default',
+        serialNo: 'SN-DEMO-0002',
+        invoiceNo: 'INV-DEMO-0002',
+        soldToCvr: DEMO.applyCvr,
+        importedBatchId: batch,
+      },
+    ]);
+    await db.insert(posDevices).values({
+      merchantId: merchant!.id,
+      provider: 'default',
+      serialNo: 'SN-DEMO-0001',
+      invoiceNo: 'INV-DEMO-0001',
+      status: 'verified',
+      matchResult: 'match',
+    });
+
+    const restaurant = async (name: string, slug: string, cuisine: string, street: string) => {
+      const [r] = await db
+        .insert(restaurants)
+        .values({
+          merchantId: merchant!.id,
+          name,
+          slug,
+          phone: '+4533123456',
+          addressStreet: street,
+          addressPostcode: '1620',
+          addressCity: 'København V',
+          location: { lng: 12.5646, lat: 55.6736 },
+          descriptionDa: `${name} — demo-restaurant til lokal test.`,
+        })
+        .returning();
+      await db.insert(restaurantCuisines).values({ restaurantId: r!.id, cuisineCode: cuisine });
+      await db.insert(openingHours).values(
+        [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
+          restaurantId: r!.id,
+          weekday,
+          opensAt: '10:00',
+          closesAt: '23:00',
+        })),
+      );
+      return r!;
+    };
+    // Live, with a menu and a (placeholder) logo: try the public endpoints and menu editing.
+    const pizzeria = await restaurant(
+      'Demo Pizzeria',
+      'demo-pizzeria',
+      'pizza',
+      'Vesterbrogade 10',
+    );
+    // Draft, no menu and no logo: try building a menu and the go-live check.
+    const burger = await restaurant('Demo Burger', 'demo-burger', 'burger', 'Vesterbrogade 20');
+
+    const owner = await newUser('owner', 'Ejer');
+    await memberships.addMember({ merchantId: merchant!.id, userId: owner.id, isOwner: true });
+    for (const role of STAFF) {
+      const u = await newUser(role, role[0]!.toUpperCase() + role.slice(1));
+      await memberships.addMember({
+        merchantId: merchant!.id,
+        userId: u.id,
+        roles: [
+          { restaurantId: pizzeria.id, role },
+          { restaurantId: burger.id, role },
+        ],
+      });
+    }
+
+    const scope = { restaurantId: pizzeria.id, merchantId: merchant!.id };
+    for (const group of MENU_GROUPS) await menu.createGroup(scope, group, SYSTEM_ACTOR);
+    await imports.run(
+      scope,
+      { format: 'csv', body: MENU_CSV, dryRun: false, mode: 'merge' },
+      SYSTEM_ACTOR,
+      owner.id,
+    );
+
+    const logoId = uuidv7();
+    await db.insert(media).values({
+      id: logoId,
+      restaurantId: pizzeria.id,
+      purpose: 'logo',
+      status: 'ready',
+      contentType: 'image/png',
+      declaredBytes: 1,
+      originalKey: originalKey(pizzeria.id, logoId),
+      variants: fakeVariants(logoId),
+      width: 256,
+      height: 256,
+      processedAt: new Date(),
+      attachedToType: 'restaurant_logo',
+      attachedToId: pizzeria.id,
+      attachedAt: new Date(),
+    });
+    await db.update(restaurants).set({ status: 'live' }).where(eq(restaurants.id, pizzeria.id));
+
+    // Postcodes and a saved home address for the customer (F09), when a provider is configured.
+    const provider = createAddressProvider(env);
+    let home = 'none (ADDRESS_PROVIDER not configured)';
+    if (!(provider instanceof UnconfiguredAddressProvider)) {
+      await syncPostcodes(db, provider);
+      const addresses = createAddressService({ db, redis, provider });
+      const [first] = await addresses.autocomplete('Vesterbrogade 10');
+      if (first) {
+        const saved = await createCustomerAddressService({ db, addresses }).create(customer.id, {
+          providerId: first.id,
+          label: 'Hjem',
+          floor: '3',
+          door: 'th',
+          instructions: 'Ring på hos Kunde',
+        });
+        home = `${saved.street} ${saved.houseNo}, ${saved.postcode} ${saved.city}`;
+      }
+    }
+
+    console.log(`
+Demo data created. Password for every account: ${DEMO.password}
+
+  admin (super, TOTP)   ${email('admin')}
+  owner                 ${email('owner')}
+  manager / cashier / kitchen / driver   ${STAFF.map((r) => email(r)).join(', ')}
+  customer              ${email('customer')}   saved address: ${home}
+
+  Demo Pizzeria (live)  ${pizzeria.id}   public slug: demo-pizzeria
+  Demo Burger  (draft)  ${burger.id}
+  Unclaimed POS terminal for an application: serial SN-DEMO-0002, invoice INV-DEMO-0002, CVR ${DEMO.applyCvr}
+
+Admin TOTP (the Postman collection computes it; or add to an authenticator app):
+  ${otpauthUrl(DEMO.adminTotpSecret, email('admin'))}
+`);
+  } finally {
+    await pool.end();
+    redis.disconnect();
+  }
+}
+
+await main();

@@ -1,0 +1,3917 @@
+{
+  "info": {
+    "name": "Restaurant DK API (local)",
+    "description": "Generated from the OpenAPI document by `npm run postman`. Every API endpoint is included.\n\n1. `docker compose up -d --wait`, `npm run db:migrate`, `npm run db:seed:dev`, `npm run dev` (and `npm run dev:worker` for events, image processing and revalidation).\n2. Check the `baseUrl` collection variable (default http://localhost:4400, from PORT in .env).\n3. Run a request in **0 · Start here**, then anything else. Created ids are saved into collection variables automatically.\n\nAll demo accounts use the password `Demo-Restaurant-2026`. Docs UI: {{baseUrl}}/api/v1/docs",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Cookie sessions + double-submit CSRF: echo the rdk_csrf cookie on every request.",
+          "const csrf = pm.collectionVariables.get('csrfToken');",
+          "if (csrf) pm.request.headers.upsert({ key: 'x-csrf-token', value: csrf });"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const csrf = pm.cookies.get('rdk_csrf');",
+          "if (csrf) pm.collectionVariables.set('csrfToken', csrf);",
+          "pm.test('no server error', () => pm.expect(pm.response.code).to.be.below(500));"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4400"
+    },
+    {
+      "key": "password",
+      "value": "Demo-Restaurant-2026"
+    },
+    {
+      "key": "adminEmail",
+      "value": "admin@demo.test"
+    },
+    {
+      "key": "ownerEmail",
+      "value": "owner@demo.test"
+    },
+    {
+      "key": "managerEmail",
+      "value": "manager@demo.test"
+    },
+    {
+      "key": "cashierEmail",
+      "value": "cashier@demo.test"
+    },
+    {
+      "key": "kitchenEmail",
+      "value": "kitchen@demo.test"
+    },
+    {
+      "key": "driverEmail",
+      "value": "driver@demo.test"
+    },
+    {
+      "key": "customerEmail",
+      "value": "customer@demo.test"
+    },
+    {
+      "key": "adminTotpSecret",
+      "value": "KRUGKIDROVUWG2ZAMJZG653OEBTG66BAMJ2W24DT"
+    },
+    {
+      "key": "slug",
+      "value": "demo-pizzeria"
+    },
+    {
+      "key": "code",
+      "value": "8000"
+    },
+    {
+      "key": "cvr",
+      "value": "20000007"
+    },
+    {
+      "key": "restaurantId",
+      "value": ""
+    },
+    {
+      "key": "burgerRestaurantId",
+      "value": ""
+    },
+    {
+      "key": "newRestaurantId",
+      "value": ""
+    },
+    {
+      "key": "newPosDeviceId",
+      "value": ""
+    },
+    {
+      "key": "merchantId",
+      "value": ""
+    },
+    {
+      "key": "categoryId",
+      "value": ""
+    },
+    {
+      "key": "itemId",
+      "value": ""
+    },
+    {
+      "key": "variantId",
+      "value": ""
+    },
+    {
+      "key": "groupId",
+      "value": ""
+    },
+    {
+      "key": "optionId",
+      "value": ""
+    },
+    {
+      "key": "specialHoursId",
+      "value": ""
+    },
+    {
+      "key": "mediaId",
+      "value": ""
+    },
+    {
+      "key": "posDeviceId",
+      "value": ""
+    },
+    {
+      "key": "applicationId",
+      "value": ""
+    },
+    {
+      "key": "providerId",
+      "value": ""
+    },
+    {
+      "key": "savedAddressId",
+      "value": ""
+    },
+    {
+      "key": "challengeToken",
+      "value": ""
+    },
+    {
+      "key": "totpCode",
+      "value": ""
+    },
+    {
+      "key": "csrfToken",
+      "value": ""
+    },
+    {
+      "key": "totpStep",
+      "value": ""
+    },
+    {
+      "key": "categoryIds",
+      "value": "[]"
+    },
+    {
+      "key": "itemIds",
+      "value": "[]"
+    },
+    {
+      "key": "categoryOrder",
+      "value": "[]"
+    },
+    {
+      "key": "itemOrder",
+      "value": "[]"
+    }
+  ],
+  "item": [
+    {
+      "name": "0 · Start here (sign in)",
+      "description": "Run `npm run db:seed:dev` once, start the API, then pick a sign-in. Merchant requests use the restaurant saved by the sign-in (`restaurantId` = Demo Pizzeria, `burgerRestaurantId` = Demo Burger).",
+      "item": [
+        {
+          "name": "Sign in as owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as owner', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Sign in as manager",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as manager', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{managerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo manager (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Sign in as cashier",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as cashier', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{cashierEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo cashier (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Sign in as kitchen",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as kitchen', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{kitchenEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo kitchen (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Sign in as driver",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as driver', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{driverEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo driver (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Sign in as customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as customer', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo customer (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Sign in as admin — step 1 (password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('TOTP challenge', () => pm.expect(pm.response.json().challenge).to.eql('totp'));",
+                  "pm.collectionVariables.set('challengeToken', pm.response.json().challengeToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Admins always need a second step. Run step 2 right after this."
+          }
+        },
+        {
+          "name": "Sign in as admin — step 2 (TOTP, computed automatically)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Computes the TOTP code from the demo secret (RFC 6238, SHA-1, 30 s, 6 digits).",
+                  "// A code is accepted once, so after a recent admin sign-in this waits for the next one.",
+                  "const secret = pm.collectionVariables.get('adminTotpSecret');",
+                  "const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';",
+                  "let bits = '';",
+                  "for (const c of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');",
+                  "let keyHex = '';",
+                  "for (let i = 0; i + 8 <= bits.length; i += 8) keyHex += parseInt(bits.slice(i, i + 8), 2).toString(16).padStart(2, '0');",
+                  "function useCode() {",
+                  "  const step = Math.floor(Date.now() / 30000);",
+                  "  const counter = step.toString(16).padStart(16, '0');",
+                  "  const mac = CryptoJS.HmacSHA1(CryptoJS.enc.Hex.parse(counter), CryptoJS.enc.Hex.parse(keyHex)).toString();",
+                  "  const offset = parseInt(mac.slice(-1), 16);",
+                  "  const code = ((parseInt(mac.slice(offset * 2, offset * 2 + 8), 16) & 0x7fffffff) % 1000000).toString().padStart(6, '0');",
+                  "  pm.collectionVariables.set('totpCode', code);",
+                  "  pm.collectionVariables.set('totpStep', String(step));",
+                  "}",
+                  "const lastStep = Number(pm.collectionVariables.get('totpStep') || 0);",
+                  "const waitMs = (lastStep + 1) * 30000 - Date.now();",
+                  "if (waitMs > 0) {",
+                  "  console.log('Waiting ' + Math.ceil(waitMs / 1000) + ' s for a fresh TOTP code');",
+                  "  setTimeout(useCode, waitMs + 300);",
+                  "} else useCode();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('admin session', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challengeToken\": \"{{challengeToken}}\",\n  \"code\": \"{{totpCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/admin/totp/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "admin",
+                "totp",
+                "verify"
+              ]
+            },
+            "description": "The code comes from the demo TOTP secret. A code works once: if you sign in twice within 30 seconds, wait for the next code."
+          }
+        },
+        {
+          "name": "Who am I (session)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "session"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1 · Auth",
+      "item": [
+        {
+          "name": "Register a customer (always 202; a verification email is sent)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"new.user@demo.test\",\n  \"password\": \"{{password}}\",\n  \"firstName\": \"Ny\",\n  \"lastName\": \"Bruger\",\n  \"locale\": \"da\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Register a customer (always 202; a verification email is sent)"
+          }
+        },
+        {
+          "name": "Log in with email and password",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Sets `rdk_access` and `rdk_refresh` cookies. Admin accounts get a TOTP challenge instead."
+          }
+        },
+        {
+          "name": "Complete admin login with a TOTP code",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Computes the TOTP code from the demo secret (RFC 6238, SHA-1, 30 s, 6 digits).",
+                  "// A code is accepted once, so after a recent admin sign-in this waits for the next one.",
+                  "const secret = pm.collectionVariables.get('adminTotpSecret');",
+                  "const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';",
+                  "let bits = '';",
+                  "for (const c of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');",
+                  "let keyHex = '';",
+                  "for (let i = 0; i + 8 <= bits.length; i += 8) keyHex += parseInt(bits.slice(i, i + 8), 2).toString(16).padStart(2, '0');",
+                  "function useCode() {",
+                  "  const step = Math.floor(Date.now() / 30000);",
+                  "  const counter = step.toString(16).padStart(16, '0');",
+                  "  const mac = CryptoJS.HmacSHA1(CryptoJS.enc.Hex.parse(counter), CryptoJS.enc.Hex.parse(keyHex)).toString();",
+                  "  const offset = parseInt(mac.slice(-1), 16);",
+                  "  const code = ((parseInt(mac.slice(offset * 2, offset * 2 + 8), 16) & 0x7fffffff) % 1000000).toString().padStart(6, '0');",
+                  "  pm.collectionVariables.set('totpCode', code);",
+                  "  pm.collectionVariables.set('totpStep', String(step));",
+                  "}",
+                  "const lastStep = Number(pm.collectionVariables.get('totpStep') || 0);",
+                  "const waitMs = (lastStep + 1) * 30000 - Date.now();",
+                  "if (waitMs > 0) {",
+                  "  console.log('Waiting ' + Math.ceil(waitMs / 1000) + ' s for a fresh TOTP code');",
+                  "  setTimeout(useCode, waitMs + 300);",
+                  "} else useCode();"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challengeToken\": \"{{challengeToken}}\",\n  \"code\": \"{{totpCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/admin/totp/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "admin",
+                "totp",
+                "verify"
+              ]
+            },
+            "description": "Complete admin login with a TOTP code"
+          }
+        },
+        {
+          "name": "Rotate the refresh token and get a new access token",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Uses the `rdk_refresh` cookie. Reusing an old refresh token logs out every device of that session. Browser requests that carry session cookies must send the `rdk_csrf` cookie value in the `x-csrf-token` header."
+          }
+        },
+        {
+          "name": "Confirm an email address with the emailed token",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"paste-the-token-from-the-email-in-mailpit\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/verify-email",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "verify-email"
+              ]
+            },
+            "description": "Confirm an email address with the emailed token"
+          }
+        },
+        {
+          "name": "Request a password reset email (always 202)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/password/forgot",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "password",
+                "forgot"
+              ]
+            },
+            "description": "Request a password reset email (always 202)"
+          }
+        },
+        {
+          "name": "Set a new password with the emailed token (logs out all sessions)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"paste-the-token-from-the-email-in-mailpit\",\n  \"password\": \"Another-Demo-Password-2026\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/password/reset",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "password",
+                "reset"
+              ]
+            },
+            "description": "Set a new password with the emailed token (logs out all sessions)"
+          }
+        },
+        {
+          "name": "Send an SMS code",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"+4520123456\",\n  \"purpose\": \"verify_phone\",\n  \"locale\": \"da\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/otp/request",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "otp",
+                "request"
+              ]
+            },
+            "description": "`verify_phone` requires a signed-in user; `guest_checkout` is public. Limits: 3 per phone per 15 min, 10 per day, 5 per IP per hour."
+          }
+        },
+        {
+          "name": "Verify an SMS code",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"+4520123456\",\n  \"purpose\": \"verify_phone\",\n  \"code\": \"123456\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/otp/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "otp",
+                "verify"
+              ]
+            },
+            "description": "`verify_phone` returns the updated session; `guest_checkout` sets the `rdk_guest` cookie (7 days).\n\nIn development the SMS code is printed in the API log."
+          }
+        },
+        {
+          "name": "The signed-in user",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "session"
+              ]
+            },
+            "description": "The signed-in user"
+          }
+        },
+        {
+          "name": "Log out all sessions of the current user",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout-all"
+              ]
+            },
+            "description": "Browser requests that carry session cookies must send the `rdk_csrf` cookie value in the `x-csrf-token` header."
+          }
+        },
+        {
+          "name": "Log out this session",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Browser requests that carry session cookies must send the `rdk_csrf` cookie value in the `x-csrf-token` header."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 · Public",
+      "item": [
+        {
+          "name": "Process is running",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/live",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "live"
+              ]
+            },
+            "description": "Process is running"
+          }
+        },
+        {
+          "name": "Dependencies (database, Redis) are reachable",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "ready"
+              ]
+            },
+            "description": "Dependencies (database, Redis) are reachable"
+          }
+        },
+        {
+          "name": "Restaurant page: profile, hours and computed status (Europe/Copenhagen)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/restaurants/{{slug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "restaurants",
+                "{{slug}}"
+              ]
+            },
+            "description": "Live and paused restaurants only; drafts and suspended restaurants are 404. Cache-Control: public, max-age=5."
+          }
+        },
+        {
+          "name": "Cuisine tags (da/en)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cuisines",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cuisines"
+              ]
+            },
+            "description": "Cuisine tags (da/en)"
+          }
+        },
+        {
+          "name": "Public menu: available items with declared allergens, current time windows only",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/restaurants/{{slug}}/menu",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "restaurants",
+                "{{slug}}",
+                "menu"
+              ]
+            },
+            "description": "Cache-Control: public, max-age=15. Live and paused restaurants only."
+          }
+        },
+        {
+          "name": "The 14 EU allergens (da/en)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/allergens",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "allergens"
+              ]
+            },
+            "description": "The 14 EU allergens (da/en)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2b · Addresses (customer)",
+      "item": [
+        {
+          "name": "Address suggestions while typing (max 8)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].providerId; if (v) pm.collectionVariables.set('providerId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/addresses/autocomplete?q=Søndergade 1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "addresses",
+                "autocomplete"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Søndergade 1",
+                  "disabled": false,
+                  "description": "required"
+                },
+                {
+                  "key": "postcode",
+                  "value": "8000",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "At least 3 characters; 30 requests/min per IP; cached 24 h server-side. Cache-Control: private, max-age=300."
+          }
+        },
+        {
+          "name": "The full address with coordinates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/addresses/resolve/{{providerId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "addresses",
+                "resolve",
+                "{{providerId}}"
+              ]
+            },
+            "description": "The full address with coordinates"
+          }
+        },
+        {
+          "name": "\"Use my location\": the nearest address within 100 m",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/addresses/reverse?lat=56.1552&lng=10.208",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "addresses",
+                "reverse"
+              ],
+              "query": [
+                {
+                  "key": "lat",
+                  "value": "56.1552",
+                  "disabled": false,
+                  "description": "required"
+                },
+                {
+                  "key": "lng",
+                  "value": "10.208",
+                  "disabled": false,
+                  "description": "required"
+                },
+                {
+                  "key": "accuracy",
+                  "value": "25",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Positions outside Denmark are rejected (400). `confirm: true` when the GPS accuracy is worse than 100 m: let the customer check the address or type it."
+          }
+        },
+        {
+          "name": "Check a postcode",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/postcodes/{{code}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "postcodes",
+                "{{code}}"
+              ]
+            },
+            "description": "Check a postcode"
+          }
+        },
+        {
+          "name": "Sign in as customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as customer', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo customer (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "My saved addresses (default first)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].id; if (v) pm.collectionVariables.set('savedAddressId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/addresses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "addresses"
+              ]
+            },
+            "description": "My saved addresses (default first)"
+          }
+        },
+        {
+          "name": "Save an address (from a suggestion or \"use my location\")",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('savedAddressId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"providerId\": \"{{providerId}}\",\n  \"label\": \"Arbejde\",\n  \"floor\": \"2\",\n  \"door\": \"tv\",\n  \"instructions\": \"Ring på hos receptionen\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/addresses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "addresses"
+              ]
+            },
+            "description": "Only provider addresses: send the `providerId`, add floor, door and instructions. At most 10; the first one becomes the default."
+          }
+        },
+        {
+          "name": "Change label, floor, door or instructions, or make it the default",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"Kontor\",\n  \"isDefault\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/addresses/{{savedAddressId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "addresses",
+                "{{savedAddressId}}"
+              ]
+            },
+            "description": "The address itself cannot change: save a new one instead."
+          }
+        },
+        {
+          "name": "Delete a saved address (the oldest remaining becomes the default)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/addresses/{{savedAddressId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "addresses",
+                "{{savedAddressId}}"
+              ]
+            },
+            "description": "Delete a saved address (the oldest remaining becomes the default)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 · Merchant · Onboarding & account",
+      "item": [
+        {
+          "name": "Sign in as customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as customer', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo customer (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Look up a company in the CVR register (prefills the application)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/cvr-lookup/{{cvr}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "cvr-lookup",
+                "{{cvr}}"
+              ]
+            },
+            "description": "Rate limited to 10 per minute per user."
+          }
+        },
+        {
+          "name": "Apply as a merchant (creates the merchant, owner membership and terminal claim)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('applicationId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cvr\": \"20000007\",\n  \"legalName\": \"Ny Restaurant ApS\",\n  \"address\": {\n    \"street\": \"Nørregade 5\",\n    \"postcode\": \"1165\",\n    \"city\": \"København K\"\n  },\n  \"companyPhone\": \"+4533221100\",\n  \"contactEmail\": \"kontakt@demo.test\",\n  \"pos\": {\n    \"provider\": \"default\",\n    \"serialNo\": \"SN-DEMO-0002\",\n    \"invoiceNo\": \"INV-DEMO-0002\"\n  },\n  \"termsVersion\": \"2026-12-v1\",\n  \"bankAccount\": {\n    \"regNo\": \"1234\",\n    \"accountNo\": \"1234567890\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/applications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "applications"
+              ]
+            },
+            "description": "Requires a verified email and the current terms version. Applying again while pending returns the existing application (200).\n\nSign in as the **customer** first (an account without a merchant). Uses the unclaimed demo terminal; approve it in Admin."
+          }
+        },
+        {
+          "name": "My latest merchant application",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/applications/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "applications",
+                "me"
+              ]
+            },
+            "description": "My latest merchant application"
+          }
+        },
+        {
+          "name": "Sign in as owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as owner', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "My merchant, role and restaurants (with my permissions per restaurant)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.merchant && b.merchant.id; if (v) pm.collectionVariables.set('merchantId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "me"
+              ]
+            },
+            "description": "My merchant, role and restaurants (with my permissions per restaurant)"
+          }
+        },
+        {
+          "name": "Audit trail of the whole merchant, incl. staff changes and logins (owners)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/activity?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "activity"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-06T10:18:50.567Z",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-06T10:18:50.567Z",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "action",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "entity",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "entityId",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Audit trail of the whole merchant, incl. staff changes and logins (owners)\n\n**Permissions:** `merchant.activity.read`"
+          }
+        },
+        {
+          "name": "Terminals of my merchant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || b.devices || [])[0] && (b.items || b.devices)[0].id; if (v) pm.collectionVariables.set('posDeviceId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/pos-devices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "pos-devices"
+              ]
+            },
+            "description": "Terminals of my merchant\n\n**Permissions:** `merchant.settings.write`"
+          }
+        },
+        {
+          "name": "Register an additional terminal (verified by our sales team)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('newPosDeviceId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"default\",\n  \"serialNo\": \"SN-DEMO-0003\",\n  \"invoiceNo\": \"INV-DEMO-0003\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/pos-devices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "pos-devices"
+              ]
+            },
+            "description": "Register an additional terminal (verified by our sales team)\n\n**Permissions:** `merchant.settings.write`"
+          }
+        },
+        {
+          "name": "Create a restaurant (draft). The merchant must be verified.",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('newRestaurantId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Demo Sushi\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants"
+              ]
+            },
+            "description": "Create a restaurant (draft). The merchant must be verified.\n\n**Permissions:** `merchant.settings.write`"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 · Merchant · Restaurant",
+      "item": [
+        {
+          "name": "Sign in as owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as owner', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Audit trail of one restaurant (newest first)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/activity?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "activity"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-06T10:18:50.566Z",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-06T10:18:50.567Z",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "action",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "entity",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "entityId",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Date range max 92 days, default the last 7 days. Paginate with `nextCursor`.\n\n**Permissions:** `activity.read`"
+          }
+        },
+        {
+          "name": "What is missing before the restaurant can go live",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/go-live-check",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "go-live-check"
+              ]
+            },
+            "description": "What is missing before the restaurant can go live\n\n**Permissions:** `restaurant.write`"
+          }
+        },
+        {
+          "name": "Make the restaurant visible to customers",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/go-live",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "go-live"
+              ]
+            },
+            "description": "Make the restaurant visible to customers\n\n**Permissions:** `restaurant.write`"
+          }
+        },
+        {
+          "name": "One of my restaurants: profile, hours, special hours and computed status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}"
+              ]
+            },
+            "description": "Restaurants of other merchants, and of my merchant that I am not assigned to, return 404 (never 403).\n\n**Permissions:** `restaurant.read`"
+          }
+        },
+        {
+          "name": "Update the profile (partial)",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"descriptionDa\": \"Napolitansk pizza bagt i stenovn.\",\n  \"descriptionEn\": \"Neapolitan pizza from a stone oven.\",\n  \"phone\": \"+4533123456\",\n  \"cuisines\": [\n    \"pizza\"\n  ],\n  \"lastOrderMinutes\": 15\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}"
+              ]
+            },
+            "description": "While the restaurant is a draft, the slug follows name + city; it is frozen once live. The pin must be within 200 m of the geocoded address (F09).\n\n**Permissions:** `restaurant.write`"
+          }
+        },
+        {
+          "name": "Pause ASAP orders (busy) for some minutes or until a time, at most 12 hours",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"minutes\": 30,\n  \"reason\": \"busy\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/pause",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "pause"
+              ]
+            },
+            "description": "Pause ASAP orders (busy) for some minutes or until a time, at most 12 hours\n\n**Permissions:** `restaurant.pause`"
+          }
+        },
+        {
+          "name": "End a pause. A restaurant in status \"paused\" goes live only if all go-live checks pass.",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/resume",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "resume"
+              ]
+            },
+            "description": "End a pause. A restaurant in status \"paused\" goes live only if all go-live checks pass.\n\n**Permissions:** `restaurant.pause`"
+          }
+        },
+        {
+          "name": "Busy mode: current preparation time (drives ETAs)",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"minutes\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/prep-time",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "prep-time"
+              ]
+            },
+            "description": "Busy mode: current preparation time (drives ETAs)\n\n**Permissions:** `restaurant.pause`"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 · Merchant · Opening hours",
+      "item": [
+        {
+          "name": "Sign in as owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as owner', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Weekly opening hours",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/opening-hours",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "opening-hours"
+              ]
+            },
+            "description": "Weekly opening hours\n\n**Permissions:** `restaurant.read`"
+          }
+        },
+        {
+          "name": "Replace the whole week atomically",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"intervals\": [\n    {\n      \"weekday\": 1,\n      \"opensAt\": \"11:00\",\n      \"closesAt\": \"22:00\"\n    },\n    {\n      \"weekday\": 2,\n      \"opensAt\": \"11:00\",\n      \"closesAt\": \"22:00\"\n    },\n    {\n      \"weekday\": 3,\n      \"opensAt\": \"11:00\",\n      \"closesAt\": \"22:00\"\n    },\n    {\n      \"weekday\": 4,\n      \"opensAt\": \"11:00\",\n      \"closesAt\": \"22:00\"\n    },\n    {\n      \"weekday\": 5,\n      \"opensAt\": \"11:00\",\n      \"closesAt\": \"23:00\"\n    },\n    {\n      \"weekday\": 6,\n      \"opensAt\": \"11:00\",\n      \"closesAt\": \"23:00\"\n    },\n    {\n      \"weekday\": 7,\n      \"opensAt\": \"11:00\",\n      \"closesAt\": \"23:00\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/opening-hours",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "opening-hours"
+              ]
+            },
+            "description": "Replace the whole week atomically\n\n**Permissions:** `restaurant.hours.write`"
+          }
+        },
+        {
+          "name": "Upcoming special hours (holidays, closures)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/special-hours",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "special-hours"
+              ]
+            },
+            "description": "Upcoming special hours (holidays, closures)\n\n**Permissions:** `restaurant.read`"
+          }
+        },
+        {
+          "name": "Add special hours for a date (replaces the weekly hours of that service that day)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('specialHoursId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date\": \"2026-12-24\",\n  \"closed\": true,\n  \"note\": \"Juleaften\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/special-hours",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "special-hours"
+              ]
+            },
+            "description": "Add special hours for a date (replaces the weekly hours of that service that day)\n\n**Permissions:** `restaurant.hours.write`"
+          }
+        },
+        {
+          "name": "Remove special hours",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/special-hours/{{specialHoursId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "special-hours",
+                "{{specialHoursId}}"
+              ]
+            },
+            "description": "Remove special hours\n\n**Permissions:** `restaurant.hours.write`"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6 · Merchant · Uploads",
+      "item": [
+        {
+          "name": "Sign in as owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as owner', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Start an image upload: returns a presigned POST straight to storage",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.media && b.media.id; if (v) pm.collectionVariables.set('mediaId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"purpose\": \"logo\",\n  \"contentType\": \"image/png\",\n  \"size\": 20000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/uploads/presign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "uploads",
+                "presign"
+              ]
+            },
+            "description": "POST multipart/form-data to `upload.url` with every field of `upload.fields` first and the file last (field name `file`). The policy enforces the content type and at most 10 MB; it expires after 10 minutes. Logo/cover need restaurant.write, menu images menu.write. Then call …/complete.\n\n**Permissions:** `media.upload`\n\nReturns a presigned POST: upload the file to `upload.url` with `upload.fields` + `file` as form-data (needs MinIO running), then call Complete."
+          }
+        },
+        {
+          "name": "The file is uploaded: start processing (idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/uploads/{{mediaId}}/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "uploads",
+                "{{mediaId}}",
+                "complete"
+              ]
+            },
+            "description": "The file is uploaded: start processing (idempotent)\n\n**Permissions:** `media.upload`"
+          }
+        },
+        {
+          "name": "Upload status and variant URLs (poll until ready or failed)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/uploads/{{mediaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "uploads",
+                "{{mediaId}}"
+              ]
+            },
+            "description": "Upload status and variant URLs (poll until ready or failed)\n\n**Permissions:** `restaurant.read`"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7 · Merchant · Menu",
+      "item": [
+        {
+          "name": "Sign in as owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as owner', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "The full editable menu (incl. unavailable and undeclared items)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  const keep = (k, v) => { if (v && !pm.collectionVariables.get(k)) pm.collectionVariables.set(k, v); };",
+                  "  const cat = (b.categories || [])[0]; const item = cat && cat.items[0]; const group = (b.modifierGroups || [])[0];",
+                  "  keep('categoryId', cat && cat.id); keep('itemId', item && item.id);",
+                  "  keep('variantId', item && item.variants[0] && item.variants[0].id);",
+                  "  keep('groupId', group && group.id); keep('optionId', group && group.options[0] && group.options[0].id);",
+                  "  // For the order requests: every category id, and the item ids of the current category.",
+                  "  pm.collectionVariables.set('categoryIds', JSON.stringify((b.categories || []).map((c) => c.id)));",
+                  "  const current = (b.categories || []).find((c) => c.id === pm.collectionVariables.get('categoryId'));",
+                  "  pm.collectionVariables.set('itemIds', JSON.stringify(current ? current.items.map((i) => i.id) : []));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu"
+              ]
+            },
+            "description": "The full editable menu (incl. unavailable and undeclared items)\n\n**Permissions:** `menu.read`"
+          }
+        },
+        {
+          "name": "Create a category",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('categoryId', v); }",
+                  "  pm.collectionVariables.set('categoryIds', JSON.stringify([...JSON.parse(pm.collectionVariables.get('categoryIds') || '[]'), b.id]));",
+                  "  pm.collectionVariables.set('itemIds', '[]');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nameDa\": \"Pasta\",\n  \"nameEn\": \"Pasta\",\n  \"availableWindow\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/categories",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "categories"
+              ]
+            },
+            "description": "Create a category\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Update a category",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nameDa\": \"Frokostpasta\",\n  \"availableWindow\": {\n    \"from\": \"11:00\",\n    \"until\": \"15:00\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/categories/{{categoryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "categories",
+                "{{categoryId}}"
+              ]
+            },
+            "description": "Update a category\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Create a modifier group with its options",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('groupId', v); }",
+                  "  { const v = (b.options || [])[0] && b.options[0].id; if (v) pm.collectionVariables.set('optionId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nameDa\": \"Vælg pasta\",\n  \"nameEn\": \"Choose pasta\",\n  \"minSelect\": 1,\n  \"maxSelect\": 1,\n  \"options\": [\n    {\n      \"nameDa\": \"Spaghetti\",\n      \"priceDeltaOre\": 0\n    },\n    {\n      \"nameDa\": \"Penne\",\n      \"priceDeltaOre\": 0\n    },\n    {\n      \"nameDa\": \"Glutenfri pasta\",\n      \"priceDeltaOre\": 1500\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/modifier-groups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "modifier-groups"
+              ]
+            },
+            "description": "Create a modifier group with its options\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Update a modifier group (applies to every item using it)",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nameDa\": \"Vælg pastatype\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/modifier-groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "modifier-groups",
+                "{{groupId}}"
+              ]
+            },
+            "description": "Update a modifier group (applies to every item using it)\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Add an option",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('optionId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nameDa\": \"Tagliatelle\",\n  \"priceDeltaOre\": 500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/modifier-groups/{{groupId}}/options",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "modifier-groups",
+                "{{groupId}}",
+                "options"
+              ]
+            },
+            "description": "Add an option\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Update an option",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priceDeltaOre\": 1000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/modifier-groups/{{groupId}}/options/{{optionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "modifier-groups",
+                "{{groupId}}",
+                "options",
+                "{{optionId}}"
+              ]
+            },
+            "description": "Update an option\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Option sold out / back (cashier and kitchen too)",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isAvailable\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/modifier-options/{{optionId}}/availability",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "modifier-options",
+                "{{optionId}}",
+                "availability"
+              ]
+            },
+            "description": "Option sold out / back (cashier and kitchen too)\n\n**Permissions:** `menu.availability.write`"
+          }
+        },
+        {
+          "name": "Create an item, optionally with variants, modifier groups, allergens and a photo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('itemId', v); }",
+                  "  { const v = (b.variants || []).map((x) => x.id).pop(); if (v) pm.collectionVariables.set('variantId', v); }",
+                  "  pm.collectionVariables.set('itemIds', JSON.stringify([...JSON.parse(pm.collectionVariables.get('itemIds') || '[]'), b.id]));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"categoryId\": \"{{categoryId}}\",\n  \"nameDa\": \"Lasagne\",\n  \"nameEn\": \"Lasagne\",\n  \"descriptionDa\": \"Hjemmelavet med oksekød og bechamel\",\n  \"basePriceOre\": 12900,\n  \"dietaryFlags\": [],\n  \"variants\": [\n    {\n      \"nameDa\": \"Normal\",\n      \"priceOre\": 12900,\n      \"isDefault\": true\n    },\n    {\n      \"nameDa\": \"Stor\",\n      \"priceOre\": 15900\n    }\n  ],\n  \"modifierGroupIds\": [],\n  \"allergens\": {\n    \"items\": [\n      {\n        \"code\": \"gluten\",\n        \"level\": \"contains\"\n      },\n      {\n        \"code\": \"milk\",\n        \"level\": \"contains\"\n      },\n      {\n        \"code\": \"celery\",\n        \"level\": \"may_contain\"\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/items",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "items"
+              ]
+            },
+            "description": "⚖️ Customers only see items with an explicit allergen declaration (an empty list needs confirmedNone: true).\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Update an item (price changes are audited)",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"basePriceOre\": 13900,\n  \"descriptionDa\": \"Nu med ekstra ost\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/items/{{itemId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "items",
+                "{{itemId}}"
+              ]
+            },
+            "description": "Update an item (price changes are audited)\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Set the modifier groups of an item (in order)",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"groupIds\": [\n    \"{{groupId}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/items/{{itemId}}/modifier-groups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "items",
+                "{{itemId}}",
+                "modifier-groups"
+              ]
+            },
+            "description": "Set the modifier groups of an item (in order)\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Declare the allergens of an item",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"code\": \"gluten\",\n      \"level\": \"contains\"\n    },\n    {\n      \"code\": \"milk\",\n      \"level\": \"contains\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/items/{{itemId}}/allergens",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "items",
+                "{{itemId}}",
+                "allergens"
+              ]
+            },
+            "description": "Declare the allergens of an item\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Sold out / back in stock (cashier and kitchen too)",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"soldOutUntil\": \"today\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/items/{{itemId}}/availability",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "items",
+                "{{itemId}}",
+                "availability"
+              ]
+            },
+            "description": "`soldOutUntil: \"today\"` means until 04:00 Copenhagen time.\n\n**Permissions:** `menu.availability.write`"
+          }
+        },
+        {
+          "name": "Add a variant (the first one becomes the default)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('variantId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nameDa\": \"Familie\",\n  \"priceOre\": 24900\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/items/{{itemId}}/variants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "items",
+                "{{itemId}}",
+                "variants"
+              ]
+            },
+            "description": "Add a variant (the first one becomes the default)\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Update a variant; isDefault: true moves the default here",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priceOre\": 25900\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/items/{{itemId}}/variants/{{variantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "items",
+                "{{itemId}}",
+                "variants",
+                "{{variantId}}"
+              ]
+            },
+            "description": "Update a variant; isDefault: true moves the default here\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Order the categories (every id exactly once)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// The current order (from the full menu and creates), reversed, so you can see it change.",
+                  "pm.collectionVariables.set('categoryOrder', JSON.stringify(JSON.parse(pm.collectionVariables.get('categoryIds') || '[]').reverse()));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": {{categoryOrder}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/categories/order",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "categories",
+                "order"
+              ]
+            },
+            "description": "Order the categories (every id exactly once)\n\n**Permissions:** `menu.write`\n\nSend **all** category ids in the new order (otherwise `ORDER_MISMATCH`). The pre-request script fills `{{categoryOrder}}` with the current order reversed."
+          }
+        },
+        {
+          "name": "Order the items of a category (every id exactly once)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// The current order (from the full menu and creates), reversed, so you can see it change.",
+                  "pm.collectionVariables.set('itemOrder', JSON.stringify(JSON.parse(pm.collectionVariables.get('itemIds') || '[]').reverse()));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": {{itemOrder}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/categories/{{categoryId}}/items/order",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "categories",
+                "{{categoryId}}",
+                "items",
+                "order"
+              ]
+            },
+            "description": "Order the items of a category (every id exactly once)\n\n**Permissions:** `menu.write`\n\nSend **all** item ids of the category in the new order."
+          }
+        },
+        {
+          "name": "Import a menu (CSV or JSON)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/csv"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "category;sku;name_da;name_en;price;allergens;dietary;variants;modifier_groups\nPasta;PA1;Spaghetti carbonara;Spaghetti carbonara;119;\"gluten;eggs;milk\";;\"Normal=119*;Stor=149\";\nPasta;PA2;Penne arrabbiata;Penne arrabbiata;109;gluten;\"vegan;spicy_2\";;\nDesserter;DS1;Tiramisu;Tiramisu;59,50;\"gluten;eggs;milk\";vegetarian;;",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/import?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "import"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "disabled": false,
+                  "description": "optional"
+                },
+                {
+                  "key": "mode",
+                  "value": "merge",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Body: `text/csv` (columns category, sku, name_da, price [kr] required; name_en, description_da, description_en, vat_percent, allergens [\"none\" or \"milk;gluten:may_contain\"], dietary, variants [\"Lille=79;Stor=99*\"], modifier_groups [codes], delivery, pickup) or `application/json` (categories → items, modifierGroups). Items match by SKU, categories by Danish name, groups by code. A file with any error changes nothing. dryRun defaults to true and returns the exact diff.\n\n**Permissions:** `menu.write`\n\nCSV (`Content-Type: text/csv`) or JSON. `dryRun=true` shows the diff only; set it to `false` to apply. `mode=replace` removes SKUs missing from the file."
+          }
+        },
+        {
+          "name": "Delete an option",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/modifier-groups/{{groupId}}/options/{{optionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "modifier-groups",
+                "{{groupId}}",
+                "options",
+                "{{optionId}}"
+              ]
+            },
+            "description": "Delete an option\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Delete a variant",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/items/{{itemId}}/variants/{{variantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "items",
+                "{{itemId}}",
+                "variants",
+                "{{variantId}}"
+              ]
+            },
+            "description": "Delete a variant\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Delete an item (soft delete)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/items/{{itemId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "items",
+                "{{itemId}}"
+              ]
+            },
+            "description": "Delete an item (soft delete)\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Delete a modifier group (removed from all items)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/modifier-groups/{{groupId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "modifier-groups",
+                "{{groupId}}"
+              ]
+            },
+            "description": "Delete a modifier group (removed from all items)\n\n**Permissions:** `menu.write`"
+          }
+        },
+        {
+          "name": "Delete an empty category",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu/categories/{{categoryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "categories",
+                "{{categoryId}}"
+              ]
+            },
+            "description": "Delete an empty category\n\n**Permissions:** `menu.write`"
+          }
+        }
+      ]
+    },
+    {
+      "name": "8 · Admin (sign in as admin)",
+      "item": [
+        {
+          "name": "Sign in as admin — step 1 (password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('TOTP challenge', () => pm.expect(pm.response.json().challenge).to.eql('totp'));",
+                  "pm.collectionVariables.set('challengeToken', pm.response.json().challengeToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Admins always need a second step. Run step 2 right after this."
+          }
+        },
+        {
+          "name": "Sign in as admin — step 2 (TOTP, computed automatically)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Computes the TOTP code from the demo secret (RFC 6238, SHA-1, 30 s, 6 digits).",
+                  "// A code is accepted once, so after a recent admin sign-in this waits for the next one.",
+                  "const secret = pm.collectionVariables.get('adminTotpSecret');",
+                  "const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';",
+                  "let bits = '';",
+                  "for (const c of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');",
+                  "let keyHex = '';",
+                  "for (let i = 0; i + 8 <= bits.length; i += 8) keyHex += parseInt(bits.slice(i, i + 8), 2).toString(16).padStart(2, '0');",
+                  "function useCode() {",
+                  "  const step = Math.floor(Date.now() / 30000);",
+                  "  const counter = step.toString(16).padStart(16, '0');",
+                  "  const mac = CryptoJS.HmacSHA1(CryptoJS.enc.Hex.parse(counter), CryptoJS.enc.Hex.parse(keyHex)).toString();",
+                  "  const offset = parseInt(mac.slice(-1), 16);",
+                  "  const code = ((parseInt(mac.slice(offset * 2, offset * 2 + 8), 16) & 0x7fffffff) % 1000000).toString().padStart(6, '0');",
+                  "  pm.collectionVariables.set('totpCode', code);",
+                  "  pm.collectionVariables.set('totpStep', String(step));",
+                  "}",
+                  "const lastStep = Number(pm.collectionVariables.get('totpStep') || 0);",
+                  "const waitMs = (lastStep + 1) * 30000 - Date.now();",
+                  "if (waitMs > 0) {",
+                  "  console.log('Waiting ' + Math.ceil(waitMs / 1000) + ' s for a fresh TOTP code');",
+                  "  setTimeout(useCode, waitMs + 300);",
+                  "} else useCode();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('admin session', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challengeToken\": \"{{challengeToken}}\",\n  \"code\": \"{{totpCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/admin/totp/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "admin",
+                "totp",
+                "verify"
+              ]
+            },
+            "description": "The code comes from the demo TOTP secret. A code works once: if you sign in twice within 30 seconds, wait for the next code."
+          }
+        },
+        {
+          "name": "Import a menu for a restaurant (onboarding team)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/csv"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "category;sku;name_da;name_en;price;allergens;dietary;variants;modifier_groups\nPasta;PA1;Spaghetti carbonara;Spaghetti carbonara;119;\"gluten;eggs;milk\";;\"Normal=119*;Stor=149\";\nPasta;PA2;Penne arrabbiata;Penne arrabbiata;109;gluten;\"vegan;spicy_2\";;\nDesserter;DS1;Tiramisu;Tiramisu;59,50;\"gluten;eggs;milk\";vegetarian;;",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/restaurants/{{restaurantId}}/menu/import?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "restaurants",
+                "{{restaurantId}}",
+                "menu",
+                "import"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "disabled": false,
+                  "description": "optional"
+                },
+                {
+                  "key": "mode",
+                  "value": "merge",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Body: `text/csv` (columns category, sku, name_da, price [kr] required; name_en, description_da, description_en, vat_percent, allergens [\"none\" or \"milk;gluten:may_contain\"], dietary, variants [\"Lille=79;Stor=99*\"], modifier_groups [codes], delivery, pickup) or `application/json` (categories → items, modifierGroups). Items match by SKU, categories by Danish name, groups by code. A file with any error changes nothing. dryRun defaults to true and returns the exact diff.\n\n**Permissions:** `admin.merchant.review`"
+          }
+        },
+        {
+          "name": "Search the audit log (newest first)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/audit-logs?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "audit-logs"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-06T10:18:50.567Z",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-06T10:18:50.567Z",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "action",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "entity",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "entityId",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "actor",
+                  "value": "{{actor}}",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "merchantId",
+                  "value": "{{merchantId}}",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "restaurantId",
+                  "value": "{{restaurantId}}",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Date range max 92 days, default the last 7 days. Paginate with `nextCursor`.\n\n**Permissions:** `admin.audit.read`"
+          }
+        },
+        {
+          "name": "Merchant applications (oldest first)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].id; if (v) pm.collectionVariables.set('applicationId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/merchant-applications?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "merchant-applications"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "limit",
+                  "value": "25",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Merchant applications (oldest first)\n\n**Permissions:** `admin.merchant.review`"
+          }
+        },
+        {
+          "name": "One application, with live sold-terminal match results",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/merchant-applications/{{applicationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "merchant-applications",
+                "{{applicationId}}"
+              ]
+            },
+            "description": "One application, with live sold-terminal match results\n\n**Permissions:** `admin.merchant.review`"
+          }
+        },
+        {
+          "name": "Approve: merchant verified, pending terminals verified (except rejectPosDeviceIds)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"CVR and invoice checked\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/merchant-applications/{{applicationId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "merchant-applications",
+                "{{applicationId}}",
+                "approve"
+              ]
+            },
+            "description": "A note is required when a terminal does not match our sales records. If the CVR register was unavailable at application time, cvrVerifiedManually must be true.\n\n**Permissions:** `admin.merchant.review`"
+          }
+        },
+        {
+          "name": "Reject with a reason (the applicant is emailed and may apply again)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"The invoice does not match\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/merchant-applications/{{applicationId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "merchant-applications",
+                "{{applicationId}}",
+                "reject"
+              ]
+            },
+            "description": "Reject with a reason (the applicant is emailed and may apply again)\n\n**Permissions:** `admin.merchant.review`"
+          }
+        },
+        {
+          "name": "Import the sold-terminal list (CSV); dryRun=true (default) returns the diff only",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/csv"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "serial_no,invoice_no,sold_to_cvr,sold_at,provider\nSN-DEMO-0003,INV-DEMO-0003,12345674,2026-12-01,default\nSN-DEMO-0004,INV-DEMO-0004,,2026-12-02,default",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/sold-terminals/import?dryRun=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "sold-terminals",
+                "import"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true",
+                  "disabled": false,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Columns: serial_no, invoice_no, sold_to_cvr?, sold_at? (YYYY-MM-DD), provider?. Idempotent per serial. A file with errors is refused as a whole.\n\n**Permissions:** `admin.merchant.review`"
+          }
+        },
+        {
+          "name": "Terminal returned or unused (starts the 30-day grace period if it was the last one)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Testing from Postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/pos-devices/{{posDeviceId}}/deactivate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "pos-devices",
+                "{{posDeviceId}}",
+                "deactivate"
+              ]
+            },
+            "description": "Terminal returned or unused (starts the 30-day grace period if it was the last one)\n\n**Permissions:** `admin.merchant.review`"
+          }
+        },
+        {
+          "name": "Terminal back in use",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Testing from Postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/pos-devices/{{posDeviceId}}/reactivate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "pos-devices",
+                "{{posDeviceId}}",
+                "reactivate"
+              ]
+            },
+            "description": "Terminal back in use\n\n**Permissions:** `admin.merchant.review`"
+          }
+        },
+        {
+          "name": "Suspend a merchant (restaurants hidden, staff read-only)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Testing from Postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/merchants/{{merchantId}}/suspend",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "merchants",
+                "{{merchantId}}",
+                "suspend"
+              ]
+            },
+            "description": "Suspend a merchant (restaurants hidden, staff read-only)\n\n**Permissions:** `admin.merchant.suspend`"
+          }
+        },
+        {
+          "name": "Reinstate a merchant (restaurants come back paused)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Testing from Postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/merchants/{{merchantId}}/reinstate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "merchants",
+                "{{merchantId}}",
+                "reinstate"
+              ]
+            },
+            "description": "Reinstate a merchant (restaurants come back paused)\n\n**Permissions:** `admin.merchant.suspend`"
+          }
+        }
+      ]
+    }
+  ]
+}

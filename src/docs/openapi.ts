@@ -7,6 +7,7 @@ import './paths/merchant.docs.js';
 import './paths/restaurant.docs.js';
 import './paths/media.docs.js';
 import './paths/menu.docs.js';
+import './paths/address.docs.js';
 import './paths/admin.docs.js';
 
 let cached: ReturnType<OpenApiGeneratorV31['generateDocument']> | undefined;

@@ -26,7 +26,10 @@
     "db:studio": "drizzle-kit studio",
     "admin:create": "tsx src/scripts/create-admin.ts",
     "admin:create:prod": "node dist/scripts/create-admin.js",
-    "storage:setup": "tsx src/scripts/setup-storage.ts"
+    "storage:setup": "tsx src/scripts/setup-storage.ts",
+    "db:seed:dev": "tsx src/scripts/seed-dev.ts",
+    "postcodes:sync": "tsx src/scripts/sync-postcodes.ts",
+    "postman": "tsx src/scripts/postman.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",

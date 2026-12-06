@@ -2,6 +2,7 @@ import type pg from 'pg';
 import type { Redis } from 'ioredis';
 import type { AppConfig } from './config/app-config.js';
 import type { Db } from './config/db.js';
+import type { AddressProvider } from './integrations/address/address-provider.js';
 import type { CvrProvider } from './integrations/cvr/cvr-provider.js';
 import type { PasswordBreachChecker } from './integrations/passwords/breach-checker.js';
 import type { SmsProvider } from './integrations/sms/sms-provider.js';
@@ -17,4 +18,5 @@ export interface AppDeps {
   breachChecker: PasswordBreachChecker;
   cvr: CvrProvider;
   storage: ObjectStorage;
+  address: AddressProvider;
 }

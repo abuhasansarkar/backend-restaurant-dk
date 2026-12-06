@@ -1,0 +1,766 @@
+import 'dotenv/config';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { MERCHANT_TERMS_VERSION } from '../config/onboarding.js';
+import { buildOpenApiDocument } from '../docs/openapi.js';
+import { DEMO } from './demo-data.js';
+
+/**
+ * Generates a Postman collection (v2.1) from the OpenAPI document:
+ *   npm run postman   →   postman/restaurant-dk.postman_collection.json
+ * Pair it with `npm run db:seed:dev` (demo accounts). Every endpoint in the API docs is included;
+ * hand-written example bodies cover the main flows, the rest are derived from the schemas.
+ */
+/* eslint-disable no-console -- CLI output */
+
+type Json = Record<string, unknown>;
+interface Schema {
+  type?: string | string[];
+  format?: string;
+  enum?: unknown[];
+  default?: unknown;
+  example?: unknown;
+  minimum?: number;
+  minItems?: number;
+  pattern?: string;
+  properties?: Record<string, Schema>;
+  required?: string[];
+  items?: Schema;
+  anyOf?: Schema[];
+  oneOf?: Schema[];
+  allOf?: Schema[];
+}
+interface Operation {
+  summary?: string;
+  description?: string;
+  tags?: string[];
+  parameters?: { name: string; in: string; required?: boolean; schema?: Schema }[];
+  requestBody?: { content: Record<string, { schema: Schema }> };
+  'x-permissions'?: string[];
+}
+
+const OUT = resolve(import.meta.dirname, '../../postman/restaurant-dk.postman_collection.json');
+const baseUrl = `http://localhost:${process.env.PORT ?? 4000}`;
+const email = (local: string) => `${local}@${DEMO.domain}`;
+
+// ---------- collection scripts (run inside Postman) ----------
+
+const COLLECTION_PRE = [
+  '// Cookie sessions + double-submit CSRF: echo the rdk_csrf cookie on every request.',
+  "const csrf = pm.collectionVariables.get('csrfToken');",
+  "if (csrf) pm.request.headers.upsert({ key: 'x-csrf-token', value: csrf });",
+];
+const COLLECTION_TEST = [
+  "const csrf = pm.cookies.get('rdk_csrf');",
+  "if (csrf) pm.collectionVariables.set('csrfToken', csrf);",
+  "pm.test('no server error', () => pm.expect(pm.response.code).to.be.below(500));",
+];
+
+const loginTest = (label: string) => [
+  "pm.test('logged in', () => pm.response.to.have.status(200));",
+  'const b = pm.response.json();',
+  `console.log('Signed in as ${label}', b.user && b.user.email);`,
+  '// Remember the demo restaurants for the merchant requests.',
+  'const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);',
+  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);",
+];
+
+const TOTP_PRE = [
+  '// Computes the TOTP code from the demo secret (RFC 6238, SHA-1, 30 s, 6 digits).',
+  '// A code is accepted once, so after a recent admin sign-in this waits for the next one.',
+  "const secret = pm.collectionVariables.get('adminTotpSecret');",
+  "const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';",
+  "let bits = '';",
+  "for (const c of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');",
+  "let keyHex = '';",
+  "for (let i = 0; i + 8 <= bits.length; i += 8) keyHex += parseInt(bits.slice(i, i + 8), 2).toString(16).padStart(2, '0');",
+  'function useCode() {',
+  '  const step = Math.floor(Date.now() / 30000);',
+  "  const counter = step.toString(16).padStart(16, '0');",
+  '  const mac = CryptoJS.HmacSHA1(CryptoJS.enc.Hex.parse(counter), CryptoJS.enc.Hex.parse(keyHex)).toString();',
+  '  const offset = parseInt(mac.slice(-1), 16);',
+  "  const code = ((parseInt(mac.slice(offset * 2, offset * 2 + 8), 16) & 0x7fffffff) % 1000000).toString().padStart(6, '0');",
+  "  pm.collectionVariables.set('totpCode', code);",
+  "  pm.collectionVariables.set('totpStep', String(step));",
+  '}',
+  "const lastStep = Number(pm.collectionVariables.get('totpStep') || 0);",
+  'const waitMs = (lastStep + 1) * 30000 - Date.now();',
+  'if (waitMs > 0) {',
+  "  console.log('Waiting ' + Math.ceil(waitMs / 1000) + ' s for a fresh TOTP code');",
+  '  setTimeout(useCode, waitMs + 300);',
+  '} else useCode();',
+];
+
+/** Response → collection variables, so the next request can use the new id. */
+function saveIds(method: string, path: string): string[] {
+  const set = (name: string, expr: string) => [
+    `{ const v = ${expr}; if (v) pm.collectionVariables.set('${name}', v); }`,
+  ];
+  const lines: string[] = [];
+  const is = (m: string, suffix: string) => method === m && path.endsWith(suffix);
+  if (is('POST', '/menu/categories')) {
+    lines.push(...set('categoryId', 'b.id'));
+    lines.push(
+      "pm.collectionVariables.set('categoryIds', JSON.stringify([...JSON.parse(pm.collectionVariables.get('categoryIds') || '[]'), b.id]));",
+      "pm.collectionVariables.set('itemIds', '[]');",
+    );
+  }
+  if (is('POST', '/menu/items')) {
+    lines.push(...set('itemId', 'b.id'));
+    lines.push(...set('variantId', '(b.variants || []).map((x) => x.id).pop()'));
+    lines.push(
+      "pm.collectionVariables.set('itemIds', JSON.stringify([...JSON.parse(pm.collectionVariables.get('itemIds') || '[]'), b.id]));",
+    );
+  }
+  if (is('POST', '/variants')) lines.push(...set('variantId', 'b.id'));
+  if (is('POST', '/menu/modifier-groups')) {
+    lines.push(...set('groupId', 'b.id'));
+    lines.push(...set('optionId', '(b.options || [])[0] && b.options[0].id'));
+  }
+  if (is('POST', '/options')) lines.push(...set('optionId', 'b.id'));
+  if (is('POST', '/special-hours')) lines.push(...set('specialHoursId', 'b.id'));
+  if (is('POST', '/uploads/presign')) lines.push(...set('mediaId', 'b.media && b.media.id'));
+  if (is('POST', '/merchant/restaurants')) lines.push(...set('newRestaurantId', 'b.id'));
+  // posDeviceId = the verified demo terminal (used by the admin requests); a new one is pending.
+  if (is('POST', '/merchant/pos-devices')) lines.push(...set('newPosDeviceId', 'b.id'));
+  if (is('GET', '/merchant/pos-devices'))
+    lines.push(
+      ...set('posDeviceId', '(b.items || b.devices || [])[0] && (b.items || b.devices)[0].id'),
+    );
+  if (is('POST', '/merchant/applications')) lines.push(...set('applicationId', 'b.id'));
+  if (is('GET', '/admin/merchant-applications'))
+    lines.push(...set('applicationId', '(b.items || [])[0] && b.items[0].id'));
+  if (is('GET', '/merchant/me')) lines.push(...set('merchantId', 'b.merchant && b.merchant.id'));
+  if (is('GET', '/addresses/autocomplete'))
+    lines.push(...set('providerId', '(b.items || [])[0] && b.items[0].providerId'));
+  if (is('POST', '/me/addresses')) lines.push(...set('savedAddressId', 'b.id'));
+  if (is('GET', '/me/addresses'))
+    lines.push(...set('savedAddressId', '(b.items || [])[0] && b.items[0].id'));
+  if (is('GET', '/{restaurantId}/menu')) {
+    // Fill ids from the existing menu when none were created yet in this session.
+    lines.push(
+      'const keep = (k, v) => { if (v && !pm.collectionVariables.get(k)) pm.collectionVariables.set(k, v); };',
+      'const cat = (b.categories || [])[0]; const item = cat && cat.items[0]; const group = (b.modifierGroups || [])[0];',
+      "keep('categoryId', cat && cat.id); keep('itemId', item && item.id);",
+      "keep('variantId', item && item.variants[0] && item.variants[0].id);",
+      "keep('groupId', group && group.id); keep('optionId', group && group.options[0] && group.options[0].id);",
+      '// For the order requests: every category id, and the item ids of the current category.',
+      "pm.collectionVariables.set('categoryIds', JSON.stringify((b.categories || []).map((c) => c.id)));",
+      "const current = (b.categories || []).find((c) => c.id === pm.collectionVariables.get('categoryId'));",
+      "pm.collectionVariables.set('itemIds', JSON.stringify(current ? current.items.map((i) => i.id) : []));",
+    );
+  }
+  return lines.length
+    ? [
+        'if (pm.response.code < 300 && pm.response.text()) {',
+        '  const b = pm.response.json();',
+        ...lines.map((l) => `  ${l}`),
+        '}',
+      ]
+    : [];
+}
+
+// ---------- example bodies ----------
+
+const R = '/api/v1/merchant/restaurants/{restaurantId}';
+const M = `${R}/menu`;
+
+const MENU_CSV = [
+  'category;sku;name_da;name_en;price;allergens;dietary;variants;modifier_groups',
+  'Pasta;PA1;Spaghetti carbonara;Spaghetti carbonara;119;"gluten;eggs;milk";;"Normal=119*;Stor=149";',
+  'Pasta;PA2;Penne arrabbiata;Penne arrabbiata;109;gluten;"vegan;spicy_2";;',
+  'Desserter;DS1;Tiramisu;Tiramisu;59,50;"gluten;eggs;milk";vegetarian;;',
+].join('\n');
+
+/** A JSON body with Postman variables in places where JSON.stringify would quote them. */
+const rawJson = (raw: string) => ({ __raw: raw });
+const reverseInto = (from: string, to: string) => [
+  '// The current order (from the full menu and creates), reversed, so you can see it change.',
+  `pm.collectionVariables.set('${to}', JSON.stringify(JSON.parse(pm.collectionVariables.get('${from}') || '[]').reverse()));`,
+];
+
+const BODIES: Record<string, unknown> = {
+  'POST /api/v1/auth/register': {
+    email: 'new.user@demo.test',
+    password: '{{password}}',
+    firstName: 'Ny',
+    lastName: 'Bruger',
+    locale: 'da',
+  },
+  'POST /api/v1/auth/login': { email: '{{ownerEmail}}', password: '{{password}}' },
+  'POST /api/v1/auth/admin/totp/verify': {
+    challengeToken: '{{challengeToken}}',
+    code: '{{totpCode}}',
+  },
+  'POST /api/v1/auth/verify-email': { token: 'paste-the-token-from-the-email-in-mailpit' },
+  'POST /api/v1/auth/password/forgot': { email: '{{customerEmail}}' },
+  'POST /api/v1/auth/password/reset': {
+    token: 'paste-the-token-from-the-email-in-mailpit',
+    password: 'Another-Demo-Password-2026',
+  },
+  'POST /api/v1/auth/otp/request': { phone: '+4520123456', purpose: 'verify_phone', locale: 'da' },
+  'POST /api/v1/auth/otp/verify': { phone: '+4520123456', purpose: 'verify_phone', code: '123456' },
+  'POST /api/v1/merchant/applications': {
+    cvr: DEMO.applyCvr,
+    legalName: 'Ny Restaurant ApS',
+    address: { street: 'Nørregade 5', postcode: '1165', city: 'København K' },
+    companyPhone: '+4533221100',
+    contactEmail: 'kontakt@demo.test',
+    pos: { provider: 'default', serialNo: 'SN-DEMO-0002', invoiceNo: 'INV-DEMO-0002' },
+    termsVersion: MERCHANT_TERMS_VERSION,
+    bankAccount: { regNo: '1234', accountNo: '1234567890' },
+  },
+  'POST /api/v1/me/addresses': {
+    providerId: '{{providerId}}',
+    label: 'Arbejde',
+    floor: '2',
+    door: 'tv',
+    instructions: 'Ring på hos receptionen',
+  },
+  'PATCH /api/v1/me/addresses/{addressId}': { label: 'Kontor', isDefault: true },
+  'POST /api/v1/merchant/pos-devices': {
+    provider: 'default',
+    serialNo: 'SN-DEMO-0003',
+    invoiceNo: 'INV-DEMO-0003',
+  },
+  'POST /api/v1/merchant/restaurants': { name: 'Demo Sushi' },
+  [`PATCH ${R}`]: {
+    descriptionDa: 'Napolitansk pizza bagt i stenovn.',
+    descriptionEn: 'Neapolitan pizza from a stone oven.',
+    phone: '+4533123456',
+    cuisines: ['pizza'],
+    lastOrderMinutes: 15,
+  },
+  [`PUT ${R}/opening-hours`]: {
+    intervals: [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
+      weekday,
+      opensAt: '11:00',
+      closesAt: weekday >= 5 ? '23:00' : '22:00',
+    })),
+  },
+  [`POST ${R}/special-hours`]: { date: '2026-12-24', closed: true, note: 'Juleaften' },
+  [`POST ${R}/pause`]: { minutes: 30, reason: 'busy' },
+  [`PATCH ${R}/prep-time`]: { minutes: 30 },
+  [`POST ${R}/uploads/presign`]: { purpose: 'logo', contentType: 'image/png', size: 20000 },
+  [`POST ${M}/categories`]: { nameDa: 'Pasta', nameEn: 'Pasta', availableWindow: null },
+  [`PUT ${M}/categories/order`]: rawJson('{\n  "ids": {{categoryOrder}}\n}'),
+  [`PATCH ${M}/categories/{categoryId}`]: {
+    nameDa: 'Frokostpasta',
+    availableWindow: { from: '11:00', until: '15:00' },
+  },
+  [`PUT ${M}/categories/{categoryId}/items/order`]: rawJson('{\n  "ids": {{itemOrder}}\n}'),
+  [`POST ${M}/items`]: {
+    categoryId: '{{categoryId}}',
+    nameDa: 'Lasagne',
+    nameEn: 'Lasagne',
+    descriptionDa: 'Hjemmelavet med oksekød og bechamel',
+    basePriceOre: 12900,
+    dietaryFlags: [],
+    variants: [
+      { nameDa: 'Normal', priceOre: 12900, isDefault: true },
+      { nameDa: 'Stor', priceOre: 15900 },
+    ],
+    modifierGroupIds: [],
+    allergens: {
+      items: [
+        { code: 'gluten', level: 'contains' },
+        { code: 'milk', level: 'contains' },
+        { code: 'celery', level: 'may_contain' },
+      ],
+    },
+  },
+  [`PATCH ${M}/items/{itemId}`]: { basePriceOre: 13900, descriptionDa: 'Nu med ekstra ost' },
+  [`PUT ${M}/items/{itemId}/modifier-groups`]: { groupIds: ['{{groupId}}'] },
+  [`PUT ${M}/items/{itemId}/allergens`]: {
+    items: [
+      { code: 'gluten', level: 'contains' },
+      { code: 'milk', level: 'contains' },
+    ],
+  },
+  [`PATCH ${M}/items/{itemId}/availability`]: { soldOutUntil: 'today' },
+  [`POST ${M}/items/{itemId}/variants`]: { nameDa: 'Familie', priceOre: 24900 },
+  [`PATCH ${M}/items/{itemId}/variants/{variantId}`]: { priceOre: 25900 },
+  [`POST ${M}/modifier-groups`]: {
+    nameDa: 'Vælg pasta',
+    nameEn: 'Choose pasta',
+    minSelect: 1,
+    maxSelect: 1,
+    options: [
+      { nameDa: 'Spaghetti', priceDeltaOre: 0 },
+      { nameDa: 'Penne', priceDeltaOre: 0 },
+      { nameDa: 'Glutenfri pasta', priceDeltaOre: 1500 },
+    ],
+  },
+  [`PATCH ${M}/modifier-groups/{groupId}`]: { nameDa: 'Vælg pastatype' },
+  [`POST ${M}/modifier-groups/{groupId}/options`]: { nameDa: 'Tagliatelle', priceDeltaOre: 500 },
+  [`PATCH ${M}/modifier-groups/{groupId}/options/{optionId}`]: { priceDeltaOre: 1000 },
+  [`PATCH ${M}/modifier-options/{optionId}/availability`]: { isAvailable: false },
+  [`POST ${M}/import`]: MENU_CSV,
+  'POST /api/v1/admin/restaurants/{id}/menu/import': MENU_CSV,
+  'POST /api/v1/admin/sold-terminals/import': [
+    'serial_no,invoice_no,sold_to_cvr,sold_at,provider',
+    'SN-DEMO-0003,INV-DEMO-0003,12345674,2026-12-01,default',
+    'SN-DEMO-0004,INV-DEMO-0004,,2026-12-02,default',
+  ].join('\n'),
+  'POST /api/v1/admin/merchant-applications/{id}/approve': { note: 'CVR and invoice checked' },
+  'POST /api/v1/admin/merchant-applications/{id}/reject': { reason: 'The invoice does not match' },
+};
+
+/** Query parameter examples ("METHOD path name"). */
+const QUERY_EXAMPLES: Record<string, string> = {
+  'GET /api/v1/addresses/autocomplete q': 'Søndergade 1',
+  'GET /api/v1/addresses/autocomplete postcode': '8000',
+  // ~20 m from Søndergade 1, Aarhus (a fake-provider sample address)
+  'GET /api/v1/addresses/reverse lat': '56.1552',
+  'GET /api/v1/addresses/reverse lng': '10.208',
+  'GET /api/v1/addresses/reverse accuracy': '25',
+};
+
+/** Pre-request scripts per endpoint. */
+const PRE: Record<string, string[]> = {
+  [`PUT ${M}/categories/order`]: reverseInto('categoryIds', 'categoryOrder'),
+  [`PUT ${M}/categories/{categoryId}/items/order`]: reverseInto('itemIds', 'itemOrder'),
+  'POST /api/v1/auth/admin/totp/verify': TOTP_PRE,
+};
+
+/** Extra notes shown in Postman's request docs. */
+const NOTES: Record<string, string> = {
+  [`PUT ${M}/categories/order`]:
+    'Send **all** category ids in the new order (otherwise `ORDER_MISMATCH`). The pre-request script fills `{{categoryOrder}}` with the current order reversed.',
+  [`PUT ${M}/categories/{categoryId}/items/order`]:
+    'Send **all** item ids of the category in the new order.',
+  [`POST ${M}/import`]:
+    'CSV (`Content-Type: text/csv`) or JSON. `dryRun=true` shows the diff only; set it to `false` to apply. `mode=replace` removes SKUs missing from the file.',
+  'POST /api/v1/merchant/applications':
+    'Sign in as the **customer** first (an account without a merchant). Uses the unclaimed demo terminal; approve it in Admin.',
+  'POST /api/v1/auth/otp/verify': 'In development the SMS code is printed in the API log.',
+  [`POST ${R}/uploads/presign`]:
+    'Returns a presigned POST: upload the file to `upload.url` with `upload.fields` + `file` as form-data (needs MinIO running), then call Complete.',
+};
+
+const IDS: Record<string, string> = {
+  restaurantId: 'restaurantId',
+  slug: 'slug',
+  cvr: 'cvr',
+};
+
+function pathVar(path: string, name: string): string {
+  if (name === 'addressId') return 'savedAddressId';
+  if (name !== 'id') return IDS[name] ?? name;
+  if (path.includes('/merchant-applications/')) return 'applicationId';
+  if (path.includes('/pos-devices/')) return 'posDeviceId';
+  if (path.includes('/merchants/')) return 'merchantId';
+  if (path.includes('/restaurants/')) return 'restaurantId';
+  return 'id';
+}
+
+/** A minimal valid-looking example from a JSON schema (required properties only). */
+function example(schema: Schema | undefined, key = ''): unknown {
+  if (!schema) return null;
+  if (schema.example !== undefined) return schema.example;
+  if (schema.default !== undefined) return schema.default;
+  const variants = schema.anyOf ?? schema.oneOf;
+  if (variants) return example(variants.find((s) => s.type !== 'null') ?? variants[0], key);
+  if (schema.allOf) return Object.assign({}, ...schema.allOf.map((s) => example(s, key) as Json));
+  if (schema.enum) return schema.enum[0];
+  const type = Array.isArray(schema.type) ? schema.type.find((t) => t !== 'null') : schema.type;
+  switch (type) {
+    case 'object': {
+      const out: Json = {};
+      for (const [k, v] of Object.entries(schema.properties ?? {})) {
+        if (schema.required?.includes(k)) out[k] = example(v, k);
+      }
+      return out;
+    }
+    case 'array':
+      return Array.from({ length: Math.max(1, schema.minItems ?? 1) }, () =>
+        example(schema.items, key),
+      );
+    case 'integer':
+    case 'number':
+      return schema.minimum && schema.minimum > 0 ? schema.minimum : 1;
+    case 'boolean':
+      return true;
+    case 'string':
+      if (schema.format === 'uuid') return `{{${key.replace(/Ids?$/, 'Id') || 'id'}}}`;
+      if (schema.format === 'email') return email('customer');
+      if (schema.format === 'date-time') return new Date(Date.now() + 3600_000).toISOString();
+      if (schema.format === 'date') return '2026-12-24';
+      if (schema.pattern?.includes(':[0-5]')) return '11:00';
+      if (/reason|note/i.test(key)) return 'Testing from Postman';
+      return 'example';
+    default:
+      return null;
+  }
+}
+
+// ---------- build ----------
+
+const doc = buildOpenApiDocument() as unknown as {
+  paths: Record<string, Record<string, Operation>>;
+};
+
+function folderOf(path: string, op: Operation): string {
+  const tag = op.tags?.[0] ?? 'Other';
+  if (tag === 'Health' || tag === 'Public') return '2 · Public';
+  if (tag === 'Addresses') return '2b · Addresses (customer)';
+  if (tag === 'Auth' || tag === 'Me') return '1 · Auth';
+  if (tag === 'Admin') return '8 · Admin (sign in as admin)';
+  if (path.includes('/menu')) return '7 · Merchant · Menu';
+  if (path.includes('/uploads')) return '6 · Merchant · Uploads';
+  if (path.includes('-hours')) return '5 · Merchant · Opening hours';
+  if (path.startsWith('/api/v1/merchant/restaurants/')) return '4 · Merchant · Restaurant';
+  return '3 · Merchant · Onboarding & account';
+}
+
+function request(method: string, path: string, op: Operation) {
+  const key = `${method} ${path}`;
+  const segments = path
+    .split('/')
+    .filter(Boolean)
+    .map((s) => (s.startsWith('{') ? `{{${pathVar(path, s.slice(1, -1))}}}` : s));
+  const query = (op.parameters ?? [])
+    .filter((p) => p.in === 'query')
+    .map((p) => {
+      const value = QUERY_EXAMPLES[`${method} ${path} ${p.name}`] ?? example(p.schema, p.name);
+      return {
+        key: p.name,
+        value: p.name === 'dryRun' ? 'true' : String(value ?? ''),
+        disabled: !p.required && p.name !== 'dryRun',
+        description: p.required ? 'required' : 'optional',
+      };
+    });
+  const content = op.requestBody?.content ?? {};
+  const header: { key: string; value: string }[] = [];
+  let body: Json | undefined;
+  const given = BODIES[key];
+  if (typeof given === 'string' || (!content['application/json'] && content['text/csv'])) {
+    header.push({ key: 'Content-Type', value: 'text/csv' });
+    body = {
+      mode: 'raw',
+      raw: typeof given === 'string' ? given : '',
+      options: { raw: { language: 'text' } },
+    };
+  } else if (content['application/json']) {
+    const value = given ?? example(content['application/json'].schema);
+    const raw = (value as { __raw?: string } | null)?.__raw;
+    body = {
+      mode: 'raw',
+      raw: raw ?? JSON.stringify(value, null, 2),
+      options: { raw: { language: 'json' } },
+    };
+  }
+  const perms = op['x-permissions'];
+  const description = [
+    op.description ?? op.summary ?? '',
+    perms?.length ? `**Permissions:** \`${perms.join('`, `')}\`` : '',
+    NOTES[key] ?? '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  const test = saveIds(method, path);
+  const event = [
+    ...(PRE[key]
+      ? [{ listen: 'prerequest', script: { type: 'text/javascript', exec: PRE[key] } }]
+      : []),
+    ...(test.length ? [{ listen: 'test', script: { type: 'text/javascript', exec: test } }] : []),
+  ];
+  return {
+    name: op.summary ?? key,
+    ...(event.length ? { event } : {}),
+    request: {
+      method,
+      header,
+      ...(body ? { body } : {}),
+      url: {
+        raw: `{{baseUrl}}/${segments.join('/')}${
+          query.length
+            ? `?${query
+                .filter((q) => !q.disabled)
+                .map((q) => `${q.key}=${q.value}`)
+                .join('&')}`
+            : ''
+        }`,
+        host: ['{{baseUrl}}'],
+        path: segments,
+        ...(query.length ? { query } : {}),
+      },
+      description,
+    },
+  };
+}
+
+const loginRequest = (label: string, emailVar: string) => ({
+  name: `Sign in as ${label}`,
+  event: [{ listen: 'test', script: { type: 'text/javascript', exec: loginTest(label) } }],
+  request: {
+    method: 'POST',
+    header: [],
+    body: {
+      mode: 'raw',
+      raw: JSON.stringify({ email: `{{${emailVar}}}`, password: '{{password}}' }, null, 2),
+      options: { raw: { language: 'json' } },
+    },
+    url: {
+      raw: '{{baseUrl}}/api/v1/auth/login',
+      host: ['{{baseUrl}}'],
+      path: ['api', 'v1', 'auth', 'login'],
+    },
+    description: `Signs in as the demo ${label} (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session.`,
+  },
+});
+
+const startHere = {
+  name: '0 · Start here (sign in)',
+  description:
+    'Run `npm run db:seed:dev` once, start the API, then pick a sign-in. Merchant requests use the restaurant saved by the sign-in (`restaurantId` = Demo Pizzeria, `burgerRestaurantId` = Demo Burger).',
+  item: [
+    loginRequest('owner', 'ownerEmail'),
+    loginRequest('manager', 'managerEmail'),
+    loginRequest('cashier', 'cashierEmail'),
+    loginRequest('kitchen', 'kitchenEmail'),
+    loginRequest('driver', 'driverEmail'),
+    loginRequest('customer', 'customerEmail'),
+    {
+      name: 'Sign in as admin — step 1 (password)',
+      event: [
+        {
+          listen: 'test',
+          script: {
+            type: 'text/javascript',
+            exec: [
+              "pm.test('TOTP challenge', () => pm.expect(pm.response.json().challenge).to.eql('totp'));",
+              "pm.collectionVariables.set('challengeToken', pm.response.json().challengeToken);",
+            ],
+          },
+        },
+      ],
+      request: {
+        method: 'POST',
+        header: [],
+        body: {
+          mode: 'raw',
+          raw: JSON.stringify({ email: '{{adminEmail}}', password: '{{password}}' }, null, 2),
+          options: { raw: { language: 'json' } },
+        },
+        url: {
+          raw: '{{baseUrl}}/api/v1/auth/login',
+          host: ['{{baseUrl}}'],
+          path: ['api', 'v1', 'auth', 'login'],
+        },
+        description: 'Admins always need a second step. Run step 2 right after this.',
+      },
+    },
+    {
+      name: 'Sign in as admin — step 2 (TOTP, computed automatically)',
+      event: [
+        { listen: 'prerequest', script: { type: 'text/javascript', exec: TOTP_PRE } },
+        {
+          listen: 'test',
+          script: {
+            type: 'text/javascript',
+            exec: ["pm.test('admin session', () => pm.response.to.have.status(200));"],
+          },
+        },
+      ],
+      request: {
+        method: 'POST',
+        header: [],
+        body: {
+          mode: 'raw',
+          raw: JSON.stringify(
+            { challengeToken: '{{challengeToken}}', code: '{{totpCode}}' },
+            null,
+            2,
+          ),
+          options: { raw: { language: 'json' } },
+        },
+        url: {
+          raw: '{{baseUrl}}/api/v1/auth/admin/totp/verify',
+          host: ['{{baseUrl}}'],
+          path: ['api', 'v1', 'auth', 'admin', 'totp', 'verify'],
+        },
+        description:
+          'The code comes from the demo TOTP secret. A code works once: if you sign in twice within 30 seconds, wait for the next code.',
+      },
+    },
+    {
+      name: 'Who am I (session)',
+      request: {
+        method: 'GET',
+        header: [],
+        url: {
+          raw: '{{baseUrl}}/api/v1/me/session',
+          host: ['{{baseUrl}}'],
+          path: ['api', 'v1', 'me', 'session'],
+        },
+      },
+    },
+  ],
+};
+
+type Item =
+  ReturnType<typeof request> | ReturnType<typeof loginRequest> | (typeof startHere.item)[number];
+const entries = new Map<string, { key: string; item: Item }[]>();
+for (const [path, ops] of Object.entries(doc.paths)) {
+  for (const [m, op] of Object.entries(ops)) {
+    const method = m.toUpperCase();
+    const folder = folderOf(path, op);
+    if (!entries.has(folder)) entries.set(folder, []);
+    entries.get(folder)!.push({ key: `${method} ${path}`, item: request(method, path, op) });
+  }
+}
+
+/** Menu requests in a working order: build, edit, reorder, import, then delete children first. */
+const MENU_ORDER = [
+  `GET ${M}`,
+  `POST ${M}/categories`,
+  `PATCH ${M}/categories/{categoryId}`,
+  `POST ${M}/modifier-groups`,
+  `PATCH ${M}/modifier-groups/{groupId}`,
+  `POST ${M}/modifier-groups/{groupId}/options`,
+  `PATCH ${M}/modifier-groups/{groupId}/options/{optionId}`,
+  `PATCH ${M}/modifier-options/{optionId}/availability`,
+  `POST ${M}/items`,
+  `PATCH ${M}/items/{itemId}`,
+  `PUT ${M}/items/{itemId}/modifier-groups`,
+  `PUT ${M}/items/{itemId}/allergens`,
+  `PATCH ${M}/items/{itemId}/availability`,
+  `POST ${M}/items/{itemId}/variants`,
+  `PATCH ${M}/items/{itemId}/variants/{variantId}`,
+  `PUT ${M}/categories/order`,
+  `PUT ${M}/categories/{categoryId}/items/order`,
+  `POST ${M}/import`,
+  `DELETE ${M}/modifier-groups/{groupId}/options/{optionId}`,
+  `DELETE ${M}/items/{itemId}/variants/{variantId}`,
+  `DELETE ${M}/items/{itemId}`,
+  `DELETE ${M}/modifier-groups/{groupId}`,
+  `DELETE ${M}/categories/{categoryId}`,
+];
+/** Onboarding: a customer applies (approved in the Admin folder) before the owner's requests. */
+const APPLICANT = new Set([
+  'GET /api/v1/merchant/cvr-lookup/{cvr}',
+  'POST /api/v1/merchant/applications',
+  'GET /api/v1/merchant/applications/me',
+]);
+
+const rank = (key: string) => {
+  const menu = MENU_ORDER.indexOf(key);
+  if (menu >= 0) return menu;
+  if (key.endsWith('/logout-all')) return 999; // signing out ends the folder
+  if (key.endsWith('/logout')) return 1000;
+  if (key.startsWith('DELETE')) return 500;
+  return 0;
+};
+const [adminStep1, adminStep2] = startHere.item.filter((i) =>
+  i.name.startsWith('Sign in as admin'),
+);
+const folders = new Map<string, Item[]>();
+for (const [folder, list] of entries) {
+  const sorted = list
+    .map((e, i) => ({ ...e, i }))
+    .sort((a, b) => rank(a.key) - rank(b.key) || a.i - b.i);
+  const pick = (keep: (key: string) => boolean) =>
+    sorted.filter((e) => keep(e.key)).map((e) => e.item);
+  // Each merchant/admin folder signs in first, so a folder (or the whole collection) runs alone.
+  if (folder.startsWith('2b ')) {
+    // Lookups are public; the saved-address requests need a signed-in customer.
+    folders.set(folder, [
+      ...pick((k) => !k.includes('/me/')),
+      loginRequest('customer', 'customerEmail'),
+      ...pick((k) => k.includes('/me/')),
+    ]);
+  } else if (folder.startsWith('3 ')) {
+    folders.set(folder, [
+      loginRequest('customer', 'customerEmail'),
+      ...pick((k) => APPLICANT.has(k)),
+      loginRequest('owner', 'ownerEmail'),
+      ...pick((k) => !APPLICANT.has(k)),
+    ]);
+  } else if (folder.includes('Merchant')) {
+    folders.set(folder, [loginRequest('owner', 'ownerEmail'), ...pick(() => true)]);
+  } else if (folder.includes('Admin')) {
+    folders.set(folder, [adminStep1!, adminStep2!, ...pick(() => true)]);
+  } else {
+    folders.set(
+      folder,
+      pick(() => true),
+    );
+  }
+}
+
+const variables: Record<string, string> = {
+  baseUrl,
+  password: DEMO.password,
+  adminEmail: email('admin'),
+  ownerEmail: email('owner'),
+  managerEmail: email('manager'),
+  cashierEmail: email('cashier'),
+  kitchenEmail: email('kitchen'),
+  driverEmail: email('driver'),
+  customerEmail: email('customer'),
+  adminTotpSecret: DEMO.adminTotpSecret,
+  slug: 'demo-pizzeria',
+  code: '8000',
+  cvr: DEMO.applyCvr,
+  restaurantId: '',
+  burgerRestaurantId: '',
+  newRestaurantId: '',
+  newPosDeviceId: '',
+  merchantId: '',
+  categoryId: '',
+  itemId: '',
+  variantId: '',
+  groupId: '',
+  optionId: '',
+  specialHoursId: '',
+  mediaId: '',
+  posDeviceId: '',
+  applicationId: '',
+  providerId: '',
+  savedAddressId: '',
+  challengeToken: '',
+  totpCode: '',
+  csrfToken: '',
+  totpStep: '',
+  categoryIds: '[]',
+  itemIds: '[]',
+  categoryOrder: '[]',
+  itemOrder: '[]',
+};
+
+const collection = {
+  info: {
+    name: 'Restaurant DK API (local)',
+    description: [
+      'Generated from the OpenAPI document by `npm run postman`. Every API endpoint is included.',
+      '',
+      '1. `docker compose up -d --wait`, `npm run db:migrate`, `npm run db:seed:dev`, `npm run dev` (and `npm run dev:worker` for events, image processing and revalidation).',
+      `2. Check the \`baseUrl\` collection variable (default ${baseUrl}, from PORT in .env).`,
+      '3. Run a request in **0 · Start here**, then anything else. Created ids are saved into collection variables automatically.',
+      '',
+      `All demo accounts use the password \`${DEMO.password}\`. Docs UI: {{baseUrl}}/api/v1/docs`,
+    ].join('\n'),
+    schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
+  },
+  event: [
+    { listen: 'prerequest', script: { type: 'text/javascript', exec: COLLECTION_PRE } },
+    { listen: 'test', script: { type: 'text/javascript', exec: COLLECTION_TEST } },
+  ],
+  variable: Object.entries(variables).map(([key, value]) => ({ key, value })),
+  item: [
+    startHere,
+    ...[...folders.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, item]) => ({ name, item })),
+  ],
+};
+
+mkdirSync(dirname(OUT), { recursive: true });
+writeFileSync(OUT, `${JSON.stringify(collection, null, 2)}\n`);
+const endpoints = Object.values(doc.paths).reduce((n, ops) => n + Object.keys(ops).length, 0);
+console.log(`Wrote ${OUT} (${endpoints} endpoints, plus sign-in requests).`);

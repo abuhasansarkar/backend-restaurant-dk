@@ -22,6 +22,21 @@ npm run dev:worker            # outbox relay + background jobs (second terminal)
 
 API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/live`, `/health/ready`
 
+## Trying the API by hand (Postman)
+
+```bash
+npm run db:seed:dev            # demo accounts, a live "Demo Pizzeria" with a menu, a draft "Demo Burger"
+npm run db:seed:dev -- --reset # start over (also clears local auth rate limits)
+npm run postman                # regenerates postman/restaurant-dk.postman_collection.json from the OpenAPI docs
+```
+
+Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Import) and check its `baseUrl` variable (the port from `PORT` in `.env`). Run a request in **0 · Start here**; each merchant/admin folder also signs in first, so "Run folder" works.
+
+- Every demo account (`owner@`, `manager@`, `cashier@`, `kitchen@`, `driver@`, `customer@`, `admin@demo.test`) has the password `Demo-Restaurant-2026`. The admin's TOTP code is computed by the collection.
+- Sessions are cookies (Postman keeps them); the collection echoes the `rdk_csrf` cookie as `x-csrf-token` automatically. Created ids (category, item, group, …) are saved into collection variables for the next requests.
+- Email links (verify email, password reset) arrive in Mailpit (http://localhost:8025); SMS codes are printed in the API log; uploads need MinIO and a form-data POST to the presigned URL.
+- The demo data is for local use only: the script refuses `NODE_ENV=production`.
+
 ## Scripts
 
 | Script                               | What it does                                                                                                                                             |
@@ -81,6 +96,13 @@ API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/li
 - Import: `POST …/menu/import` (and `/api/v1/admin/restaurants/:id/menu/import`) accepts `text/csv` or JSON, `?dryRun=true` by default, `&mode=replace` to remove missing SKUs. It is idempotent by SKU, and any error changes nothing (row-numbered `IMPORT_INVALID`).
 - An item is customer-visible only with an allergen declaration (`allergens_declared_at`); go-live needs at least one (`NO_MENU_ITEMS`).
 
+## Addresses (F09)
+
+- `ADDRESS_PROVIDER`: `dawa-compatible` (any service speaking the DAWA format at `ADDRESS_API_URL`, optional fallback URL with a circuit breaker), `fake` (sample data, dev/tests) or `none` (503). DAWA itself closed on 1 Oct 2026; the production provider is still to be chosen (see the F09 plan).
+- Public lookups: `GET /api/v1/addresses/autocomplete?q=` (30/min per IP, cached 24 h), `/addresses/resolve/:providerId`, `/addresses/reverse?lat=&lng=` (≤ 100 m, Denmark only), `/postcodes/:code`. The request log never contains the query string of these routes.
+- Saved addresses: `GET/POST/PATCH/DELETE /api/v1/me/addresses`. Only provider addresses (`providerId`) plus floor/door/instructions; max 10, one default.
+- Postcodes: synced monthly by the worker, or `npm run postcodes:sync`.
+
 ## Structure (MVC)
 
 ```
@@ -125,4 +147,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F06 Restaurant profile, hours & status      | ✅ done |
 | F07 Uploads (logo, cover, images)           | ✅ done |
 | F08 Menu management                         | ✅ done |
-| F09 Addresses & geocoding                   | next    |
+| F09 Addresses & geocoding                   | ✅ done |
+| F10 Delivery zones                          | next    |

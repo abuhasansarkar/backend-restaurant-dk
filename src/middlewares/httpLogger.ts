@@ -3,6 +3,15 @@ import type { Request } from 'express';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from '../config/logger.js';
 
+/**
+ * Address lookups carry what people type and where they are (F09 §8): log the path only.
+ * Exported for tests.
+ */
+export function redactUrl(url: string): string {
+  const q = url.indexOf('?');
+  return q >= 0 && /^\/api\/v1\/addresses\//.test(url) ? `${url.slice(0, q)}?[redacted]` : url;
+}
+
 /** Request logging: one line per request with id, method, url, status and duration. Never the body. */
 export function httpLogger(logger: Logger) {
   return pinoHttp({
@@ -20,7 +29,7 @@ export function httpLogger(logger: Logger) {
       req: (req: { id: string; method: string; url: string }) => ({
         id: req.id,
         method: req.method,
-        url: req.url,
+        url: redactUrl(req.url),
       }),
     },
   });

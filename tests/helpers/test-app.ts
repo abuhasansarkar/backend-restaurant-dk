@@ -8,6 +8,7 @@ import type { AppConfig } from '../../src/config/app-config.js';
 import { createDb, createPool } from '../../src/config/db.js';
 import { createRedis } from '../../src/config/redis.js';
 import { runMigrations } from '../../src/db/migrate.js';
+import { FakeAddressProvider } from '../../src/integrations/address/fake-address-provider.js';
 import { FakeCvrProvider } from '../../src/integrations/cvr/cvr-provider.js';
 import { NoopBreachChecker } from '../../src/integrations/passwords/breach-checker.js';
 import { ConsoleSmsProvider } from '../../src/integrations/sms/sms-provider.js';
@@ -37,7 +38,7 @@ export const testConfig = (overrides: Partial<AppConfig> = {}): AppConfig => ({
 });
 
 export interface TestInfra {
-  deps: Omit<AppDeps, 'config'> & { sms: ConsoleSmsProvider };
+  deps: Omit<AppDeps, 'config'> & { sms: ConsoleSmsProvider; address: FakeAddressProvider };
   makeApp: (config?: Partial<AppConfig>, overrides?: Partial<Omit<AppDeps, 'config'>>) => Express;
   pgContainer: StartedPostgreSqlContainer;
   redisContainer: StartedRedisContainer;
@@ -63,6 +64,7 @@ export async function startTestInfra(): Promise<TestInfra> {
     breachChecker: new NoopBreachChecker(),
     cvr: new FakeCvrProvider(),
     storage: new MemoryObjectStorage() as ObjectStorage,
+    address: new FakeAddressProvider(),
   };
 
   return {

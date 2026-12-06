@@ -6,6 +6,7 @@ import { createDb, createPool } from './config/db.js';
 import { loadEnv } from './config/env.js';
 import { logger } from './config/logger.js';
 import {
+  createAddressProvider,
   createBreachChecker,
   createMailer,
   createObjectStorage,
@@ -24,6 +25,7 @@ import {
 import { UnconfiguredStorage } from './integrations/storage/object-storage.js';
 import { media } from './models/media.js';
 import { processMedia } from './services/image-processing.js';
+import { maybeSyncPostcodes } from './services/address.service.js';
 import { cleanupMedia } from './services/media.service.js';
 import { clearExpiredSoldOut } from './services/menu.service.js';
 import { MENU_REVALIDATE_DEBOUNCE_MS } from './config/menu.js';
@@ -52,6 +54,7 @@ const mailer = createMailer(env);
 const sms = createSmsProvider(env);
 
 const storage = createObjectStorage(env);
+const addressProvider = createAddressProvider(env);
 
 const domainEvents = createDomainEventsQueue(queueConnection);
 const imageQueue = createImageProcessingQueue(queueConnection);
@@ -190,6 +193,12 @@ function housekeeping() {
       if (ids.length) logger.info({ restaurants: ids.length }, 'Sold-out marks cleared');
     })
     .catch((err: unknown) => logger.error({ err }, 'Sold-out cleanup failed'));
+  // Postcodes (F09): monthly refresh from the address provider (and on an empty table).
+  maybeSyncPostcodes(db, queueConnection, addressProvider)
+    .then((r) => {
+      if (r) logger.info(r, 'Postcodes synced');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Postcode sync failed'));
   // D7: terminal grace period (F05).
   runPosGraceCheck(db, access)
     .then((r) => {

@@ -8,3 +8,4 @@ export * from './onboarding.js';
 export * from './hours.js';
 export * from './media.js';
 export * from './menu.js';
+export * from './addresses.js';
