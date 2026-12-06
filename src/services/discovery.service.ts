@@ -144,7 +144,7 @@ async function pickupCandidates(db: Db, point: GeoPoint, at: Date): Promise<Cand
 }
 
 /** Weekly and special hours of many restaurants (yesterday … +8 days, as the profile does). */
-async function hoursFor(db: DbOrTx, ids: string[], at: Date) {
+export async function hoursFor(db: DbOrTx, ids: string[], at: Date) {
   const out = new Map<string, { weekly: WeeklyInterval[]; specials: SpecialEntry[] }>();
   if (ids.length === 0) return out;
   for (const id of ids) out.set(id, { weekly: [], specials: [] });

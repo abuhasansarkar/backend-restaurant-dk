@@ -1,5 +1,6 @@
 import type { CookieOptions, Response } from 'express';
 import type { AuthConfig } from '../config/app-config.js';
+import { CART_TTL_DAYS } from '../config/cart.js';
 import { ACCESS_TOKEN_TTL_SECONDS, GUEST_TOKEN_TTL_SECONDS } from '../services/token.service.js';
 
 export const COOKIES = {
@@ -7,6 +8,8 @@ export const COOKIES = {
   refresh: 'rdk_refresh',
   guest: 'rdk_guest',
   csrf: 'rdk_csrf',
+  /** Opaque guest cart token (F12); the database stores only its hash. */
+  cart: 'rdk_cart',
 } as const;
 
 /** The refresh cookie is only ever sent to the auth endpoints. */
@@ -51,6 +54,18 @@ export function setGuestCookie(res: Response, config: AuthConfig, token: string)
     path: '/',
     maxAge: GUEST_TOKEN_TTL_SECONDS * 1000,
   });
+}
+
+export function setCartCookie(res: Response, config: AuthConfig, token: string) {
+  res.cookie(COOKIES.cart, token, {
+    ...base(config),
+    path: '/',
+    maxAge: CART_TTL_DAYS * 24 * 3600 * 1000,
+  });
+}
+
+export function clearCartCookie(res: Response, config: AuthConfig) {
+  res.clearCookie(COOKIES.cart, { ...base(config), path: '/' });
 }
 
 /** Readable by the frontend JavaScript (double-submit CSRF pattern). */

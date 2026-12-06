@@ -42,7 +42,7 @@ const optionalText = (max: number) =>
     .transform((v) => (v ? v : null))
     .optional();
 
-const floor = z
+export const floorField = z
   .string()
   .max(10)
   .nullable()
@@ -54,7 +54,7 @@ const floor = z
   })
   .optional();
 
-const door = z
+export const doorField = z
   .string()
   .max(20)
   .nullable()
@@ -72,8 +72,8 @@ const door = z
 
 const editable = {
   label: optionalText(ADDRESS_LABEL_MAX),
-  floor,
-  door,
+  floor: floorField,
+  door: doorField,
   instructions: optionalText(ADDRESS_INSTRUCTIONS_MAX),
 };
 

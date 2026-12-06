@@ -120,6 +120,14 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - `GET /api/v1/restaurants/:slug?lat=&lng=` adds delivery/pickup `eligibility` for that address.
 - Computed per request, not cached; 60 requests/min per IP; positions and search terms are never logged.
 
+## Cart (F12)
+
+- `GET /api/v1/cart`, `POST /cart/items`, `PATCH|DELETE /cart/items/:lineId`, `DELETE /cart/restaurants/:restaurantId`, `PUT /cart/restaurants/:restaurantId/prefs` (delivery/pickup, ASAP or a 15-minute slot, note), `GET /cart/restaurants/:restaurantId/slots`, `PUT /cart/address`, `POST /cart/merge`.
+- The signed-in user's cart, or a guest's via the httpOnly `rdk_cart` cookie (only its hash is stored); guest writes need the CSRF header like any session. After sign-in, `POST /cart/merge` moves the guest cart over.
+- Up to 3 restaurants (`app_settings` key `checkout.max_restaurants`), 50 lines, 99 per line. Identical configurations merge.
+- Prices are computed on every read from the live menu by `pricing.service.ts` (shared with checkout). Each restaurant group has `issues[]` (closed, paused, out of zone, below minimum order, item unavailable, invalid options, slot, price changed) and `orderable`.
+- Carts expire after 7 days without a change; the worker deletes them.
+
 ## Structure (MVC)
 
 ```
@@ -167,4 +175,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F09 Addresses & geocoding                   | ✅ done |
 | F10 Delivery zones                          | ✅ done |
 | F11 Discovery                               | ✅ done |
-| F12 Cart                                    | next    |
+| F12 Cart                                    | ✅ done |
+| F13 Checkout                                | next    |

@@ -139,6 +139,13 @@ function saveIds(method: string, path: string): string[] {
     lines.push(...set('providerId', '(b.items || [])[0] && b.items[0].providerId'));
   if (is('POST', '/me/addresses')) lines.push(...set('savedAddressId', 'b.id'));
   if (is('POST', '/delivery-zones')) lines.push(...set('zoneId', 'b.id'));
+  if (path.startsWith('/api/v1/cart') && !path.endsWith('/slots')) {
+    // The newest line and its restaurant, for the line and group requests.
+    lines.push(
+      'const g = (b.groups || [])[0];',
+      "if (g) { pm.collectionVariables.set('cartRestaurantId', g.restaurant.id); const l = g.lines[g.lines.length - 1]; if (l) pm.collectionVariables.set('cartLineId', l.id); }",
+    );
+  }
   if (is('GET', '/me/addresses'))
     lines.push(...set('savedAddressId', '(b.items || [])[0] && b.items[0].id'));
   if (is('GET', '/{restaurantId}/menu')) {
@@ -317,6 +324,21 @@ const BODIES: Record<string, unknown> = {
   [`PATCH ${M}/modifier-groups/{groupId}/options/{optionId}`]: { priceDeltaOre: 1000 },
   [`PATCH ${M}/modifier-options/{optionId}/availability`]: { isAvailable: false },
   [`POST ${M}/import`]: MENU_CSV,
+  'POST /api/v1/cart/items': rawJson(
+    '{\n  "itemId": "{{cartItemId}}",\n  "optionIds": {{cartOptionIds}},\n  "qty": 2\n}',
+  ),
+  'PATCH /api/v1/cart/items/{lineId}': { qty: 3, note: 'Uden løg' },
+  'PUT /api/v1/cart/restaurants/{restaurantId}/prefs': {
+    fulfilment: 'pickup',
+    scheduledFor: null,
+    note: 'Jeg henter selv',
+  },
+  // Vesterbrogade 10 in the fake address provider (ADDRESS_PROVIDER=fake in .env).
+  'PUT /api/v1/cart/address': {
+    providerId: '0000a0de-0000-4000-8000-000000000002',
+    floor: '3',
+    door: 'th',
+  },
   [`POST ${Z}`]: {
     kind: 'polygon',
     name: 'Frederiksberg',
@@ -352,6 +374,7 @@ const QUERY_EXAMPLES: Record<string, string> = {
   'GET /api/v1/restaurants q': 'pizza',
   'GET /api/v1/restaurants cuisine': 'pizza,burger',
   'GET /api/v1/restaurants maxMinOrder': '15000',
+  'GET /api/v1/cart/restaurants/{restaurantId}/slots fulfilment': 'pickup',
   'GET /api/v1/search lat': '55.6731',
   'GET /api/v1/search lng': '12.5615',
   'GET /api/v1/search q': 'margherita',
@@ -396,6 +419,8 @@ const IDS: Record<string, string> = {
 
 function pathVar(path: string, name: string): string {
   if (name === 'addressId') return 'savedAddressId';
+  if (name === 'lineId') return 'cartLineId';
+  if (name === 'restaurantId' && path.startsWith('/api/v1/cart/')) return 'cartRestaurantId';
   if (name !== 'id') return IDS[name] ?? name;
   if (path.includes('/merchant-applications/')) return 'applicationId';
   if (path.includes('/pos-devices/')) return 'posDeviceId';
@@ -454,6 +479,7 @@ function folderOf(path: string, op: Operation): string {
   const tag = op.tags?.[0] ?? 'Other';
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
   if (tag === 'Addresses') return '2b · Addresses (customer)';
+  if (tag === 'Cart') return '2c · Cart (customer)';
   if (tag === 'Auth' || tag === 'Me') return '1 · Auth';
   if (tag === 'Admin') return '8 · Admin (sign in as admin)';
   if (path.includes('/menu')) return '7 · Merchant · Menu';
@@ -698,6 +724,51 @@ const ZONE_ORDER = [
   `POST ${Z}/{zoneId}/activate`,
   `DELETE ${Z}/{zoneId}`,
 ];
+/** Cart: fill, edit, choose address and mode, slots, merge; removals last. */
+const CART_ORDER = [
+  'GET /api/v1/cart',
+  'POST /api/v1/cart/items',
+  'PATCH /api/v1/cart/items/{lineId}',
+  'PUT /api/v1/cart/address',
+  'PUT /api/v1/cart/restaurants/{restaurantId}/prefs',
+  'GET /api/v1/cart/restaurants/{restaurantId}/slots',
+  'POST /api/v1/cart/merge',
+  'DELETE /api/v1/cart/items/{lineId}',
+  'DELETE /api/v1/cart/restaurants/{restaurantId}',
+];
+/** Picks an orderable item of Demo Pizzeria (and the options its required groups need). */
+const pickCartItem = {
+  name: 'Pick an item from the Demo Pizzeria menu',
+  event: [
+    {
+      listen: 'test',
+      script: {
+        type: 'text/javascript',
+        exec: [
+          'const b = pm.response.json();',
+          'const items = (b.categories || []).flatMap((c) => c.items);',
+          'const simple = items.find((i) => (i.modifierGroups || []).every((g) => g.minSelect === 0));',
+          'const item = simple || items[0];',
+          'if (item) {',
+          "  pm.collectionVariables.set('cartItemId', item.id);",
+          '  const options = (item.modifierGroups || []).flatMap((g) => g.options.slice(0, g.minSelect).map((o) => o.id));',
+          "  pm.collectionVariables.set('cartOptionIds', JSON.stringify(options));",
+          '}',
+        ],
+      },
+    },
+  ],
+  request: {
+    method: 'GET',
+    header: [],
+    url: {
+      raw: '{{baseUrl}}/api/v1/restaurants/{{slug}}/menu',
+      host: ['{{baseUrl}}'],
+      path: ['api', 'v1', 'restaurants', '{{slug}}', 'menu'],
+    },
+    description: 'Saves `cartItemId` and `cartOptionIds` for "Add an item".',
+  },
+};
 /** Onboarding: a customer applies (approved in the Admin folder) before the owner's requests. */
 const APPLICANT = new Set([
   'GET /api/v1/merchant/cvr-lookup/{cvr}',
@@ -710,6 +781,8 @@ const rank = (key: string) => {
   if (menu >= 0) return menu;
   const zone = ZONE_ORDER.indexOf(key);
   if (zone >= 0) return zone;
+  const cart = CART_ORDER.indexOf(key);
+  if (cart >= 0) return cart;
   if (key.endsWith('/logout-all')) return 999; // signing out ends the folder
   if (key.endsWith('/logout')) return 1000;
   if (key.startsWith('DELETE')) return 500;
@@ -732,6 +805,33 @@ for (const [folder, list] of entries) {
       ...pick((k) => !k.includes('/me/')),
       loginRequest('customer', 'customerEmail'),
       ...pick((k) => k.includes('/me/')),
+    ]);
+  } else if (folder.startsWith('2c ')) {
+    // A signed-in customer's cart (a guest cart works the same with the rdk_cart cookie).
+    // A second line (same item, with a note), so "Remove a line" leaves a group to remove.
+    const add = sorted.find((e) => e.key === 'POST /api/v1/cart/items')!.item as ReturnType<
+      typeof request
+    >;
+    const secondLine = {
+      ...add,
+      name: 'Add a second line (same item with a note)',
+      request: {
+        ...add.request,
+        body: {
+          mode: 'raw',
+          raw: '{\n  "itemId": "{{cartItemId}}",\n  "optionIds": {{cartOptionIds}},\n  "note": "Ekstra sprød"\n}',
+          options: { raw: { language: 'json' } },
+        },
+      },
+    };
+    const items = pick(() => true);
+    const at = items.indexOf(add) + 1;
+    folders.set(folder, [
+      loginRequest('customer', 'customerEmail'),
+      pickCartItem,
+      ...items.slice(0, at),
+      secondLine,
+      ...items.slice(at),
     ]);
   } else if (folder.startsWith('3 ')) {
     folders.set(folder, [
@@ -783,6 +883,10 @@ const variables: Record<string, string> = {
   providerId: '',
   savedAddressId: '',
   zoneId: '',
+  cartItemId: '',
+  cartOptionIds: '[]',
+  cartLineId: '',
+  cartRestaurantId: '',
   challengeToken: '',
   totpCode: '',
   csrfToken: '',

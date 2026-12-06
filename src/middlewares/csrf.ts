@@ -5,7 +5,7 @@ import { randomToken, safeEqual } from '../utils/crypto.js';
 import { AppError } from '../utils/errors.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-const SESSION_COOKIES = [COOKIES.access, COOKIES.refresh, COOKIES.guest];
+const SESSION_COOKIES = [COOKIES.access, COOKIES.refresh, COOKIES.guest, COOKIES.cart];
 
 /**
  * Double-submit CSRF protection (F02 §8), on top of SameSite=Lax cookies.

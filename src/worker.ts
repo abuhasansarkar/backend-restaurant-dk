@@ -28,6 +28,7 @@ import { processMedia } from './services/image-processing.js';
 import { maybeSyncPostcodes } from './services/address.service.js';
 import { cleanupMedia } from './services/media.service.js';
 import { clearExpiredSoldOut } from './services/menu.service.js';
+import { cleanupExpiredCarts } from './services/cart.service.js';
 import { MENU_REVALIDATE_DEBOUNCE_MS } from './config/menu.js';
 import { MENU_REVALIDATE_EVENT } from './jobs/handlers/restaurant-events.handler.js';
 import { AUDIT_PARTITION_MONTHS_AHEAD, AUDIT_RETENTION } from './config/audit.js';
@@ -199,6 +200,12 @@ function housekeeping() {
       if (r) logger.info(r, 'Postcodes synced');
     })
     .catch((err: unknown) => logger.error({ err }, 'Postcode sync failed'));
+  // Carts (F12): 7 days without a change.
+  cleanupExpiredCarts(db)
+    .then((n) => {
+      if (n) logger.info({ carts: n }, 'Expired carts deleted');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Cart cleanup failed'));
   // D7: terminal grace period (F05).
   runPosGraceCheck(db, access)
     .then((r) => {

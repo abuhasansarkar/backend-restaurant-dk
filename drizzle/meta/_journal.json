@@ -71,6 +71,13 @@
       "when": 1796549137789,
       "tag": "0009_delivery_zones",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796551438553,
+      "tag": "0010_cart",
+      "breakpoints": true
     }
   ]
 }

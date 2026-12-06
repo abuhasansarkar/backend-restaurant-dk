@@ -7,6 +7,7 @@ import { createAuthController } from '../controllers/auth.controller.js';
 import { createMediaController } from '../controllers/media.controller.js';
 import { createMenuController } from '../controllers/menu.controller.js';
 import { createZoneController } from '../controllers/zone.controller.js';
+import { createCartController } from '../controllers/cart.controller.js';
 import { createDiscoveryController } from '../controllers/discovery.controller.js';
 import { createMerchantController } from '../controllers/merchant.controller.js';
 import { createOnboardingController } from '../controllers/onboarding.controller.js';
@@ -27,6 +28,8 @@ import { createMenuImportService } from '../services/menu-import.service.js';
 import { createPublicMenuService } from '../services/menu-public.service.js';
 import { createMenuService } from '../services/menu.service.js';
 import { createZoneService } from '../services/zone.service.js';
+import { createCartService } from '../services/cart.service.js';
+import { cartRoutes } from './cart.routes.js';
 import { createDiscoveryService } from '../services/discovery.service.js';
 import { createOnboardingService } from '../services/onboarding.service.js';
 import { createOtpService } from '../services/otp.service.js';
@@ -134,6 +137,11 @@ export function apiRoutes(deps: AppDeps): Router {
     redis: deps.redis,
     provider: deps.address,
   });
+  const cartController = createCartController({
+    carts: createCartService({ db: deps.db, addresses: addressService }),
+    config: config.auth,
+    publicUrl,
+  });
   const addressController = createAddressController({
     addresses: addressService,
     saved: createCustomerAddressService({ db: deps.db, addresses: addressService }),
@@ -171,6 +179,7 @@ export function apiRoutes(deps: AppDeps): Router {
   router.use('/me', meRoutes(authController));
   router.use('/me/addresses', savedAddressRoutes(addressController));
   router.use(addressRoutes(addressController, deps.redis));
+  router.use('/cart', cartRoutes(cartController));
   router.use(
     '/merchant',
     merchantRoutes(access, {

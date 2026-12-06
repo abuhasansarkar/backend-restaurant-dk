@@ -10,3 +10,4 @@ export * from './media.js';
 export * from './menu.js';
 export * from './addresses.js';
 export * from './zones.js';
+export * from './cart.js';

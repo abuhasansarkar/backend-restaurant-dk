@@ -1,0 +1,679 @@
+import { and, asc, count, eq, isNull, lte, ne, sql } from 'drizzle-orm';
+import type { Db } from '../config/db.js';
+import {
+  CART_QTY,
+  CART_TTL_DAYS,
+  MAX_CART_LINES,
+  MAX_RESTAURANTS_PER_CHECKOUT,
+  MAX_RESTAURANTS_SETTING,
+} from '../config/cart.js';
+import { customerAddresses } from '../models/addresses.js';
+import {
+  cartItems,
+  cartRestaurantPrefs,
+  carts,
+  type Cart,
+  type CartAddress,
+  type CartItem,
+  type Fulfilment,
+} from '../models/cart.js';
+import type { Media } from '../models/media.js';
+import { menuItems } from '../models/menu.js';
+import { appSettings } from '../models/platform.js';
+import { customers } from '../models/users.js';
+import type { DbOrTx } from '../repositories/users.repository.js';
+import { randomToken, sha256 } from '../utils/crypto.js';
+import { AppError, Errors } from '../utils/errors.js';
+import type {
+  AddCartItemBody,
+  CartAddressBody,
+  CartPrefsBody,
+  UpdateCartItemBody,
+} from '../validators/cart.validators.js';
+import type { AddressService } from './address.service.js';
+import { hoursFor } from './discovery.service.js';
+import { attachedMedia } from './media.service.js';
+import {
+  availableSlots,
+  leadMinutes,
+  loadMenuData,
+  orderableRestaurant,
+  priceCart,
+  selectLine,
+  slotAvailable,
+  type CartQuote,
+  type PricingPrefs,
+} from './pricing.service.js';
+import { matchZone } from './zone.service.js';
+
+/** Who the cart belongs to: the signed-in user, or the holder of the guest cookie. */
+export type CartOwner =
+  { kind: 'customer'; userId: string } | { kind: 'guest'; token: string | undefined };
+
+export const CartErrors = {
+  restaurantLimit: (max: number) =>
+    new AppError(
+      'CART_RESTAURANT_LIMIT',
+      409,
+      `A cart can hold items from at most ${max} restaurants`,
+      {
+        max,
+      },
+    ),
+  lineLimit: () =>
+    new AppError('CART_LINE_LIMIT', 409, `A cart can hold at most ${MAX_CART_LINES} lines`, {
+      max: MAX_CART_LINES,
+    }),
+  qtyLimit: () =>
+    new AppError('CART_QTY_LIMIT', 409, `At most ${CART_QTY.max} of one line`, {
+      max: CART_QTY.max,
+    }),
+  itemNotFound: () => new AppError('ITEM_NOT_FOUND', 404, 'This item is not on the menu'),
+  itemUnavailable: (reason: string) =>
+    new AppError('ITEM_UNAVAILABLE', 409, 'This item cannot be ordered right now', { reason }),
+  modifier: (reason: string, groupId?: string) =>
+    new AppError('MODIFIER_RULE_VIOLATION', 400, 'The chosen options do not fit the item', {
+      reason,
+      ...(groupId ? { groupId } : {}),
+    }),
+  notInCart: () => new AppError('NOT_IN_CART', 404, 'This restaurant has nothing in the cart'),
+  slot: () => new AppError('SLOT_UNAVAILABLE', 409, 'This time cannot be booked'),
+  fulfilment: (fulfilment: Fulfilment) =>
+    new AppError(
+      fulfilment === 'delivery' ? 'DELIVERY_UNAVAILABLE' : 'PICKUP_UNAVAILABLE',
+      409,
+      `The restaurant does not offer ${fulfilment}`,
+    ),
+  signInRequired: () => new AppError('UNAUTHORIZED', 401, 'Sign in to use a saved address'),
+};
+
+const expiry = (now: Date) => new Date(now.getTime() + CART_TTL_DAYS * 24 * 3600_000);
+
+/** Same item, variant, options and note = same line. */
+export function configHash(
+  itemId: string,
+  variantId: string | null,
+  optionIds: readonly string[],
+  note: string | null,
+): string {
+  return sha256(
+    [itemId, variantId ?? '', [...optionIds].sort().join(','), note ?? ''].join('|'),
+  ).slice(0, 32);
+}
+
+/** D5: max restaurants per checkout, overridable in app_settings without a deploy. */
+export async function maxRestaurantsPerCheckout(db: DbOrTx): Promise<number> {
+  const [row] = await db
+    .select({ value: appSettings.value })
+    .from(appSettings)
+    .where(eq(appSettings.key, MAX_RESTAURANTS_SETTING))
+    .limit(1);
+  const n = Number(row?.value);
+  return Number.isInteger(n) && n >= 1 && n <= 10 ? n : MAX_RESTAURANTS_PER_CHECKOUT;
+}
+
+/** Deletes carts without a change for 7 days (worker, daily). */
+export async function cleanupExpiredCarts(db: Db, now = new Date()): Promise<number> {
+  const rows = await db.delete(carts).where(lte(carts.expiresAt, now)).returning({ id: carts.id });
+  return rows.length;
+}
+
+export interface CartView {
+  cart: Cart | null;
+  quote: CartQuote;
+  logos: Map<string, Media>;
+}
+
+export function createCartService({ db, addresses }: { db: Db; addresses: AddressService }) {
+  const ownerWhere = (owner: CartOwner) =>
+    owner.kind === 'customer'
+      ? eq(carts.customerId, owner.userId)
+      : owner.token
+        ? eq(carts.guestTokenHash, sha256(owner.token))
+        : sql`false`;
+
+  async function find(tx: DbOrTx, owner: CartOwner, now: Date, lock = false) {
+    const q = tx
+      .select()
+      .from(carts)
+      .where(and(ownerWhere(owner), sql`${carts.expiresAt} > ${now.toISOString()}::timestamptz`))
+      .limit(1);
+    const [cart] = lock ? await q.for('update') : await q;
+    return cart ?? null;
+  }
+
+  /**
+   * The owner's cart, created on first write (a new guest gets a token). An expired cart is
+   * replaced. Locked for the rest of the transaction.
+   */
+  async function getOrCreate(tx: DbOrTx, owner: CartOwner, now: Date) {
+    const existing = await find(tx, owner, now, true);
+    if (existing) return { cart: existing, newGuestToken: undefined };
+    let newGuestToken: string | undefined;
+    if (owner.kind === 'customer') {
+      // Staff accounts may order too: they get a customer row on their first cart.
+      await tx.insert(customers).values({ userId: owner.userId }).onConflictDoNothing();
+      await tx.delete(carts).where(eq(carts.customerId, owner.userId)); // an expired one
+    } else {
+      if (owner.token) await tx.delete(carts).where(eq(carts.guestTokenHash, sha256(owner.token)));
+      newGuestToken = randomToken(32);
+    }
+    const [cart] = await tx
+      .insert(carts)
+      .values({
+        ...(owner.kind === 'customer'
+          ? { customerId: owner.userId }
+          : { guestTokenHash: sha256(newGuestToken!) }),
+        expiresAt: expiry(now),
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (!cart) {
+      // A concurrent request created it first.
+      const again = await find(tx, owner, now, true);
+      if (!again) throw Errors.conflict('Cart changed concurrently, try again');
+      return { cart: again, newGuestToken: undefined };
+    }
+    return { cart, newGuestToken };
+  }
+
+  async function touch(tx: DbOrTx, cartId: string, now: Date) {
+    await tx
+      .update(carts)
+      .set({ updatedAt: now, expiresAt: expiry(now) })
+      .where(eq(carts.id, cartId));
+  }
+
+  async function quoteFor(tx: DbOrTx, cart: Cart | null, now: Date): Promise<CartQuote> {
+    if (!cart) return priceCart(tx, { lines: [], prefs: new Map(), point: null, at: now });
+    const [items, prefs] = await Promise.all([
+      tx
+        .select()
+        .from(cartItems)
+        .where(eq(cartItems.cartId, cart.id))
+        .orderBy(asc(cartItems.createdAt), asc(cartItems.id)),
+      tx.select().from(cartRestaurantPrefs).where(eq(cartRestaurantPrefs.cartId, cart.id)),
+    ]);
+    return priceCart(tx, {
+      lines: items,
+      prefs: new Map(
+        prefs.map((p) => [
+          p.restaurantId,
+          {
+            fulfilment: p.fulfilment,
+            scheduledFor: p.scheduledFor,
+            note: p.note,
+          } satisfies PricingPrefs,
+        ]),
+      ),
+      point: cart.addressPoint,
+      at: now,
+    });
+  }
+
+  async function view(tx: DbOrTx, cart: Cart | null, now: Date): Promise<CartView> {
+    const quote = await quoteFor(tx, cart, now);
+    const logos = await attachedMedia(
+      tx,
+      'restaurant_logo',
+      quote.groups.map((g) => g.restaurantId),
+    );
+    return { cart, quote, logos };
+  }
+
+  /** Runs a cart change in a transaction; returns the new state (and a new guest token). */
+  async function change(
+    owner: CartOwner,
+    now: Date,
+    run: (tx: DbOrTx, cart: Cart) => Promise<void>,
+  ): Promise<CartView & { newGuestToken?: string }> {
+    return db.transaction(async (tx) => {
+      const { cart, newGuestToken } = await getOrCreate(tx, owner, now);
+      await run(tx, cart);
+      await touch(tx, cart.id, now);
+      const [fresh] = await tx.select().from(carts).where(eq(carts.id, cart.id));
+      return { ...(await view(tx, fresh!, now)), ...(newGuestToken ? { newGuestToken } : {}) };
+    });
+  }
+
+  /** An existing cart for changes to lines or groups (404 when there is none). */
+  async function changeExisting(
+    owner: CartOwner,
+    now: Date,
+    run: (tx: DbOrTx, cart: Cart) => Promise<void>,
+  ): Promise<CartView> {
+    return db.transaction(async (tx) => {
+      const cart = await find(tx, owner, now, true);
+      if (!cart) throw Errors.notFound('Cart line');
+      await run(tx, cart);
+      await touch(tx, cart.id, now);
+      return view(tx, cart, now);
+    });
+  }
+
+  async function groupCount(tx: DbOrTx, cartId: string, restaurantId: string) {
+    const [row] = await tx
+      .select({ n: count() })
+      .from(cartItems)
+      .where(and(eq(cartItems.cartId, cartId), eq(cartItems.restaurantId, restaurantId)));
+    return row?.n ?? 0;
+  }
+
+  /** Removes the group's preferences when its last line is gone. */
+  async function dropEmptyGroup(tx: DbOrTx, cartId: string, restaurantId: string) {
+    if ((await groupCount(tx, cartId, restaurantId)) === 0) {
+      await tx
+        .delete(cartRestaurantPrefs)
+        .where(
+          and(
+            eq(cartRestaurantPrefs.cartId, cartId),
+            eq(cartRestaurantPrefs.restaurantId, restaurantId),
+          ),
+        );
+    }
+  }
+
+  /**
+   * Adds a configuration to the cart: merged into an identical line, or a new line within the
+   * limits. Shared by add and by the guest-cart merge.
+   */
+  async function addLine(
+    tx: DbOrTx,
+    cart: Cart,
+    input: {
+      itemId: string;
+      variantId: string | null;
+      optionIds: string[];
+      qty: number;
+      note: string | null;
+    },
+    now: Date,
+  ): Promise<CartItem> {
+    const [itemRow] = await tx
+      .select({ restaurantId: menuItems.restaurantId })
+      .from(menuItems)
+      .where(and(eq(menuItems.id, input.itemId), isNull(menuItems.deletedAt)))
+      .limit(1);
+    if (!itemRow) throw CartErrors.itemNotFound();
+    const restaurant = await orderableRestaurant(tx, itemRow.restaurantId);
+    if (!restaurant) throw CartErrors.itemNotFound();
+
+    const menu = await loadMenuData(tx, [restaurant.id], [input.itemId]);
+    let variantId = input.variantId;
+    if (!variantId) {
+      const variants = menu.variantsByItem.get(input.itemId) ?? [];
+      variantId = (variants.find((v) => v.isDefault) ?? variants[0])?.id ?? null;
+    }
+    const s = selectLine(menu, restaurant.id, input.itemId, variantId, input.optionIds, {
+      at: now,
+    });
+    if (!s.ok) {
+      if (s.code === 'MODIFIER_INVALID') throw CartErrors.modifier(s.reason, s.groupId);
+      if (s.reason === 'REMOVED' || s.reason === 'UNAVAILABLE') throw CartErrors.itemNotFound();
+      throw CartErrors.itemUnavailable(s.reason);
+    }
+
+    const hash = configHash(input.itemId, variantId, input.optionIds, input.note);
+    const [existing] = await tx
+      .select()
+      .from(cartItems)
+      .where(
+        and(
+          eq(cartItems.cartId, cart.id),
+          eq(cartItems.restaurantId, restaurant.id),
+          eq(cartItems.configHash, hash),
+        ),
+      )
+      .limit(1);
+    if (existing) {
+      const qty = existing.qty + input.qty;
+      if (qty > CART_QTY.max) throw CartErrors.qtyLimit();
+      const [updated] = await tx
+        .update(cartItems)
+        .set({ qty, priceSeenOre: s.unitPriceOre, updatedAt: now })
+        .where(eq(cartItems.id, existing.id))
+        .returning();
+      return updated!;
+    }
+
+    const lines = await tx
+      .select({ restaurantId: cartItems.restaurantId })
+      .from(cartItems)
+      .where(eq(cartItems.cartId, cart.id));
+    if (lines.length >= MAX_CART_LINES) throw CartErrors.lineLimit();
+    const others = new Set(lines.map((l) => l.restaurantId).filter((id) => id !== restaurant.id));
+    const max = await maxRestaurantsPerCheckout(tx);
+    if (!lines.some((l) => l.restaurantId === restaurant.id) && others.size >= max) {
+      throw CartErrors.restaurantLimit(max);
+    }
+    await tx
+      .insert(cartRestaurantPrefs)
+      .values({
+        cartId: cart.id,
+        restaurantId: restaurant.id,
+        fulfilment: restaurant.deliveryEnabled ? 'delivery' : 'pickup',
+      })
+      .onConflictDoNothing();
+    const [line] = await tx
+      .insert(cartItems)
+      .values({
+        cartId: cart.id,
+        restaurantId: restaurant.id,
+        itemId: input.itemId,
+        variantId,
+        optionIds: [...input.optionIds].sort(),
+        qty: input.qty,
+        note: input.note,
+        configHash: hash,
+        priceSeenOre: s.unitPriceOre,
+      })
+      .returning();
+    return line!;
+  }
+
+  async function ownLine(tx: DbOrTx, cart: Cart, lineId: string) {
+    const [line] = await tx
+      .select()
+      .from(cartItems)
+      .where(and(eq(cartItems.id, lineId), eq(cartItems.cartId, cart.id)))
+      .limit(1);
+    if (!line) throw Errors.notFound('Cart line');
+    return line;
+  }
+
+  async function restaurantInCart(tx: DbOrTx, cart: Cart, restaurantId: string) {
+    if ((await groupCount(tx, cart.id, restaurantId)) === 0) throw CartErrors.notInCart();
+    const restaurant = await orderableRestaurant(tx, restaurantId);
+    if (!restaurant) throw CartErrors.notInCart();
+    return restaurant;
+  }
+
+  return {
+    /** The cart with live prices and issues. Shown PRICE_CHANGED notices are acknowledged. */
+    async get(owner: CartOwner, now = new Date()): Promise<CartView> {
+      const cart = await find(db, owner, now);
+      const result = await view(db, cart, now);
+      const changed = result.quote.groups
+        .flatMap((g) => g.lines)
+        .filter((l) => l.available && l.unitPriceOre !== l.line.priceSeenOre);
+      for (const l of changed) {
+        await db
+          .update(cartItems)
+          .set({ priceSeenOre: l.unitPriceOre })
+          .where(eq(cartItems.id, l.line.id));
+      }
+      return result;
+    },
+
+    async addItem(owner: CartOwner, body: AddCartItemBody, now = new Date()) {
+      return change(owner, now, async (tx, cart) => {
+        await addLine(
+          tx,
+          cart,
+          {
+            itemId: body.itemId,
+            variantId: body.variantId ?? null,
+            optionIds: body.optionIds,
+            qty: body.qty,
+            note: body.note ?? null,
+          },
+          now,
+        );
+      });
+    },
+
+    async updateItem(owner: CartOwner, lineId: string, body: UpdateCartItemBody, now = new Date()) {
+      return changeExisting(owner, now, async (tx, cart) => {
+        const line = await ownLine(tx, cart, lineId);
+        const note = body.note !== undefined ? body.note : line.note;
+        const qty = body.qty ?? line.qty;
+        const hash = configHash(line.itemId, line.variantId, line.optionIds, note);
+        if (hash !== line.configHash) {
+          // A new note can make the line identical to another one: merge them.
+          const [twin] = await tx
+            .select()
+            .from(cartItems)
+            .where(
+              and(
+                eq(cartItems.cartId, cart.id),
+                eq(cartItems.restaurantId, line.restaurantId),
+                eq(cartItems.configHash, hash),
+                ne(cartItems.id, line.id),
+              ),
+            )
+            .limit(1);
+          if (twin) {
+            if (twin.qty + qty > CART_QTY.max) throw CartErrors.qtyLimit();
+            await tx
+              .update(cartItems)
+              .set({ qty: twin.qty + qty, updatedAt: now })
+              .where(eq(cartItems.id, twin.id));
+            await tx.delete(cartItems).where(eq(cartItems.id, line.id));
+            return;
+          }
+        }
+        await tx
+          .update(cartItems)
+          .set({ qty, note, configHash: hash, updatedAt: now })
+          .where(eq(cartItems.id, line.id));
+      });
+    },
+
+    async removeItem(owner: CartOwner, lineId: string, now = new Date()) {
+      return changeExisting(owner, now, async (tx, cart) => {
+        const line = await ownLine(tx, cart, lineId);
+        await tx.delete(cartItems).where(eq(cartItems.id, line.id));
+        await dropEmptyGroup(tx, cart.id, line.restaurantId);
+      });
+    },
+
+    async removeRestaurant(owner: CartOwner, restaurantId: string, now = new Date()) {
+      return changeExisting(owner, now, async (tx, cart) => {
+        if ((await groupCount(tx, cart.id, restaurantId)) === 0) throw CartErrors.notInCart();
+        await tx
+          .delete(cartItems)
+          .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.restaurantId, restaurantId)));
+        await dropEmptyGroup(tx, cart.id, restaurantId);
+      });
+    },
+
+    /** Delivery or pickup, ASAP or a slot, a note for this restaurant. */
+    async setPrefs(owner: CartOwner, restaurantId: string, body: CartPrefsBody, now = new Date()) {
+      return changeExisting(owner, now, async (tx, cart) => {
+        const restaurant = await restaurantInCart(tx, cart, restaurantId);
+        if (body.fulfilment === 'delivery' && !restaurant.deliveryEnabled) {
+          throw CartErrors.fulfilment('delivery');
+        }
+        if (body.fulfilment === 'pickup' && !restaurant.pickupEnabled) {
+          throw CartErrors.fulfilment('pickup');
+        }
+        const scheduledFor = body.scheduledFor ?? null;
+        if (scheduledFor) {
+          const hours = (await hoursFor(tx, [restaurant.id], now)).get(restaurant.id)!;
+          const zone =
+            body.fulfilment === 'delivery' && cart.addressPoint
+              ? await matchZone(tx, restaurant.id, cart.addressPoint)
+              : null;
+          const lead = leadMinutes(
+            restaurant,
+            body.fulfilment,
+            body.fulfilment === 'delivery' ? cart.addressPoint : null,
+            zone?.extraMinutes ?? 0,
+          );
+          if (!slotAvailable(scheduledFor, body.fulfilment, hours, now, lead))
+            throw CartErrors.slot();
+        }
+        await tx
+          .insert(cartRestaurantPrefs)
+          .values({
+            cartId: cart.id,
+            restaurantId,
+            fulfilment: body.fulfilment,
+            scheduledFor,
+            note: body.note ?? null,
+          })
+          .onConflictDoUpdate({
+            target: [cartRestaurantPrefs.cartId, cartRestaurantPrefs.restaurantId],
+            set: {
+              fulfilment: body.fulfilment,
+              scheduledFor,
+              note: body.note ?? null,
+              updatedAt: now,
+            },
+          });
+      });
+    },
+
+    /** Delivery address: a saved address (signed in) or an address from the provider. */
+    async setAddress(owner: CartOwner, body: CartAddressBody, now = new Date()) {
+      let address: CartAddress;
+      let point;
+      let addressId: string | null = null;
+      if ('addressId' in body) {
+        if (owner.kind !== 'customer') throw CartErrors.signInRequired();
+        const [saved] = await db
+          .select()
+          .from(customerAddresses)
+          .where(
+            and(
+              eq(customerAddresses.id, body.addressId),
+              eq(customerAddresses.customerId, owner.userId),
+            ),
+          )
+          .limit(1);
+        if (!saved) throw Errors.notFound('Address');
+        addressId = saved.id;
+        point = saved.location;
+        address = {
+          darId: saved.darId,
+          street: saved.street,
+          houseNo: saved.houseNo,
+          floor: saved.floor,
+          door: saved.door,
+          postcode: saved.postcode,
+          city: saved.city,
+        };
+      } else {
+        const a = await addresses.resolve(body.providerId);
+        point = a.location;
+        address = {
+          darId: a.id,
+          street: a.street,
+          houseNo: a.houseNo,
+          floor: body.floor ?? null,
+          door: body.door ?? null,
+          postcode: a.postcode,
+          city: a.city,
+        };
+      }
+      return change(owner, now, async (tx, cart) => {
+        await tx
+          .update(carts)
+          .set({ address, addressPoint: point, addressId })
+          .where(eq(carts.id, cart.id));
+      });
+    },
+
+    /** Bookable slots for one restaurant in the cart. */
+    async slots(owner: CartOwner, restaurantId: string, fulfilment: Fulfilment, now = new Date()) {
+      const cart = await find(db, owner, now);
+      if (!cart) throw CartErrors.notInCart();
+      const restaurant = await restaurantInCart(db, cart, restaurantId);
+      if (fulfilment === 'delivery' && !restaurant.deliveryEnabled)
+        throw CartErrors.fulfilment('delivery');
+      if (fulfilment === 'pickup' && !restaurant.pickupEnabled)
+        throw CartErrors.fulfilment('pickup');
+      const paused =
+        restaurant.status === 'paused' ||
+        (restaurant.pausedUntil !== null && restaurant.pausedUntil > now);
+      if (paused && !restaurant.acceptScheduledWhenPaused) return [];
+      const hours = (await hoursFor(db, [restaurant.id], now)).get(restaurant.id)!;
+      const point = fulfilment === 'delivery' ? cart.addressPoint : null;
+      const zone = point ? await matchZone(db, restaurant.id, point) : null;
+      return availableSlots(
+        fulfilment,
+        hours,
+        now,
+        leadMinutes(restaurant, fulfilment, point, zone?.extraMinutes ?? 0),
+      );
+    },
+
+    /**
+     * After sign-in: the guest cart's lines are added to the customer's cart (limits apply;
+     * lines that do not fit are reported), then the guest cart is deleted.
+     */
+    async merge(userId: string, guestToken: string | undefined, now = new Date()) {
+      const owner: CartOwner = { kind: 'customer', userId };
+      const skipped: { itemId: string; qty: number; code: string }[] = [];
+      let moved = 0;
+      const result = await db.transaction(async (tx) => {
+        const guest = guestToken
+          ? await find(tx, { kind: 'guest', token: guestToken }, now, true)
+          : null;
+        const { cart } = await getOrCreate(tx, owner, now);
+        if (guest) {
+          const [lines, prefs] = await Promise.all([
+            tx
+              .select()
+              .from(cartItems)
+              .where(eq(cartItems.cartId, guest.id))
+              .orderBy(asc(cartItems.createdAt)),
+            tx.select().from(cartRestaurantPrefs).where(eq(cartRestaurantPrefs.cartId, guest.id)),
+          ]);
+          for (const line of lines) {
+            try {
+              // A savepoint per line: one line that does not fit leaves the others in.
+              await tx.transaction(async (sp) => {
+                await addLine(
+                  sp,
+                  cart,
+                  {
+                    itemId: line.itemId,
+                    variantId: line.variantId,
+                    optionIds: line.optionIds,
+                    qty: line.qty,
+                    note: line.note,
+                  },
+                  now,
+                );
+              });
+              moved++;
+            } catch (err) {
+              skipped.push({
+                itemId: line.itemId,
+                qty: line.qty,
+                code: err instanceof AppError ? err.code : 'ERROR',
+              });
+            }
+          }
+          // The guest's choices win for restaurants the customer had not started.
+          for (const p of prefs) {
+            await tx
+              .insert(cartRestaurantPrefs)
+              .values({ ...p, cartId: cart.id })
+              .onConflictDoNothing();
+            await dropEmptyGroup(tx, cart.id, p.restaurantId);
+          }
+          if (!cart.address && guest.address) {
+            await tx
+              .update(carts)
+              .set({ address: guest.address, addressPoint: guest.addressPoint })
+              .where(eq(carts.id, cart.id));
+          }
+          await tx.delete(carts).where(eq(carts.id, guest.id));
+        }
+        await touch(tx, cart.id, now);
+        const [fresh] = await tx.select().from(carts).where(eq(carts.id, cart.id));
+        return view(tx, fresh!, now);
+      });
+      return { ...result, merge: { moved, skipped } };
+    },
+
+    /** Empties the cart (used after checkout, F13). */
+    async clear(owner: CartOwner) {
+      await db.delete(carts).where(ownerWhere(owner));
+    },
+  };
+}
+
+export type CartService = ReturnType<typeof createCartService>;
