@@ -35,6 +35,9 @@ import { createCheckoutController } from '../controllers/checkout.controller.js'
 import { createCheckoutService } from '../services/checkout.service.js';
 import { createIdempotencyService } from '../services/idempotency.service.js';
 import { CHECKOUT_RATE_LIMIT } from '../config/checkout.js';
+import { createOrderController } from '../controllers/order.controller.js';
+import { createOrderService } from '../services/order.service.js';
+import * as ov from '../validators/order.validators.js';
 import { createDiscoveryService } from '../services/discovery.service.js';
 import { createOnboardingService } from '../services/onboarding.service.js';
 import { createOtpService } from '../services/otp.service.js';
@@ -61,7 +64,11 @@ import {
 } from '../validators/restaurant.validators.js';
 import { addressRoutes, savedAddressRoutes } from './address.routes.js';
 import { adminRoutes } from './admin.routes.js';
-import { authRoutes, meRoutes } from './auth.routes.js';
+import { authRoutes, meRoutes, staffAuthRoutes } from './auth.routes.js';
+import { createStaffController } from '../controllers/staff.controller.js';
+import { createStaffService } from '../services/staff.service.js';
+import { INVITE_RATE_LIMIT } from '../config/staff.js';
+import * as sv from '../validators/staff.validators.js';
 import { docsRoutes } from './docs.routes.js';
 import { merchantRoutes } from './merchant/merchant.routes.js';
 import { publicRoutes } from './public.routes.js';
@@ -147,9 +154,26 @@ export function apiRoutes(deps: AppDeps): Router {
     config: config.auth,
     publicUrl,
   });
+  const idempotency = createIdempotencyService({ db: deps.db });
   const checkoutController = createCheckoutController({
     checkouts: createCheckoutService({ db: deps.db }),
-    idempotency: createIdempotencyService({ db: deps.db }),
+    idempotency,
+  });
+  const orderController = createOrderController({
+    orders: createOrderService({ db: deps.db }),
+    idempotency,
+  });
+  const staffController = createStaffController({
+    staff: createStaffService({ db: deps.db, access, memberships, auth: authService }),
+    memberships,
+    access,
+    config: config.auth,
+  });
+  // F15 §8: 20 invites (new or resent) per merchant per hour. Runs after tenantScope.
+  const inviteLimit = rateLimit(deps.redis, {
+    keyPrefix: 'staff:invite',
+    ...INVITE_RATE_LIMIT,
+    key: (req) => req.tenant?.merchantId ?? req.auth?.userId ?? req.ip ?? 'unknown',
   });
   // F13 §8: 10 attempts per 10 minutes per customer / verified phone / IP.
   const checkoutLimit = rateLimit(deps.redis, {
@@ -196,11 +220,12 @@ export function apiRoutes(deps: AppDeps): Router {
   }
 
   router.use('/auth', authRoutes(deps, authController));
+  router.use('/auth', staffAuthRoutes(deps, staffController));
   router.use('/me', meRoutes(authController));
   router.use('/me/addresses', savedAddressRoutes(addressController));
   router.use(addressRoutes(addressController, deps.redis));
   router.use('/cart', cartRoutes(cartController));
-  router.use(checkoutRoutes(checkoutController, checkoutLimit));
+  router.use(checkoutRoutes(checkoutController, orderController, checkoutLimit));
   router.use(
     '/merchant',
     merchantRoutes(access, {
@@ -315,6 +340,40 @@ export function apiRoutes(deps: AppDeps): Router {
       'zone.delete': [validate({ params: zv.zoneParams }), zoneController.remove],
       'zone.activate': [validate({ params: zv.zoneParams }), zoneController.activate],
       'zone.deactivate': [validate({ params: zv.zoneParams }), zoneController.deactivate],
+      'order.list': [
+        validate({ params: ov.restaurantOrdersParams, query: ov.merchantOrdersQuery }),
+        orderController.list,
+      ],
+      'order.get': [validate({ params: ov.merchantOrderParams }), orderController.get],
+      'order.accept': [
+        validate({ params: ov.merchantOrderParams, body: ov.acceptOrderBody }),
+        orderController.accept,
+      ],
+      'order.reject': [
+        validate({ params: ov.merchantOrderParams, body: ov.rejectOrderBody }),
+        orderController.reject,
+      ],
+      'order.status': [
+        validate({ params: ov.merchantOrderParams, body: ov.orderStatusBody }),
+        orderController.status,
+      ],
+      'staff.list': [validate({ params: sv.restaurantStaffParams }), staffController.list],
+      'staff.invite': [inviteLimit, validate({ body: sv.inviteBody }), staffController.invite],
+      'staff.inviteResend': [
+        inviteLimit,
+        validate({ params: sv.inviteParams }),
+        staffController.resendInvite,
+      ],
+      'staff.inviteRevoke': [validate({ params: sv.inviteParams }), staffController.revokeInvite],
+      'staff.roles': [
+        validate({ params: sv.membershipParams, body: sv.rolesBody }),
+        staffController.setRoles,
+      ],
+      'staff.deactivate': [validate({ params: sv.membershipParams }), staffController.deactivate],
+      'staff.reactivate': [validate({ params: sv.membershipParams }), staffController.reactivate],
+      'device.create': [validate({ body: sv.createDeviceBody }), staffController.createDevice],
+      'device.pairingCode': [validate({ params: sv.deviceParams }), staffController.newPairingCode],
+      'device.revoke': [validate({ params: sv.deviceParams }), staffController.revokeDevice],
       'restaurant.activity': [
         validate({ query: merchantActivityQuery }),
         auditController.restaurantActivity,
@@ -340,6 +399,7 @@ export function apiRoutes(deps: AppDeps): Router {
       audit: auditController,
       merchants: adminMerchantsController,
       menu: menuController,
+      orders: orderController,
     }),
   );
 

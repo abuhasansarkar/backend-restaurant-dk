@@ -1,12 +1,15 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import { roleHasPermission } from '../config/permissions.js';
+import { refreshTokens } from '../models/auth.js';
 import {
   merchantMemberships,
   merchants,
   membershipRestaurantRoles,
+  type MembershipStatus,
   type StaffRole,
 } from '../models/merchants.js';
+import { users } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors, getPgErrorCode } from '../utils/errors.js';
 import type { AccessService, MerchantAccess } from './access.service.js';
@@ -44,6 +47,19 @@ const Err = {
   lastOwner: () => new AppError('LAST_OWNER', 409, 'A merchant must keep at least one owner'),
   outsideScope: () =>
     new AppError('FORBIDDEN', 403, 'You can only manage staff of restaurants you manage'),
+  managerProtected: () =>
+    new AppError(
+      'MANAGER_PROTECTED',
+      403,
+      'Only an owner can grant the manager role or manage managers',
+    ),
+  self: () => new AppError('CANNOT_CHANGE_SELF', 409, 'You cannot deactivate yourself'),
+  deviceRoles: () =>
+    new AppError(
+      'DEVICE_ROLES_FIXED',
+      409,
+      'A kitchen screen keeps its kitchen role; remove the device instead',
+    ),
 };
 
 /**
@@ -54,7 +70,9 @@ const Err = {
  * - A person has at most one active merchant membership (DB unique index).
  * - Roles only for restaurants of the same merchant (DB composite foreign keys).
  * - Only owners change or remove owners; the last owner cannot be removed or demoted.
- * - A non-owner manager only manages staff whose roles are all in restaurants they manage.
+ * - A non-owner manager only manages staff whose roles are all in restaurants they manage, never
+ *   grants the manager role and never manages another manager (F15 §3).
+ * - Deactivating keeps the roles (for a reactivation) and revokes every session of the person.
  * Every change emits `membership.changed` and bumps the access cache (effective next request).
  */
 export function createMembershipService({ db, access }: { db: Db; access: AccessService }) {
@@ -68,11 +86,17 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
 
   function assertCanGrant(actor: MerchantAccess, grants: readonly RoleGrant[]) {
     if (actor.isOwner) return;
+    if (grants.some((g) => g.role === 'manager')) throw Err.managerProtected();
     const managed = managedRestaurants(actor);
     if (grants.some((g) => !managed.has(g.restaurantId))) throw Err.outsideScope();
   }
 
-  async function loadTarget(tx: DbOrTx, actor: MerchantAccess, membershipId: string) {
+  async function loadTarget(
+    tx: DbOrTx,
+    actor: MerchantAccess,
+    membershipId: string,
+    status: MembershipStatus = 'active',
+  ) {
     const [target] = await tx
       .select()
       .from(merchantMemberships)
@@ -81,7 +105,7 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
           eq(merchantMemberships.id, membershipId),
           // Tenant filter: never touch another merchant's membership (404, not 403).
           eq(merchantMemberships.merchantId, actor.merchantId),
-          eq(merchantMemberships.status, 'active'),
+          eq(merchantMemberships.status, status),
         ),
       )
       .limit(1)
@@ -98,9 +122,13 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
     if (target.isOwner && !actor.isOwner) throw Err.ownerProtected();
     if (actor.isOwner) return;
     const current = await tx
-      .select({ restaurantId: membershipRestaurantRoles.restaurantId })
+      .select({
+        restaurantId: membershipRestaurantRoles.restaurantId,
+        role: membershipRestaurantRoles.role,
+      })
       .from(membershipRestaurantRoles)
       .where(eq(membershipRestaurantRoles.membershipId, target.id));
+    if (current.some((r) => r.role === 'manager')) throw Err.managerProtected();
     const managed = managedRestaurants(actor);
     if (current.some((r) => !managed.has(r.restaurantId))) throw Err.outsideScope();
   }
@@ -149,6 +177,24 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
       .from(membershipRestaurantRoles)
       .where(eq(membershipRestaurantRoles.membershipId, membershipId));
     return sortGrants(rows);
+  }
+
+  async function isDevice(tx: DbOrTx, userId: string) {
+    const [row] = await tx
+      .select({ kind: users.kind })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    return row?.kind === 'device';
+  }
+
+  /** Signs the person out everywhere (their next refresh fails; access tokens live ≤ 15 min). */
+  async function revokeSessions(tx: DbOrTx, userIds: readonly string[]) {
+    if (userIds.length === 0) return;
+    await tx
+      .update(refreshTokens)
+      .set({ revokedAt: new Date() })
+      .where(and(inArray(refreshTokens.userId, [...userIds]), isNull(refreshTokens.revokedAt)));
   }
 
   /** Outbox event (sockets, cache) + audit entry, in the same transaction as the change. */
@@ -273,6 +319,9 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
     },
 
     mapDbError,
+    revokeSessions,
+    managedRestaurants,
+    assertCanGrant,
 
     /** Replaces a member's restaurant roles. */
     async setRoles(
@@ -287,6 +336,7 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
         userId = await db.transaction(async (tx) => {
           const target = await loadTarget(tx, actor, membershipId);
           await assertCanManage(tx, actor, target);
+          if (await isDevice(tx, target.userId)) throw Err.deviceRoles();
           const before = await currentRoles(tx, target.id);
           await writeRoles(tx, actor.merchantId, target.id, grants);
           await changed(tx, ctx, {
@@ -330,6 +380,69 @@ export function createMembershipService({ db, access }: { db: Db; access: Access
         });
         return target.userId;
       });
+      await access.invalidateUsers([userId]);
+    },
+
+    /**
+     * Deactivates a member (F15): access stops on the next request (cache bump), every session is
+     * revoked and the worker disconnects their sockets. Roles are kept for a reactivation.
+     */
+    async deactivate(
+      actor: MerchantAccess,
+      membershipId: string,
+      ctx: AuditContext = SYSTEM_ACTOR,
+    ) {
+      const userId = await db.transaction(async (tx) => {
+        const target = await loadTarget(tx, actor, membershipId);
+        if (target.userId === actor.userId) throw Err.self();
+        await assertCanManage(tx, actor, target);
+        if (target.isOwner) await assertNotLastOwner(tx, actor.merchantId, target.id);
+        await tx
+          .update(merchantMemberships)
+          .set({ status: 'deactivated' })
+          .where(eq(merchantMemberships.id, target.id));
+        await revokeSessions(tx, [target.userId]);
+        await changed(tx, ctx, {
+          merchantId: actor.merchantId,
+          membershipId: target.id,
+          userId: target.userId,
+          change: 'deactivated',
+          before: { status: 'active' },
+          after: { status: 'deactivated' },
+        });
+        return target.userId;
+      });
+      await access.invalidateUsers([userId]);
+    },
+
+    /** Gives a deactivated member their access (and roles) back. They sign in again. */
+    async reactivate(
+      actor: MerchantAccess,
+      membershipId: string,
+      ctx: AuditContext = SYSTEM_ACTOR,
+    ) {
+      let userId: string;
+      try {
+        userId = await db.transaction(async (tx) => {
+          const target = await loadTarget(tx, actor, membershipId, 'deactivated');
+          await assertCanManage(tx, actor, target);
+          await tx
+            .update(merchantMemberships)
+            .set({ status: 'active' })
+            .where(eq(merchantMemberships.id, target.id));
+          await changed(tx, ctx, {
+            merchantId: actor.merchantId,
+            membershipId: target.id,
+            userId: target.userId,
+            change: 'reactivated',
+            before: { status: 'deactivated' },
+            after: { status: 'active' },
+          });
+          return target.userId;
+        });
+      } catch (err) {
+        mapDbError(err);
+      }
       await access.invalidateUsers([userId]);
     },
 

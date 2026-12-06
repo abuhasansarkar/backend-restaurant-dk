@@ -12,7 +12,7 @@ import {
 import { MERCHANT_STATUSES, STAFF_ROLES } from '../../models/merchants.js';
 import { problemResponse, registry } from '../registry.js';
 
-const SessionSchema = registry.register(
+export const SessionSchema = registry.register(
   'Session',
   z.object({
     user: z.object({
@@ -24,6 +24,7 @@ const SessionSchema = registry.register(
       firstName: z.string().nullable(),
       lastName: z.string().nullable(),
       locale: z.enum(['da', 'en']),
+      kind: z.enum(['person', 'device']).openapi({ description: 'device = kitchen screen (F15)' }),
     }),
     admin: z.object({ role: z.enum(['super', 'support', 'sales']), mfa: z.boolean() }).nullable(),
     memberships: z.array(

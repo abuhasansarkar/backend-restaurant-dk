@@ -1,0 +1,180 @@
+import { z } from 'zod';
+import * as ov from '../../validators/order.validators.js';
+import { problemResponse, registry } from '../registry.js';
+import { json, route, tenantErrors } from './merchant.docs.js';
+
+// ---------- Schemas (F14) ----------
+
+const STATUSES = [
+  'placed',
+  'accepted',
+  'preparing',
+  'ready',
+  'picked_up',
+  'out_for_delivery',
+  'delivered',
+  'delivery_failed',
+  'completed',
+  'rejected',
+  'cancelled_by_customer',
+  'cancelled_by_restaurant',
+  'cancelled_by_admin',
+  'expired',
+] as const;
+
+const MerchantOrderSchema = registry.register(
+  'MerchantOrder',
+  z
+    .object({
+      id: z.uuid(),
+      orderNumber: z.string().openapi({ example: 'DP-1001' }),
+      status: z.enum(STATUSES),
+      version: z.number().int().openapi({ description: 'Send it back with every change' }),
+      fulfilment: z.enum(['delivery', 'pickup']),
+      scheduledFor: z.iso.datetime().nullable(),
+      scheduled: z.boolean(),
+      contact: z.object({ name: z.string(), phone: z.string() }),
+      address: z.record(z.string(), z.unknown()).nullable(),
+      note: z.string().nullable(),
+      items: z.array(z.record(z.string(), z.unknown())),
+      totalOre: z.number().int(),
+      prepMinutes: z.number().int(),
+      releasedAt: z.iso.datetime().nullable().openapi({
+        description: 'When it became active (scheduled orders: the alarm time)',
+      }),
+      escalatedAt: z.iso.datetime().nullable(),
+      acceptedAt: z.iso.datetime().nullable(),
+      estimatedReadyAt: z.iso.datetime().nullable(),
+      estimatedDeliveryAt: z.iso.datetime().nullable(),
+      readyAt: z.iso.datetime().nullable(),
+      closedAt: z.iso.datetime().nullable(),
+      cancelReason: z.string().nullable(),
+      cancelNote: z
+        .string()
+        .nullable()
+        .openapi({ description: 'Internal; never shown to customers' }),
+      payment: z
+        .object({
+          method: z.string(),
+          status: z.string(),
+          amountDueOre: z.number().int(),
+          amountPaidOre: z.number().int(),
+        })
+        .nullable(),
+    })
+    .openapi({ description: 'Plus the receipt fields of Checkout.orders[]' }),
+);
+
+const DetailSchema = MerchantOrderSchema.extend({
+  history: z.array(
+    z.object({
+      from: z.enum(STATUSES).nullable(),
+      to: z.enum(STATUSES),
+      actorRole: z.string(),
+      reason: z.string().nullable(),
+      at: z.iso.datetime(),
+    }),
+  ),
+});
+
+const conflict = {
+  409: problemResponse(
+    'ORDER_STATE_CONFLICT (stale version or a concurrent change; `current` has status and version), ORDER_TRANSITION_NOT_ALLOWED',
+  ),
+};
+const idempotencyHeader = z.object({
+  'idempotency-key': z.string().min(8).max(100).optional().openapi({
+    description: 'Optional: a repeat with the same key returns the stored response',
+  }),
+});
+
+const path = (
+  id: Parameters<typeof route>[0],
+  summary: string,
+  request: Record<string, unknown>,
+  ok: Record<number, unknown>,
+  extra: Record<number, unknown> = {},
+  description?: string,
+) =>
+  registry.registerPath({
+    ...route(id),
+    summary,
+    ...(description ? { description } : {}),
+    request,
+    responses: { ...ok, ...extra, 404: problemResponse('NOT_FOUND'), ...tenantErrors },
+  } as Parameters<typeof registry.registerPath>[0]);
+
+path(
+  'order.list',
+  'Orders of the restaurant: active, scheduled or completed',
+  { params: z.object({ restaurantId: z.uuid() }), query: ov.merchantOrdersQuery },
+  {
+    200: {
+      description: 'Orders',
+      ...json(z.object({ items: z.array(MerchantOrderSchema), nextCursor: z.string().nullable() })),
+    },
+  },
+  {},
+  'active: unfinished and released, oldest first (complete list). scheduled: waiting for their alarm time (scheduled_for − prep − 10 min). completed: finished, newest first, 50 per page. Real-time: join `restaurant:{id}` on the /rt socket namespace and refetch this list on every (re)connect.',
+);
+path(
+  'order.get',
+  'One order with items, payment and status history',
+  { params: ov.merchantOrderParams },
+  { 200: { description: 'Order', ...json(DetailSchema) } },
+);
+path(
+  'order.accept',
+  'Accept with a prep time (5–120 min)',
+  { params: ov.merchantOrderParams, headers: idempotencyHeader, body: json(ov.acceptOrderBody) },
+  { 200: { description: 'Accepted', ...json(DetailSchema) } },
+  conflict,
+  'Sets the estimated ready time (and delivery time). Scheduled orders are planned for their slot. Two devices accepting at once: one wins, the other gets 409 with the current state.',
+);
+path(
+  'order.reject',
+  'Reject with a reason',
+  { params: ov.merchantOrderParams, headers: idempotencyHeader, body: json(ov.rejectOrderBody) },
+  { 200: { description: 'Rejected', ...json(DetailSchema) } },
+  conflict,
+  'The unpaid payment is cancelled and the customer is told (socket event; SMS with F18).',
+);
+path(
+  'order.status',
+  'Move on: preparing, ready, picked up, or cancel',
+  { params: ov.merchantOrderParams, headers: idempotencyHeader, body: json(ov.orderStatusBody) },
+  { 200: { description: 'Updated', ...json(DetailSchema) } },
+  { ...conflict, 400: problemResponse('VALIDATION_FAILED, REASON_REQUIRED') },
+  'preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered come with F16.',
+);
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/orders/{orderId}/cancel',
+  tags: ['Checkout'],
+  summary: 'Cancel my order (before the restaurant accepts it)',
+  description:
+    'The customer, or the guest whose verified phone placed it. Accepted orders cannot be cancelled here (409). Real-time: join `checkout:{checkoutId}` on the /rt socket namespace for `order.updated` events.',
+  request: { params: ov.orderParams, body: json(ov.customerCancelBody) },
+  responses: {
+    200: { description: 'Cancelled', ...json(z.record(z.string(), z.unknown())) },
+    401: problemResponse('UNAUTHORIZED'),
+    404: problemResponse('NOT_FOUND'),
+    ...conflict,
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/admin/orders/{orderId}/cancel',
+  tags: ['Admin'],
+  summary: 'Cancel any unfinished order (support, audited)',
+  request: { params: ov.orderParams, body: json(ov.adminCancelBody) },
+  responses: {
+    200: { description: 'Cancelled', ...json(DetailSchema) },
+    401: problemResponse('UNAUTHORIZED'),
+    403: problemResponse('FORBIDDEN'),
+    404: problemResponse('NOT_FOUND'),
+    ...conflict,
+  },
+});

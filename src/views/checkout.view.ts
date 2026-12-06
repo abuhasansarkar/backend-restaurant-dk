@@ -73,7 +73,7 @@ export const checkoutQuoteView = (q: CheckoutQuote) => ({
 
 type DetailOrder = CheckoutDetail['orders'][number];
 
-const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
+export const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
   id: order.id,
   orderNumber: order.orderNumber,
   restaurant: {
@@ -89,6 +89,8 @@ const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
     cvr: order.restaurantSnapshot.cvr,
   },
   status: order.status,
+  /** Socket events carry it too: apply an event only if its version is newer. */
+  version: order.version,
   fulfilment: order.fulfilment,
   scheduledFor: iso(order.scheduledFor),
   address: order.address ? { ...order.address, location: order.addressPoint } : null,
@@ -120,6 +122,13 @@ const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
   vatBreakdown: order.vatBreakdown,
   etaMin: order.etaMin,
   etaMax: order.etaMax,
+  acceptedAt: iso(order.acceptedAt),
+  estimatedReadyAt: iso(order.estimatedReadyAt),
+  estimatedDeliveryAt: iso(order.estimatedDeliveryAt),
+  readyAt: iso(order.readyAt),
+  completedAt: iso(order.completedAt),
+  /** Why it was rejected or cancelled (a code; staff notes are never shown). */
+  cancelReason: order.cancelReason,
   payment: payment
     ? {
         method: payment.method,

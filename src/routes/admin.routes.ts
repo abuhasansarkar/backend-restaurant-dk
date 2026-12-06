@@ -2,6 +2,8 @@ import express, { Router } from 'express';
 import type { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
 import type { createAuditController } from '../controllers/audit.controller.js';
 import type { MenuController } from '../controllers/menu.controller.js';
+import type { OrderController } from '../controllers/order.controller.js';
+import { adminCancelBody, orderParams } from '../validators/order.validators.js';
 import { MENU_LIMITS } from '../config/menu.js';
 import { importQuery as menuImportQuery } from '../validators/menu.validators.js';
 import { authorizeAdmin } from '../middlewares/tenant.js';
@@ -20,6 +22,7 @@ export function adminRoutes(c: {
   audit: ReturnType<typeof createAuditController>;
   merchants: ReturnType<typeof createAdminMerchantsController>;
   menu: MenuController;
+  orders: OrderController;
 }): Router {
   const router = Router();
   const review = authorizeAdmin('admin.merchant.review');
@@ -103,6 +106,14 @@ export function adminRoutes(c: {
     byId,
     validate({ body: reasonBody }),
     c.merchants.reinstate,
+  );
+
+  // Orders (F14): support cancels any unfinished order, with a reason.
+  router.post(
+    '/orders/:orderId/cancel',
+    authorizeAdmin('admin.order.cancel'),
+    validate({ params: orderParams, body: adminCancelBody }),
+    c.orders.cancelByAdmin,
   );
 
   return router;

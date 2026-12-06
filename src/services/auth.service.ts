@@ -2,6 +2,7 @@ import { hash, verify } from '@node-rs/argon2';
 import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { AuthConfig } from '../config/app-config.js';
+import { DEVICE_SESSION_TTL_MS } from '../config/staff.js';
 import type { Db } from '../config/db.js';
 import type { PasswordBreachChecker } from '../integrations/passwords/breach-checker.js';
 import { emailTokens, refreshTokens } from '../models/auth.js';
@@ -106,9 +107,12 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
     const adminRole = await usersRepository.findAdminRole(tx, user.id);
     const familyId = opts.familyId ?? uuidv7();
     const refreshToken = randomToken();
-    const refreshExpiresAt =
-      opts.expiresAt ??
-      new Date(Date.now() + (adminRole ? ADMIN_SESSION_TTL_MS : CUSTOMER_SESSION_TTL_MS));
+    const ttl = adminRole
+      ? ADMIN_SESSION_TTL_MS
+      : user.kind === 'device'
+        ? DEVICE_SESSION_TTL_MS
+        : CUSTOMER_SESSION_TTL_MS;
+    const refreshExpiresAt = opts.expiresAt ?? new Date(Date.now() + ttl);
 
     await tx.insert(refreshTokens).values({
       userId: user.id,
@@ -152,6 +156,23 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
   }
 
   return {
+    /** Policy + breach check, then the hash (F15: accounts created from a staff invite). */
+    async preparePassword(password: string, email?: string | null): Promise<string> {
+      await assertAcceptablePassword(password, email);
+      return hash(password);
+    },
+
+    /**
+     * A new session for a user another flow has already authenticated (accepted staff invite,
+     * paired kitchen device). Never for admins: they must pass TOTP.
+     */
+    async startSession(user: User, meta: RequestMeta): Promise<SessionResult> {
+      return db.transaction(async (tx) => {
+        await usersRepository.update(tx, user.id, { lastLoginAt: new Date() });
+        return issueSession(tx, user, { mfa: false, meta });
+      });
+    },
+
     /**
      * Always resolves the same way whether or not the email exists (no account enumeration).
      * An existing account owner gets an email telling them someone tried to register.

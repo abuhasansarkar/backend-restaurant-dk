@@ -150,7 +150,32 @@ function saveIds(method: string, path: string): string[] {
     lines.push(
       ...set('checkoutExpectedTotal', '(b.groups || [])[0] && String(b.groups[0].totalOre)'),
     );
-  if (is('POST', '/api/v1/checkouts')) lines.push(...set('checkoutId', 'b.id'));
+  if (is('POST', '/api/v1/checkouts')) {
+    lines.push(...set('checkoutId', 'b.id'));
+    lines.push(...set('orderId', '(b.orders || [])[0] && b.orders[0].id'));
+    lines.push(...set('orderVersion', '(b.orders || [])[0] && String(b.orders[0].version)'));
+  }
+  if (path.startsWith('/api/v1/merchant/') && is('GET', '/orders')) {
+    // The oldest active order (the one placed in "2d · Checkout").
+    lines.push(...set('orderId', '(b.items || [])[0] && b.items[0].id'));
+    lines.push(...set('orderVersion', '(b.items || [])[0] && String(b.items[0].version)'));
+  }
+  // Staff (F15): the demo driver is the one whose roles are changed and who is (de)activated.
+  if (path.startsWith('/api/v1/merchant/') && is('GET', '/staff'))
+    lines.push(
+      ...set(
+        'staffMembershipId',
+        "((b.members || []).find((m) => m.email === pm.collectionVariables.get('driverEmail')) || {}).membershipId",
+      ),
+    );
+  if (is('POST', '/staff/invites')) lines.push(...set('inviteId', 'b.id'));
+  if (is('POST', '/devices')) {
+    lines.push(...set('deviceId', 'b.device && b.device.id'));
+    lines.push(...set('pairingCode', 'b.pairingCode'));
+  }
+  if (is('POST', '/pairing-code')) lines.push(...set('pairingCode', 'b.pairingCode'));
+  if (path.startsWith('/api/v1/merchant/') && path.includes('/orders/{orderId}'))
+    lines.push(...set('orderVersion', 'b.version && String(b.version)'));
   if (is('GET', '/me/addresses'))
     lines.push(...set('savedAddressId', '(b.items || [])[0] && b.items[0].id'));
   if (is('GET', '/{restaurantId}/menu')) {
@@ -344,6 +369,39 @@ const BODIES: Record<string, unknown> = {
     floor: '3',
     door: 'th',
   },
+  // Merchant orders (F14): `version` comes from the last response (optimistic locking).
+  [`POST ${R}/orders/{orderId}/accept`]: rawJson(
+    '{\n  "prepMinutes": 15,\n  "version": {{orderVersion}}\n}',
+  ),
+  [`POST ${R}/orders/{orderId}/status`]: rawJson(
+    '{\n  "to": "preparing",\n  "version": {{orderVersion}}\n}',
+  ),
+  [`POST ${R}/orders/{orderId}/reject`]: rawJson(
+    '{\n  "reason": "too_busy",\n  "note": "Fuld ovn",\n  "version": {{orderVersion}}\n}',
+  ),
+  'POST /api/v1/orders/{orderId}/cancel': {},
+  // Staff (F15)
+  'POST /api/v1/merchant/staff/invites': {
+    email: email('invitee'),
+    firstName: 'Ida',
+    locale: 'da',
+    roles: [{ restaurantId: '{{restaurantId}}', role: 'cashier' }],
+  },
+  'PATCH /api/v1/merchant/staff/{membershipId}/roles': {
+    roles: [
+      { restaurantId: '{{restaurantId}}', role: 'driver' },
+      { restaurantId: '{{burgerRestaurantId}}', role: 'driver' },
+    ],
+  },
+  [`POST ${R}/devices`]: { name: 'Køkkenskærm 1' },
+  'POST /api/v1/auth/device/pair': { code: '{{pairingCode}}' },
+  'POST /api/v1/auth/staff/accept-invite': {
+    token: 'paste-the-token-from-the-invite-email-in-mailpit',
+    firstName: 'Ida',
+    lastName: 'Jensen',
+    password: '{{password}}',
+  },
+  'POST /api/v1/admin/orders/{orderId}/cancel': { reason: 'Customer complaint (Postman demo)' },
   'POST /api/v1/checkouts/quote': {
     groups: [{ restaurantId: '{{cartRestaurantId}}', fulfilment: 'delivery' }],
   },
@@ -438,6 +496,18 @@ const NOTES: Record<string, string> = {
   'POST /api/v1/merchant/applications':
     'Sign in as the **customer** first (an account without a merchant). Uses the unclaimed demo terminal; approve it in Admin.',
   'POST /api/v1/auth/otp/verify': 'In development the SMS code is printed in the API log.',
+  [`POST ${R}/orders/{orderId}/reject`]:
+    'Here it answers 409 `ORDER_TRANSITION_NOT_ALLOWED`: the order was accepted above. Reject a new order (place one in "2d · Checkout") to see it work.',
+  [`GET ${R}/orders`]:
+    'Real-time: connect a Socket.IO client to `{{baseUrl}}/rt` (path `/socket.io`, cookies or `auth.token`), emit `join` with `{ room: "restaurant:{{restaurantId}}" }`, refetch this list on every (re)connect.',
+  'POST /api/v1/merchant/staff/invites':
+    'The worker sends the link: the email lands in Mailpit (http://localhost:8025), an SMS is printed in the worker log. Open it in the web app, or paste the token into "Accept a staff invitation".',
+  'POST /api/v1/auth/staff/accept-invite':
+    'Paste the token from the invite email (Mailpit). With the placeholder it answers 400 `TOKEN_INVALID`. A new account needs firstName and password (and email for a phone invite); an existing account must be signed in.',
+  'POST /api/v1/auth/device/pair':
+    'Runs with cookies off (Settings → "Disable cookie jar" for this request), like a separate tablet: the owner stays signed in. On a real tablet the response sets the 90-day device session cookies.',
+  'POST /api/v1/merchant/staff/{membershipId}/deactivate':
+    'Uses the demo driver (saved from the staff list). Their sessions end now; "Reactivate" right after gives the access back.',
   'POST /api/v1/checkouts':
     'The demo customer has a verified phone. COD limit (D10): at most 2 unfinished unpaid checkouts per phone, so after two runs reset the demo data (`npm run db:seed:dev -- --reset`) or expect `COD_LIMIT_REACHED`.',
   [`POST ${Z}`]:
@@ -456,6 +526,7 @@ const IDS: Record<string, string> = {
 
 function pathVar(path: string, name: string): string {
   if (name === 'addressId') return 'savedAddressId';
+  if (name === 'membershipId') return 'staffMembershipId';
   if (name === 'lineId') return 'cartLineId';
   if (name === 'restaurantId' && path.startsWith('/api/v1/cart/')) return 'cartRestaurantId';
   if (name !== 'id') return IDS[name] ?? name;
@@ -514,6 +585,7 @@ const doc = buildOpenApiDocument() as unknown as {
 
 function folderOf(path: string, op: Operation): string {
   const tag = op.tags?.[0] ?? 'Other';
+  if (/\/staff|\/devices|\/device\//.test(path)) return '4c · Merchant · Staff';
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
   if (tag === 'Addresses') return '2b · Addresses (customer)';
   if (tag === 'Cart') return '2c · Cart (customer)';
@@ -522,6 +594,7 @@ function folderOf(path: string, op: Operation): string {
   if (tag === 'Admin') return '8 · Admin (sign in as admin)';
   if (path.includes('/menu')) return '7 · Merchant · Menu';
   if (path.includes('/delivery-zones')) return '7b · Merchant · Delivery zones';
+  if (path.includes('/orders')) return '4b · Merchant · Orders';
   if (path.includes('/uploads')) return '6 · Merchant · Uploads';
   if (path.includes('-hours')) return '5 · Merchant · Opening hours';
   if (path.startsWith('/api/v1/merchant/restaurants/')) return '4 · Merchant · Restaurant';
@@ -780,6 +853,30 @@ const CHECKOUT_ORDER = [
   'POST /api/v1/checkouts',
   'GET /api/v1/checkouts/{checkoutId}',
   'GET /api/v1/me/orders',
+  'POST /api/v1/orders/{orderId}/cancel',
+];
+/** Merchant orders: list, open, accept, cook, ready; reject last (shows the 409 for a taken order). */
+const ORDER_ORDER = [
+  `GET ${R}/orders`,
+  `GET ${R}/orders/{orderId}`,
+  `POST ${R}/orders/{orderId}/accept`,
+  `POST ${R}/orders/{orderId}/status`,
+  `POST ${R}/orders/{orderId}/reject`,
+];
+/** Staff: list, invite, resend, accept (needs the mailed token), roles, (de)activate, devices. */
+const STAFF_ORDER = [
+  `GET ${R}/staff`,
+  'POST /api/v1/merchant/staff/invites',
+  'POST /api/v1/merchant/staff/invites/{inviteId}/resend',
+  'POST /api/v1/auth/staff/accept-invite',
+  'PATCH /api/v1/merchant/staff/{membershipId}/roles',
+  'POST /api/v1/merchant/staff/{membershipId}/deactivate',
+  'POST /api/v1/merchant/staff/{membershipId}/reactivate',
+  `POST ${R}/devices`,
+  `POST ${R}/devices/{deviceId}/pairing-code`,
+  'POST /api/v1/auth/device/pair',
+  'DELETE /api/v1/merchant/staff/invites/{inviteId}',
+  `DELETE ${R}/devices/{deviceId}`,
 ];
 /** Picks an orderable item of Demo Pizzeria (and the options its required groups need). */
 const pickCartItem = {
@@ -830,6 +927,10 @@ const rank = (key: string) => {
   if (cart >= 0) return cart;
   const checkout = CHECKOUT_ORDER.indexOf(key);
   if (checkout >= 0) return checkout;
+  const order = ORDER_ORDER.indexOf(key);
+  if (order >= 0) return order;
+  const staff = STAFF_ORDER.indexOf(key);
+  if (staff >= 0) return staff;
   if (key.endsWith('/logout-all')) return 999; // signing out ends the folder
   if (key.endsWith('/logout')) return 1000;
   if (key.startsWith('DELETE')) return 500;
@@ -922,8 +1023,34 @@ for (const [folder, list] of entries) {
           'Same key and body as "Place the checkout": nothing new is created; the response carries `Idempotent-Replayed: true`.',
       },
     };
+    // A second, pickup order that the customer cancels (the first one goes on to the restaurant).
+    const placePickup = {
+      ...placeItem,
+      name: 'Place a pickup order (to cancel it next)',
+      request: {
+        ...placeItem.request,
+        body: {
+          mode: 'raw',
+          raw: JSON.stringify(
+            {
+              groups: [
+                {
+                  restaurantId: '{{cartRestaurantId}}',
+                  fulfilment: 'pickup',
+                  paymentMethod: 'pay_at_pickup',
+                },
+              ],
+            },
+            null,
+            2,
+          ),
+          options: { raw: { language: 'json' } },
+        },
+      },
+    };
     const items = pick(() => true);
     const at = items.indexOf(placeItem) + 1;
+    const cancel = sorted.find((e) => e.key === 'POST /api/v1/orders/{orderId}/cancel')!.item;
     folders.set(folder, [
       loginRequest('customer', 'customerEmail'),
       pickCartItem,
@@ -939,7 +1066,63 @@ for (const [folder, list] of entries) {
       }),
       ...items.slice(0, at),
       replay,
+      ...items.slice(at).filter((i) => i !== cancel),
+      cartRequest('Add the item again', 'POST', '/api/v1/cart/items', {
+        itemId: '{{cartItemId}}',
+        optionIds: '__OPTIONS__',
+        qty: 1,
+      }),
+      placePickup,
+      cancel,
+    ]);
+  } else if (folder.startsWith('4b ')) {
+    // Owner: the delivery order from "2d" is accepted, cooked and marked ready.
+    const status = sorted.find((e) => e.key === `POST ${R}/orders/{orderId}/status`)!
+      .item as ReturnType<typeof request>;
+    const ready = {
+      ...status,
+      name: 'Mark it ready',
+      request: {
+        ...status.request,
+        body: {
+          mode: 'raw',
+          raw: '{\n  "to": "ready",\n  "version": {{orderVersion}}\n}',
+          options: { raw: { language: 'json' } },
+        },
+      },
+    };
+    const items = pick(() => true);
+    const at = items.indexOf(status) + 1;
+    folders.set(folder, [
+      loginRequest('owner', 'ownerEmail'),
+      ...items.slice(0, at),
+      ready,
       ...items.slice(at),
+    ]);
+  } else if (folder.startsWith('4c ')) {
+    // Pairing runs without Postman's cookie jar (like a separate tablet), so the owner stays
+    // signed in for the removals that follow.
+    const pair = sorted.find((e) => e.key === 'POST /api/v1/auth/device/pair')!.item as ReturnType<
+      typeof request
+    >;
+    const tablet = {
+      ...pair,
+      event: [
+        {
+          listen: 'test',
+          script: {
+            type: 'text/javascript',
+            exec: [
+              "pm.test('kitchen screen session', () => pm.expect(pm.response.json().user.kind).to.eql('device'));",
+            ],
+          },
+        },
+      ],
+      protocolProfileBehavior: { disableCookies: true },
+    } as Item;
+    folders.set(folder, [
+      loginRequest('owner', 'ownerEmail'),
+      ...pick(() => true).map((i) => (i === pair ? tablet : i)),
     ]);
   } else if (folder.startsWith('3 ')) {
     folders.set(folder, [
@@ -998,6 +1181,12 @@ const variables: Record<string, string> = {
   checkoutExpectedTotal: '0',
   idempotencyKey: '',
   checkoutId: '',
+  orderId: '',
+  orderVersion: '1',
+  staffMembershipId: '',
+  inviteId: '',
+  deviceId: '',
+  pairingCode: '',
   challengeToken: '',
   totpCode: '',
   csrfToken: '',

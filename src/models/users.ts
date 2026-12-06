@@ -4,9 +4,12 @@ import { citext, createdAt, idColumn, updatedAt } from './columns.js';
 
 export const USER_STATUSES = ['active', 'blocked', 'deleted'] as const;
 export const LOCALES = ['da', 'en'] as const;
+/** person: a human; device: a shared kitchen screen login (F15), no personal data, no password. */
+export const USER_KINDS = ['person', 'device'] as const;
 export const ADMIN_ROLES = ['super', 'support', 'sales'] as const;
 
 export type Locale = (typeof LOCALES)[number];
+export type UserKind = (typeof USER_KINDS)[number];
 export type AdminRole = (typeof ADMIN_ROLES)[number];
 
 /**
@@ -26,6 +29,7 @@ export const users = pgTable(
     lastName: text('last_name'),
     locale: text('locale', { enum: LOCALES }).notNull().default('da'),
     status: text('status', { enum: USER_STATUSES }).notNull().default('active'),
+    kind: text('kind', { enum: USER_KINDS }).notNull().default('person'),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

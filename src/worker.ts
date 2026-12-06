@@ -30,6 +30,9 @@ import { cleanupMedia } from './services/media.service.js';
 import { clearExpiredSoldOut } from './services/menu.service.js';
 import { cleanupExpiredCarts } from './services/cart.service.js';
 import { cleanupIdempotencyKeys } from './services/idempotency.service.js';
+import { runOrderLifecycle } from './services/order.service.js';
+import { createRealtimeEmitter } from './realtime/emitter.js';
+import { LIFECYCLE_SWEEP_MS } from './config/orders.js';
 import { MENU_REVALIDATE_DEBOUNCE_MS } from './config/menu.js';
 import { MENU_REVALIDATE_EVENT } from './jobs/handlers/restaurant-events.handler.js';
 import { AUDIT_PARTITION_MONTHS_AHEAD, AUDIT_RETENTION } from './config/audit.js';
@@ -59,6 +62,8 @@ const storage = createObjectStorage(env);
 const addressProvider = createAddressProvider(env);
 
 const domainEvents = createDomainEventsQueue(queueConnection);
+// Socket events (F14): published through Redis to the API's Socket.IO servers.
+const realtime = createRealtimeEmitter(queueConnection);
 const imageQueue = createImageProcessingQueue(queueConnection);
 
 // Outbox relay: DB → BullMQ. jobId = outbox id, so a re-published event is deduplicated by BullMQ.
@@ -97,6 +102,7 @@ const domainEventsWorker = new Worker<DomainEventJob>(
       db,
       mailer,
       sms,
+      realtime,
       appPublicUrl: authConfig.appPublicUrl,
       salesInbox: env.SALES_INBOX_EMAIL,
       revalidate:
@@ -234,6 +240,21 @@ const autoResumeTimer = setInterval(() => {
     .catch((err: unknown) => logger.error({ err }, 'Auto-resume failed'));
 }, AUTO_RESUME_INTERVAL_MS);
 
+// Orders (F14): release scheduled orders, escalate at 3 min, expire at 8 min. Idempotent.
+let lifecycleRunning = false;
+const lifecycleTimer = setInterval(() => {
+  if (lifecycleRunning || stopped) return;
+  lifecycleRunning = true;
+  runOrderLifecycle(db)
+    .then((r) => {
+      if (r.released || r.escalated || r.expired) logger.info(r, 'Order lifecycle');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Order lifecycle failed'))
+    .finally(() => {
+      lifecycleRunning = false;
+    });
+}, LIFECYCLE_SWEEP_MS);
+
 logger.info('Worker started');
 
 onShutdown(async () => {
@@ -241,6 +262,7 @@ onShutdown(async () => {
   clearInterval(relayTimer);
   clearInterval(cleanupTimer);
   clearInterval(autoResumeTimer);
+  clearInterval(lifecycleTimer);
   await Promise.all([domainEventsWorker.close(), imageWorker.close()]);
   await Promise.all([domainEvents.close(), imageQueue.close()]);
   await pool.end();

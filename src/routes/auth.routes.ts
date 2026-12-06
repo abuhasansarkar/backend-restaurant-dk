@@ -1,6 +1,9 @@
 import { Router, type Request } from 'express';
 import type { AppDeps } from '../app-deps.js';
 import type { createAuthController } from '../controllers/auth.controller.js';
+import type { createStaffController } from '../controllers/staff.controller.js';
+import { PAIRING_RATE_LIMIT } from '../config/staff.js';
+import { acceptInviteBody, pairDeviceBody } from '../validators/staff.validators.js';
 import { requireAuth } from '../middlewares/authenticate.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
 import { validate } from '../middlewares/validate.js';
@@ -88,6 +91,36 @@ export function authRoutes(deps: AppDeps, controller: ReturnType<typeof createAu
     controller.verifyOtp,
   );
 
+  return router;
+}
+
+/** Public staff endpoints (F15): accepting an invite, pairing a kitchen screen. Under /auth. */
+export function staffAuthRoutes(
+  deps: AppDeps,
+  controller: ReturnType<typeof createStaffController>,
+) {
+  const router = Router();
+  router.post(
+    '/staff/accept-invite',
+    rateLimit(deps.redis, {
+      keyPrefix: 'auth:accept-invite:ip',
+      points: 10,
+      durationSeconds: 15 * MIN,
+      failOpen: false,
+    }),
+    validate({ body: acceptInviteBody }),
+    controller.acceptInvite,
+  );
+  router.post(
+    '/device/pair',
+    rateLimit(deps.redis, {
+      keyPrefix: 'auth:device-pair:ip',
+      ...PAIRING_RATE_LIMIT,
+      failOpen: false,
+    }),
+    validate({ body: pairDeviceBody }),
+    controller.pairDevice,
+  );
   return router;
 }
 

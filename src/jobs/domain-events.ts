@@ -23,19 +23,34 @@ import {
   RESTAURANT_EVENT_TYPES,
   type RestaurantEventDeps,
 } from './handlers/restaurant-events.handler.js';
+import {
+  emitRestaurantEvent,
+  handleOrderEvent,
+  LIVE_RESTAURANT_EVENTS,
+  ORDER_EVENT_TYPES,
+  type OrderEventDeps,
+} from './handlers/order-events.handler.js';
+import {
+  handleStaffEvent,
+  STAFF_EVENT_TYPES,
+  type StaffEventDeps,
+} from './handlers/staff-events.handler.js';
 import type { DomainEventJob } from './queues.js';
 
 export type DomainEventDeps = AuthEmailDeps &
   MerchantEventDeps &
   RestaurantEventDeps &
   MediaEventDeps &
-  MenuEventDeps;
+  MenuEventDeps &
+  OrderEventDeps &
+  StaffEventDeps;
 
 /** Routes each domain event to its handlers. Handlers must be idempotent (at-least-once delivery). */
 export async function handleDomainEvent(
   event: DomainEventJob,
   deps: DomainEventDeps,
 ): Promise<void> {
+  if (LIVE_RESTAURANT_EVENTS.has(event.eventType)) emitRestaurantEvent(event, deps.realtime);
   if (AUTH_EMAIL_EVENT_TYPES.has(event.eventType)) {
     await handleAuthEmailEvent(event, deps);
   } else if (MERCHANT_EVENT_TYPES.has(event.eventType)) {
@@ -46,5 +61,9 @@ export async function handleDomainEvent(
     await handleMediaEvent(event, deps);
   } else if (MENU_EVENT_TYPES.has(event.eventType)) {
     await handleMenuEvent(event, deps);
+  } else if (ORDER_EVENT_TYPES.has(event.eventType)) {
+    await handleOrderEvent(event, deps);
+  } else if (STAFF_EVENT_TYPES.has(event.eventType)) {
+    await handleStaffEvent(event, deps);
   }
 }

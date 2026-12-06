@@ -14,6 +14,7 @@ import { openingHours, restaurantCuisines } from '../models/hours.js';
 import { media, type MediaVariants } from '../models/media.js';
 import { merchants, restaurants, type StaffRole } from '../models/merchants.js';
 import { posDevices, soldTerminals } from '../models/onboarding.js';
+import { staffDevices } from '../models/staff.js';
 import { adminUsers, customers, users } from '../models/users.js';
 import { SYSTEM_ACTOR } from '../services/audit.service.js';
 import { createAccessService } from '../services/access.service.js';
@@ -109,6 +110,8 @@ async function reset(db: Db, redis: Redis) {
         email('admin'),
         email('owner'),
         email('customer'),
+        // Created by accepting the Postman staff invite (F15).
+        email('invitee'),
         ...STAFF.map((r) => email(r)),
       ]),
     );
@@ -117,6 +120,19 @@ async function reset(db: Db, redis: Redis) {
     .select({ id: merchants.id })
     .from(merchants)
     .where(inArray(merchants.cvr, [DEMO.merchantCvr, DEMO.applyCvr]));
+  // Kitchen screen logins (F15) are users of their own; collect them before their devices go.
+  const deviceUsers = demoMerchants.length
+    ? await db
+        .select({ id: staffDevices.userId })
+        .from(staffDevices)
+        .where(
+          inArray(
+            staffDevices.merchantId,
+            demoMerchants.map((m) => m.id),
+          ),
+        )
+    : [];
+  demoUsers.push(...deviceUsers);
   // Restaurant children cascade, except inside the menu (restrict FKs between menu tables).
   for (const merchant of demoMerchants) {
     const rs = await db
@@ -155,7 +171,7 @@ async function reset(db: Db, redis: Redis) {
     .delete(soldTerminals)
     .where(inArray(soldTerminals.serialNo, ['SN-DEMO-0001', 'SN-DEMO-0002']));
   // Local auth rate limits (login, TOTP, password reset): repeated Postman runs hit them quickly.
-  const keys = await redis.keys('rl:auth:*');
+  const keys = [...(await redis.keys('rl:auth:*')), ...(await redis.keys('rl:staff:*'))];
   if (keys.length) await redis.del(...keys);
   console.log('Demo data removed.');
 }

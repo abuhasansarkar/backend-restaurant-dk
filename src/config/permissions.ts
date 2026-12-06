@@ -22,7 +22,9 @@ export const MERCHANT_PERMISSIONS = [
   'order.read',
   'order.accept',
   'order.reject',
-  'order.status.write', // preparing / ready / handed over
+  'order.status.write', // preparing / ready
+  'order.handover', // ready → picked up at the counter (F14)
+  'order.cancel', // cancel an accepted order, with a reason (F14)
   'order.payment.mark_paid',
   'delivery.manage', // assign drivers, see all tasks of the restaurant
   'delivery.own', // a driver's own tasks and shifts
@@ -71,6 +73,8 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'order.accept': FLOOR,
   'order.reject': ['manager', 'cashier'],
   'order.status.write': FLOOR,
+  'order.handover': ['manager', 'cashier'],
+  'order.cancel': ['manager'],
   'order.payment.mark_paid': ['manager', 'cashier'],
   'delivery.manage': ['manager', 'cashier'],
   'delivery.own': ['driver'],

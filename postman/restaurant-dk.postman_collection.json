@@ -178,6 +178,30 @@
       "value": ""
     },
     {
+      "key": "orderId",
+      "value": ""
+    },
+    {
+      "key": "orderVersion",
+      "value": "1"
+    },
+    {
+      "key": "staffMembershipId",
+      "value": ""
+    },
+    {
+      "key": "inviteId",
+      "value": ""
+    },
+    {
+      "key": "deviceId",
+      "value": ""
+    },
+    {
+      "key": "pairingCode",
+      "value": ""
+    },
+    {
       "key": "challengeToken",
       "value": ""
     },
@@ -1928,6 +1952,8 @@
                   "if (pm.response.code < 300 && pm.response.text()) {",
                   "  const b = pm.response.json();",
                   "  { const v = b.id; if (v) pm.collectionVariables.set('checkoutId', v); }",
+                  "  { const v = (b.orders || [])[0] && b.orders[0].id; if (v) pm.collectionVariables.set('orderId', v); }",
+                  "  { const v = (b.orders || [])[0] && String(b.orders[0].version); if (v) pm.collectionVariables.set('orderVersion', v); }",
                   "}"
                 ]
               }
@@ -2028,6 +2054,116 @@
               ]
             },
             "description": "My order history, grouped by checkout (newest first)"
+          }
+        },
+        {
+          "name": "Add the item again",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  const g = (b.groups || [])[0];",
+                  "  if (g) { pm.collectionVariables.set('cartRestaurantId', g.restaurant.id); const l = g.lines[g.lines.length - 1]; if (l) pm.collectionVariables.set('cartLineId', l.id); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"itemId\": \"{{cartItemId}}\",\n  \"optionIds\": {{cartOptionIds}},\n  \"qty\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cart/items",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "cart", "items"]
+            }
+          }
+        },
+        {
+          "name": "Place a pickup order (to cancel it next)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idempotencyKey', 'pm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('checkoutId', v); }",
+                  "  { const v = (b.orders || [])[0] && b.orders[0].id; if (v) pm.collectionVariables.set('orderId', v); }",
+                  "  { const v = (b.orders || [])[0] && String(b.orders[0].version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"groups\": [\n    {\n      \"restaurantId\": \"{{cartRestaurantId}}\",\n      \"fulfilment\": \"pickup\",\n      \"paymentMethod\": \"pay_at_pickup\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/checkouts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "checkouts"]
+            },
+            "description": "Signed-in customers use their cart; guests need the `rdk_guest` cookie (phone verified by SMS code) and the `rdk_cart` cookie. Requires an `Idempotency-Key` header: a repeat with the same key and body returns the stored 201 (header `Idempotent-Replayed: true`). Every group is re-priced in one transaction; any blocking issue → 422 and nothing is placed. The purchased groups leave the cart. Limits (D10): 2 unfinished unpaid checkouts per customer/phone; first-time customers at most 1,000 kr per order. Rate limit: 10 per 10 minutes.\n\nThe demo customer has a verified phone. COD limit (D10): at most 2 unfinished unpaid checkouts per phone, so after two runs reset the demo data (`npm run db:seed:dev -- --reset`) or expect `COD_LIMIT_REACHED`."
+          }
+        },
+        {
+          "name": "Cancel my order (before the restaurant accepts it)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{orderId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{orderId}}", "cancel"]
+            },
+            "description": "The customer, or the guest whose verified phone placed it. Accepted orders cannot be cancelled here (409). Real-time: join `checkout:{checkoutId}` on the /rt socket namespace for `order.updated` events."
           }
         }
       ]
@@ -2220,13 +2356,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T13:58:02.042Z",
+                  "value": "2026-12-06T14:45:32.837Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T13:58:02.042Z",
+                  "value": "2026-12-06T14:45:32.837Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2423,13 +2559,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T13:58:02.041Z",
+                  "value": "2026-12-06T14:45:32.837Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T13:58:02.042Z",
+                  "value": "2026-12-06T14:45:32.837Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2584,6 +2720,658 @@
               "path": ["api", "v1", "merchant", "restaurants", "{{restaurantId}}", "prep-time"]
             },
             "description": "Busy mode: current preparation time (drives ETAs)\n\n**Permissions:** `restaurant.pause`"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4b · Merchant · Orders",
+      "item": [
+        {
+          "name": "Sign in as owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as owner', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Orders of the restaurant: active, scheduled or completed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].id; if (v) pm.collectionVariables.set('orderId', v); }",
+                  "  { const v = (b.items || [])[0] && String(b.items[0].version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders?",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "restaurants", "{{restaurantId}}", "orders"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "active",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-06T14:45:32.839Z",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-06T14:45:32.839Z",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "active: unfinished and released, oldest first (complete list). scheduled: waiting for their alarm time (scheduled_for − prep − 10 min). completed: finished, newest first, 50 per page. Real-time: join `restaurant:{id}` on the /rt socket namespace and refetch this list on every (re)connect.\n\n**Permissions:** `order.read`\n\nReal-time: connect a Socket.IO client to `{{baseUrl}}/rt` (path `/socket.io`, cookies or `auth.token`), emit `join` with `{ room: \"restaurant:{{restaurantId}}\" }`, refetch this list on every (re)connect."
+          }
+        },
+        {
+          "name": "One order with items, payment and status history",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}"
+              ]
+            },
+            "description": "One order with items, payment and status history\n\n**Permissions:** `order.read`"
+          }
+        },
+        {
+          "name": "Accept with a prep time (5–120 min)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prepMinutes\": 15,\n  \"version\": {{orderVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/accept",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "accept"
+              ]
+            },
+            "description": "Sets the estimated ready time (and delivery time). Scheduled orders are planned for their slot. Two devices accepting at once: one wins, the other gets 409 with the current state.\n\n**Permissions:** `order.accept`"
+          }
+        },
+        {
+          "name": "Move on: preparing, ready, picked up, or cancel",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"preparing\",\n  \"version\": {{orderVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "status"
+              ]
+            },
+            "description": "preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered come with F16.\n\n**Permissions:** `order.status.write`"
+          }
+        },
+        {
+          "name": "Mark it ready",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"ready\",\n  \"version\": {{orderVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "status"
+              ]
+            },
+            "description": "preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered come with F16.\n\n**Permissions:** `order.status.write`"
+          }
+        },
+        {
+          "name": "Reject with a reason",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.version && String(b.version); if (v) pm.collectionVariables.set('orderVersion', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"too_busy\",\n  \"note\": \"Fuld ovn\",\n  \"version\": {{orderVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/orders/{{orderId}}/reject",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "orders",
+                "{{orderId}}",
+                "reject"
+              ]
+            },
+            "description": "The unpaid payment is cancelled and the customer is told (socket event; SMS with F18).\n\n**Permissions:** `order.reject`\n\nHere it answers 409 `ORDER_TRANSITION_NOT_ALLOWED`: the order was accepted above. Reject a new order (place one in \"2d · Checkout\") to see it work."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4c · Merchant · Staff",
+      "item": [
+        {
+          "name": "Sign in as owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "console.log('Signed in as owner', b.user && b.user.email);",
+                  "// Remember the demo restaurants for the merchant requests.",
+                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
+                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
+                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
+                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
+                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
+                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
+          }
+        },
+        {
+          "name": "Staff of the restaurant: members (incl. deactivated), pending invites, kitchen screens",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = ((b.members || []).find((m) => m.email === pm.collectionVariables.get('driverEmail')) || {}).membershipId; if (v) pm.collectionVariables.set('staffMembershipId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/staff",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "restaurants", "{{restaurantId}}", "staff"]
+            },
+            "description": "Staff of the restaurant: members (incl. deactivated), pending invites, kitchen screens\n\n**Permissions:** `staff.read`"
+          }
+        },
+        {
+          "name": "Invite someone by email and/or phone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('inviteId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"invitee@demo.test\",\n  \"firstName\": \"Ida\",\n  \"locale\": \"da\",\n  \"roles\": [\n    {\n      \"restaurantId\": \"{{restaurantId}}\",\n      \"role\": \"cashier\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/staff/invites",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "staff", "invites"]
+            },
+            "description": "Managers invite only into restaurants they manage and never as manager. The link works for 72 hours; an older pending invite to the same person is withdrawn. The person accepts with POST /auth/staff/accept-invite.\n\n**Permissions:** `staff.write`\n\nThe worker sends the link: the email lands in Mailpit (http://localhost:8025), an SMS is printed in the worker log. Open it in the web app, or paste the token into \"Accept a staff invitation\"."
+          }
+        },
+        {
+          "name": "Send the link again (the old link stops working, 72 hours start again)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/staff/invites/{{inviteId}}/resend",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "staff", "invites", "{{inviteId}}", "resend"]
+            },
+            "description": "Send the link again (the old link stops working, 72 hours start again)\n\n**Permissions:** `staff.write`"
+          }
+        },
+        {
+          "name": "Accept a staff invitation (link from SMS or email)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"paste-the-token-from-the-invite-email-in-mailpit\",\n  \"firstName\": \"Ida\",\n  \"lastName\": \"Jensen\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/staff/accept-invite",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "staff", "accept-invite"]
+            },
+            "description": "If the invited email/phone already has an account, sign in first (409 SIGN_IN_REQUIRED) and send the token again. Signed in without such an account: the signed-in account joins. Otherwise a new account is created and signed in: firstName, password, and email for phone invites (400 ACCOUNT_DETAILS_REQUIRED lists what is missing).\n\nPaste the token from the invite email (Mailpit). With the placeholder it answers 400 `TOKEN_INVALID`. A new account needs firstName and password (and email for a phone invite); an existing account must be signed in."
+          }
+        },
+        {
+          "name": "Replace a member's restaurant roles",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roles\": [\n    {\n      \"restaurantId\": \"{{restaurantId}}\",\n      \"role\": \"driver\"\n    },\n    {\n      \"restaurantId\": \"{{burgerRestaurantId}}\",\n      \"role\": \"driver\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/staff/{{staffMembershipId}}/roles",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "staff", "{{staffMembershipId}}", "roles"]
+            },
+            "description": "Takes effect on the next request; open sockets are closed so they rejoin with the new rights.\n\n**Permissions:** `staff.write`"
+          }
+        },
+        {
+          "name": "Deactivate a member: access stops at once",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/staff/{{staffMembershipId}}/deactivate",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "staff", "{{staffMembershipId}}", "deactivate"]
+            },
+            "description": "Every session is revoked, the next request is refused and open sockets are closed. Roles are kept for a reactivation. (Open delivery tasks are returned with F16.)\n\n**Permissions:** `staff.write`\n\nUses the demo driver (saved from the staff list). Their sessions end now; \"Reactivate\" right after gives the access back."
+          }
+        },
+        {
+          "name": "Reactivate a member with their previous roles",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/staff/{{staffMembershipId}}/reactivate",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "staff", "{{staffMembershipId}}", "reactivate"]
+            },
+            "description": "Reactivate a member with their previous roles\n\n**Permissions:** `staff.write`"
+          }
+        },
+        {
+          "name": "Create a kitchen screen login (role kitchen in this restaurant)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.device && b.device.id; if (v) pm.collectionVariables.set('deviceId', v); }",
+                  "  { const v = b.pairingCode; if (v) pm.collectionVariables.set('pairingCode', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Køkkenskærm 1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/devices",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "restaurants", "{{restaurantId}}", "devices"]
+            },
+            "description": "Type the code on the tablet (POST /auth/device/pair). The device then stays signed in (90 days after its last use) until removed.\n\n**Permissions:** `staff.write`"
+          }
+        },
+        {
+          "name": "New pairing code (new or replaced tablet; the current one is signed out)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.pairingCode; if (v) pm.collectionVariables.set('pairingCode', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/devices/{{deviceId}}/pairing-code",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "devices",
+                "{{deviceId}}",
+                "pairing-code"
+              ]
+            },
+            "description": "New pairing code (new or replaced tablet; the current one is signed out)\n\n**Permissions:** `staff.write`"
+          }
+        },
+        {
+          "name": "Pair a kitchen screen with its one-time code",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{pairingCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/device/pair",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "device", "pair"]
+            },
+            "description": "Pair a kitchen screen with its one-time code\n\nRuns with cookies off (Settings → \"Disable cookie jar\" for this request), like a separate tablet: the owner stays signed in. On a real tablet the response sets the 90-day device session cookies."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('kitchen screen session', () => pm.expect(pm.response.json().user.kind).to.eql('device'));"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          }
+        },
+        {
+          "name": "Withdraw an invitation",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/staff/invites/{{inviteId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "staff", "invites", "{{inviteId}}"]
+            },
+            "description": "Withdraw an invitation\n\n**Permissions:** `staff.write`"
+          }
+        },
+        {
+          "name": "Remove a kitchen screen: its login stops at once",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/devices/{{deviceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "devices",
+                "{{deviceId}}"
+              ]
+            },
+            "description": "Remove a kitchen screen: its login stops at once\n\n**Permissions:** `staff.write`"
           }
         }
       ]
@@ -4077,6 +4865,28 @@
           }
         },
         {
+          "name": "Cancel any unfinished order (support, audited)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Customer complaint (Postman demo)\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/orders/{{orderId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "orders", "{{orderId}}", "cancel"]
+            },
+            "description": "Cancel any unfinished order (support, audited)"
+          }
+        },
+        {
           "name": "Search the audit log (newest first)",
           "request": {
             "method": "GET",
@@ -4088,13 +4898,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T13:58:02.043Z",
+                  "value": "2026-12-06T14:45:32.839Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T13:58:02.043Z",
+                  "value": "2026-12-06T14:45:32.839Z",
                   "disabled": true,
                   "description": "optional"
                 },

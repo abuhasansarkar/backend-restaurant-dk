@@ -160,10 +160,22 @@ export const restaurantOrders = pgTable(
     prepMinutes: integer('prep_minutes').notNull(),
     etaMin: integer('eta_min'),
     etaMax: integer('eta_max'),
+    /**
+     * When the order became active for the restaurant: placement for ASAP orders, the alarm time
+     * (scheduled_for − prep − 10 min) for scheduled ones. Escalation and expiry count from here.
+     */
+    releasedAt: timestamp('released_at', { withTimezone: true }),
+    escalatedAt: timestamp('escalated_at', { withTimezone: true }),
     acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    estimatedReadyAt: timestamp('estimated_ready_at', { withTimezone: true }),
+    estimatedDeliveryAt: timestamp('estimated_delivery_at', { withTimezone: true }),
     readyAt: timestamp('ready_at', { withTimezone: true }),
     completedAt: timestamp('completed_at', { withTimezone: true }),
     cancelReason: text('cancel_reason'),
+    /** Free text from staff or admin; never sent to the customer. */
+    cancelNote: text('cancel_note'),
+    /** When a final state was reached. */
+    closedAt: timestamp('closed_at', { withTimezone: true }),
     /** Optimistic lock for status changes (F14). */
     version: integer('version').notNull().default(1),
     createdAt: createdAt(),
@@ -178,6 +190,13 @@ export const restaurantOrders = pgTable(
     ),
     index('restaurant_orders_checkout_idx').on(t.checkoutId),
     index('restaurant_orders_customer_idx').on(t.customerId),
+    // The lifecycle sweep: unaccepted orders, and scheduled orders waiting for release.
+    index('restaurant_orders_placed_released_idx')
+      .on(t.releasedAt)
+      .where(sql`${t.status} = 'placed'`),
+    index('restaurant_orders_unreleased_idx')
+      .on(t.scheduledFor)
+      .where(sql`${t.releasedAt} is null`),
     check('restaurant_orders_no_commission', sql`${t.marketplaceCommissionOre} = 0`),
     check(
       'restaurant_orders_total',

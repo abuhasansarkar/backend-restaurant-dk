@@ -137,6 +137,23 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Orders store snapshots: item, variant and option names, prices, allergens, the restaurant's name and CVR, the contact and the address. `marketplace_commission_ore` is always 0, enforced by a database CHECK. VAT is included per rate, rounded half-up per line; delivery is VAT'd at 25 %.
 - Events: `order.placed` (per order) and `checkout.placed` go through the outbox; F14 and F18 consume them.
 
+## Order lifecycle & real-time (F14)
+
+- Merchant: `GET /api/v1/merchant/restaurants/:restaurantId/orders?status=active|scheduled|completed`, `GET …/orders/:orderId` (with history), `POST …/orders/:orderId/accept` (`prepMinutes` 5–120), `POST …/reject` (reason), `POST …/status` (`preparing`, `ready`, `picked_up`, `cancelled_by_restaurant` with a reason). Every write sends the order's `version`; a stale one gets 409 `ORDER_STATE_CONFLICT` with the current state. `Idempotency-Key` is optional.
+- Customer or guest: `POST /api/v1/orders/:orderId/cancel` until the restaurant accepts. Admin: `POST /api/v1/admin/orders/:orderId/cancel` (audited).
+- Permissions: kitchen accepts and cooks; picking up needs `order.handover` (manager, cashier); cancelling an accepted order needs `order.cancel` (manager, owner).
+- The worker sweeps every 15 s: scheduled orders appear at `scheduled_for − prep − 10 min`, unaccepted orders are escalated after 3 min (SMS to owner and managers) and expire after 8 min. Settings in `src/config/orders.ts`.
+- Real-time: Socket.IO namespace `/rt`, path `/socket.io`, authenticated by the session cookie (or `auth.token`; guests by `rdk_guest`). `emit('join', { room: 'restaurant:{id}' | 'checkout:{id}' }, ack)`. Events: `order.placed`, `order.updated`, `order.escalated`, `restaurant.paused`, … each with `version`. Refetch over REST on every (re)connect.
+
+## Staff (F15)
+
+- Invites: `POST /api/v1/merchant/staff/invites` (`email` and/or `phone`, `roles[]`), `POST …/invites/:inviteId/resend`, `DELETE …/invites/:inviteId`. The worker sends the link by SMS and/or email; it works for 72 hours. Rate limit: 20 per merchant per hour.
+- Accepting: `POST /api/v1/auth/staff/accept-invite` (`token`). An existing account must be signed in (409 `SIGN_IN_REQUIRED`). Otherwise a new account is created from `firstName`, `password` (and `email` for phone invites) and signed in.
+- `GET /api/v1/merchant/restaurants/:restaurantId/staff`: members (including deactivated ones), pending invites and kitchen screens. `PATCH /merchant/staff/:membershipId/roles`, `POST …/deactivate`, `POST …/reactivate`.
+- Managers invite and manage only cashiers, kitchen staff and drivers of their own restaurants. Only owners grant `manager`. Nobody deactivates themselves, and the last owner stays.
+- Deactivation keeps the roles and revokes every session. The next request is refused, and the worker closes the person's sockets (room `user:{id}`).
+- Kitchen screens: `POST /merchant/restaurants/:restaurantId/devices` (`name`) returns a one-time pairing code (8 characters, 10 minutes). The tablet calls `POST /api/v1/auth/device/pair` (`code`) and stays signed in, 90 days after its last use. `POST …/devices/:deviceId/pairing-code` issues a new code; `DELETE …/devices/:deviceId` removes the screen. Device accounts (`user.kind = device`) have no personal data and only the kitchen role.
+
 ## Structure (MVC)
 
 ```
@@ -186,4 +203,6 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F11 Discovery                               | ✅ done |
 | F12 Cart                                    | ✅ done |
 | F13 Checkout                                | ✅ done |
-| F14 Order lifecycle & real-time             | next    |
+| F14 Order lifecycle & real-time             | ✅ done |
+| F15 Staff management                        | ✅ done |
+| F16 Delivery operations                     | next    |

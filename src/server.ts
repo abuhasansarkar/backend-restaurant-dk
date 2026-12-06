@@ -14,6 +14,9 @@ import {
   createSmsProvider,
 } from './config/providers.js';
 import { createRedis } from './config/redis.js';
+import { attachRealtime } from './realtime/socket.js';
+import { createAccessService } from './services/access.service.js';
+import { createTokenService } from './services/token.service.js';
 import { onShutdown } from './utils/shutdown.js';
 
 const env = loadEnv();
@@ -21,8 +24,9 @@ const pool = createPool(env.DATABASE_URL, env.DATABASE_POOL_MAX);
 const db = createDb(pool);
 const redis = createRedis(env.REDIS_URL, 'restaurant-dk-api');
 
+const config = appConfigFromEnv(env);
 const app = createApp({
-  config: appConfigFromEnv(env),
+  config,
   pool,
   db,
   redis,
@@ -36,11 +40,21 @@ const server = createServer(app);
 server.keepAliveTimeout = 65_000; // longer than typical load balancer idle timeout
 server.headersTimeout = 66_000;
 
+// Real-time order updates (F14): Socket.IO on /socket.io, namespace /rt.
+const io = attachRealtime(server, {
+  db,
+  redis,
+  tokens: createTokenService(config.auth.accessTokenSecret),
+  access: createAccessService({ db, redis }),
+  origins: config.corsOrigins,
+});
+
 server.listen(env.PORT, () => {
   logger.info({ port: env.PORT, env: env.NODE_ENV }, 'API listening');
 });
 
 onShutdown(async () => {
+  await io.close();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await pool.end();
   await redis.quit();

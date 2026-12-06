@@ -85,6 +85,20 @@
       "when": 1796561497586,
       "tag": "0011_checkout",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796562352034,
+      "tag": "0012_order_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796563790422,
+      "tag": "0013_staff",
+      "breakpoints": true
     }
   ]
 }

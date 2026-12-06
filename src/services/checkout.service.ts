@@ -26,10 +26,6 @@ import {
   restaurantOrders,
   type Checkout,
   type OrderAddress,
-  type OrderItem,
-  type OrderItemModifier,
-  type Payment,
-  type RestaurantOrder,
   type VatLine,
 } from '../models/orders.js';
 import { appSettings } from '../models/platform.js';
@@ -46,6 +42,7 @@ import type {
 } from '../validators/checkout.validators.js';
 import { CartErrors, maxRestaurantsPerCheckout } from './cart.service.js';
 import { IdempotencyErrors } from './idempotency.service.js';
+import { loadOrderParts, orderEventPayload, type OrderWithParts } from './order-read.js';
 import { enqueueEvent } from './outbox.service.js';
 import {
   INFORMATIONAL_ISSUES,
@@ -64,6 +61,12 @@ import {
 export const ORDER_EVENTS = {
   placed: 'order.placed',
   checkoutPlaced: 'checkout.placed',
+  /** Any status change (F14). */
+  updated: 'order.updated',
+  /** Not accepted after 3 minutes: SMS to owner and managers (F14). */
+  escalated: 'order.escalated',
+  /** A scheduled order became active for the restaurant (alarm, F14). */
+  released: 'order.released',
 } as const;
 
 /** Who is checking out: a signed-in customer, or a guest with a verified phone (OTP). */
@@ -155,12 +158,7 @@ export interface CheckoutQuote {
 /** A placed checkout with everything needed for the receipt. */
 export interface CheckoutDetail {
   checkout: Checkout;
-  orders: {
-    order: RestaurantOrder;
-    slug: string | null;
-    payment: Payment | null;
-    items: { item: OrderItem; modifiers: OrderItemModifier[] }[];
-  }[];
+  orders: OrderWithParts[];
 }
 
 /** Retries once on a serialisation failure or deadlock (F13 §9); a second one becomes 503. */
@@ -188,40 +186,10 @@ export async function loadCheckoutDetails(db: DbOrTx, rows: Checkout[]): Promise
       ),
     )
     .orderBy(asc(restaurantOrders.createdAt), asc(restaurantOrders.id));
-  const orderIds = orders.map((o) => o.order.id);
-  const [pays, items] = orderIds.length
-    ? await Promise.all([
-        db.select().from(payments).where(inArray(payments.restaurantOrderId, orderIds)),
-        db
-          .select()
-          .from(orderItems)
-          .where(inArray(orderItems.restaurantOrderId, orderIds))
-          .orderBy(asc(orderItems.sort)),
-      ])
-    : [[], []];
-  const mods = items.length
-    ? await db
-        .select()
-        .from(orderItemModifiers)
-        .where(
-          inArray(
-            orderItemModifiers.orderItemId,
-            items.map((i) => i.id),
-          ),
-        )
-    : [];
+  const parts = await loadOrderParts(db, orders);
   return rows.map((checkout) => ({
     checkout,
-    orders: orders
-      .filter((o) => o.order.checkoutId === checkout.id)
-      .map(({ order, slug }) => ({
-        order,
-        slug,
-        payment: pays.find((p) => p.restaurantOrderId === order.id) ?? null,
-        items: items
-          .filter((i) => i.restaurantOrderId === order.id)
-          .map((item) => ({ item, modifiers: mods.filter((m) => m.orderItemId === item.id) })),
-      })),
+    orders: parts.filter((o) => o.order.checkoutId === checkout.id),
   }));
 }
 
@@ -573,6 +541,8 @@ export function createCheckoutService({ db }: { db: Db }) {
                 totalOre: g.totalOre,
                 vatBreakdown: quoted.vat,
                 prepMinutes: r.currentPrepMinutes,
+                // ASAP orders are active at once; scheduled ones are released by F14.
+                releasedAt: request.scheduledFor ? null : now,
                 etaMin: g.etaMin,
                 etaMax: g.etaMax,
                 createdAt: now,
@@ -643,15 +613,7 @@ export function createCheckoutService({ db }: { db: Db }) {
               aggregate: 'restaurant_order',
               aggregateId: order!.id,
               eventType: ORDER_EVENTS.placed,
-              payload: {
-                orderId: order!.id,
-                checkoutId: checkout!.id,
-                restaurantId: r.id,
-                orderNumber,
-                fulfilment: request.fulfilment,
-                scheduledFor: request.scheduledFor?.toISOString() ?? null,
-                totalOre: g.totalOre,
-              },
+              payload: orderEventPayload(order!, null),
             });
           }
           await enqueueEvent(tx, {
