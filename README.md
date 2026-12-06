@@ -128,6 +128,15 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Prices are computed on every read from the live menu by `pricing.service.ts` (shared with checkout). Each restaurant group has `issues[]` (closed, paused, out of zone, below minimum order, item unavailable, invalid options, slot, price changed) and `orderable`.
 - Carts expire after 7 days without a change; the worker deletes them.
 
+## Checkout (F13)
+
+- `POST /api/v1/checkouts/quote` returns totals, VAT and issues for the chosen cart groups without writing anything. `POST /checkouts` places them: one checkout, one independent order per restaurant (number `{prefix}-{n}`, e.g. `DP-1001`), and one payment record each (`pay_on_delivery` or `pay_at_pickup`, `unpaid`). `GET /checkouts/:id` returns the receipt; `GET /me/orders` returns the history grouped by checkout.
+- All or nothing: every group is re-priced from the live menu in one transaction. Any blocking issue answers 422 `CHECKOUT_INVALID` with the issues per restaurant, and nothing is placed. If `expectedTotalOre` differs from the server's total, the answer is 409 `PRICE_CHANGED`. The purchased groups leave the cart.
+- `POST /checkouts` needs an `Idempotency-Key` header. A repeat with the same body returns the stored 201 (`Idempotent-Replayed: true`); a different body with the same key gets 422; a repeat while the first request runs gets 409. Failed attempts are not stored.
+- Who can order: signed-in customers with a verified phone, or guests with a phone verified by SMS code (`rdk_guest` cookie), the cart cookie and a name. COD limits (D10): 2 unfinished unpaid checkouts per phone (`checkout.cod_max_open_checkouts`), and first-time customers at most 1,000 kr per order (`checkout.first_order_max_ore`). Blocked accounts and phones (`blocked_phones`) are refused. Rate limit: 10 attempts per 10 minutes.
+- Orders store snapshots: item, variant and option names, prices, allergens, the restaurant's name and CVR, the contact and the address. `marketplace_commission_ore` is always 0, enforced by a database CHECK. VAT is included per rate, rounded half-up per line; delivery is VAT'd at 25 %.
+- Events: `order.placed` (per order) and `checkout.placed` go through the outbox; F14 and F18 consume them.
+
 ## Structure (MVC)
 
 ```
@@ -176,4 +185,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F10 Delivery zones                          | ✅ done |
 | F11 Discovery                               | ✅ done |
 | F12 Cart                                    | ✅ done |
-| F13 Checkout                                | next    |
+| F13 Checkout                                | ✅ done |
+| F14 Order lifecycle & real-time             | next    |

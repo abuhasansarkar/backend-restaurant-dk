@@ -11,6 +11,7 @@ import './paths/address.docs.js';
 import './paths/zone.docs.js';
 import './paths/discovery.docs.js';
 import './paths/cart.docs.js';
+import './paths/checkout.docs.js';
 import './paths/admin.docs.js';
 
 let cached: ReturnType<OpenApiGeneratorV31['generateDocument']> | undefined;

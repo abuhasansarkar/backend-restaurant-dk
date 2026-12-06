@@ -30,6 +30,11 @@ import { createMenuService } from '../services/menu.service.js';
 import { createZoneService } from '../services/zone.service.js';
 import { createCartService } from '../services/cart.service.js';
 import { cartRoutes } from './cart.routes.js';
+import { checkoutRoutes } from './checkout.routes.js';
+import { createCheckoutController } from '../controllers/checkout.controller.js';
+import { createCheckoutService } from '../services/checkout.service.js';
+import { createIdempotencyService } from '../services/idempotency.service.js';
+import { CHECKOUT_RATE_LIMIT } from '../config/checkout.js';
 import { createDiscoveryService } from '../services/discovery.service.js';
 import { createOnboardingService } from '../services/onboarding.service.js';
 import { createOtpService } from '../services/otp.service.js';
@@ -142,6 +147,21 @@ export function apiRoutes(deps: AppDeps): Router {
     config: config.auth,
     publicUrl,
   });
+  const checkoutController = createCheckoutController({
+    checkouts: createCheckoutService({ db: deps.db }),
+    idempotency: createIdempotencyService({ db: deps.db }),
+  });
+  // F13 §8: 10 attempts per 10 minutes per customer / verified phone / IP.
+  const checkoutLimit = rateLimit(deps.redis, {
+    keyPrefix: 'checkout:place',
+    ...CHECKOUT_RATE_LIMIT,
+    key: (req) =>
+      req.auth
+        ? `u:${req.auth.userId}`
+        : req.guest
+          ? `p:${req.guest.phone}`
+          : (req.ip ?? 'unknown'),
+  });
   const addressController = createAddressController({
     addresses: addressService,
     saved: createCustomerAddressService({ db: deps.db, addresses: addressService }),
@@ -180,6 +200,7 @@ export function apiRoutes(deps: AppDeps): Router {
   router.use('/me/addresses', savedAddressRoutes(addressController));
   router.use(addressRoutes(addressController, deps.redis));
   router.use('/cart', cartRoutes(cartController));
+  router.use(checkoutRoutes(checkoutController, checkoutLimit));
   router.use(
     '/merchant',
     merchantRoutes(access, {

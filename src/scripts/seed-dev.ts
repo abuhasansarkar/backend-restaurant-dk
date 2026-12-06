@@ -125,6 +125,11 @@ async function reset(db: Db, redis: Redis) {
       .where(eq(restaurants.merchantId, merchant.id));
     for (const r of rs) {
       // r.id is a uuid read from the database, never user input.
+      // Orders keep restaurants (restrict FK): demo checkouts go first (their orders cascade).
+      await db.execute(
+        sql.raw(`delete from checkouts where id in
+           (select checkout_id from restaurant_orders where restaurant_id = '${r.id}');`),
+      );
       await db.execute(
         sql.raw(`delete from menu_item_allergens where restaurant_id = '${r.id}';
          delete from menu_item_modifier_groups where restaurant_id = '${r.id}';
@@ -213,6 +218,11 @@ async function main() {
 
     // Customer.
     const customer = await newUser('customer', 'Kunde');
+    // A verified phone, so the customer can check out (F13).
+    await db
+      .update(users)
+      .set({ phoneE164: DEMO.customerPhone, phoneVerifiedAt: new Date() })
+      .where(eq(users.id, customer.id));
     await db.insert(customers).values({ userId: customer.id });
 
     // Verified merchant with a verified POS terminal.
@@ -363,7 +373,7 @@ Demo data created. Password for every account: ${DEMO.password}
   admin (super, TOTP)   ${email('admin')}
   owner                 ${email('owner')}
   manager / cashier / kitchen / driver   ${STAFF.map((r) => email(r)).join(', ')}
-  customer              ${email('customer')}   saved address: ${home}
+  customer              ${email('customer')}   phone ${DEMO.customerPhone} (verified)   saved address: ${home}
 
   Demo Pizzeria (live)  ${pizzeria.id}   public slug: demo-pizzeria
                         delivery zones: 3 km (29 kr, min. 100 kr) and 6 km (49 kr, min. 200 kr)

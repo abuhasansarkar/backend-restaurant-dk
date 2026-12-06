@@ -146,6 +146,11 @@ function saveIds(method: string, path: string): string[] {
       "if (g) { pm.collectionVariables.set('cartRestaurantId', g.restaurant.id); const l = g.lines[g.lines.length - 1]; if (l) pm.collectionVariables.set('cartLineId', l.id); }",
     );
   }
+  if (is('POST', '/checkouts/quote'))
+    lines.push(
+      ...set('checkoutExpectedTotal', '(b.groups || [])[0] && String(b.groups[0].totalOre)'),
+    );
+  if (is('POST', '/api/v1/checkouts')) lines.push(...set('checkoutId', 'b.id'));
   if (is('GET', '/me/addresses'))
     lines.push(...set('savedAddressId', '(b.items || [])[0] && b.items[0].id'));
   if (is('GET', '/{restaurantId}/menu')) {
@@ -339,6 +344,27 @@ const BODIES: Record<string, unknown> = {
     floor: '3',
     door: 'th',
   },
+  'POST /api/v1/checkouts/quote': {
+    groups: [{ restaurantId: '{{cartRestaurantId}}', fulfilment: 'delivery' }],
+  },
+  // expectedTotalOre comes from the quote: a different server total answers 409 PRICE_CHANGED.
+  'POST /api/v1/checkouts': rawJson(
+    JSON.stringify(
+      {
+        groups: [
+          {
+            restaurantId: '{{cartRestaurantId}}',
+            fulfilment: 'delivery',
+            paymentMethod: 'pay_on_delivery',
+            note: 'Ring venligst på',
+            expectedTotalOre: '__TOTAL__',
+          },
+        ],
+      },
+      null,
+      2,
+    ).replace('"__TOTAL__"', '{{checkoutExpectedTotal}}'),
+  ),
   [`POST ${Z}`]: {
     kind: 'polygon',
     name: 'Frederiksberg',
@@ -390,6 +416,15 @@ const PRE: Record<string, string[]> = {
   [`PUT ${M}/categories/order`]: reverseInto('categoryIds', 'categoryOrder'),
   [`PUT ${M}/categories/{categoryId}/items/order`]: reverseInto('itemIds', 'itemOrder'),
   'POST /api/v1/auth/admin/totp/verify': TOTP_PRE,
+  // A new key per attempt; "Repeat the same request" below reuses it (stored response).
+  'POST /api/v1/checkouts': [
+    "pm.collectionVariables.set('idempotencyKey', 'pm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));",
+  ],
+};
+
+/** Extra request headers per endpoint. */
+const HEADERS: Record<string, { key: string; value: string }[]> = {
+  'POST /api/v1/checkouts': [{ key: 'Idempotency-Key', value: '{{idempotencyKey}}' }],
 };
 
 /** Extra notes shown in Postman's request docs. */
@@ -403,6 +438,8 @@ const NOTES: Record<string, string> = {
   'POST /api/v1/merchant/applications':
     'Sign in as the **customer** first (an account without a merchant). Uses the unclaimed demo terminal; approve it in Admin.',
   'POST /api/v1/auth/otp/verify': 'In development the SMS code is printed in the API log.',
+  'POST /api/v1/checkouts':
+    'The demo customer has a verified phone. COD limit (D10): at most 2 unfinished unpaid checkouts per phone, so after two runs reset the demo data (`npm run db:seed:dev -- --reset`) or expect `COD_LIMIT_REACHED`.',
   [`POST ${Z}`]:
     'Radius zones: `{ "kind": "radius", "radiusM": 3000, ... }` around the restaurant pin. Polygons: GeoJSON `[lng, lat]`, e.g. drawn on geojson.io. Overlaps: the lowest `priority` wins.',
   [`POST ${Z}/test-point`]:
@@ -480,6 +517,7 @@ function folderOf(path: string, op: Operation): string {
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
   if (tag === 'Addresses') return '2b · Addresses (customer)';
   if (tag === 'Cart') return '2c · Cart (customer)';
+  if (tag === 'Checkout') return '2d · Checkout (customer)';
   if (tag === 'Auth' || tag === 'Me') return '1 · Auth';
   if (tag === 'Admin') return '8 · Admin (sign in as admin)';
   if (path.includes('/menu')) return '7 · Merchant · Menu';
@@ -508,7 +546,7 @@ function request(method: string, path: string, op: Operation) {
       };
     });
   const content = op.requestBody?.content ?? {};
-  const header: { key: string; value: string }[] = [];
+  const header: { key: string; value: string }[] = [...(HEADERS[key] ?? [])];
   let body: Json | undefined;
   const given = BODIES[key];
   if (typeof given === 'string' || (!content['application/json'] && content['text/csv'])) {
@@ -736,6 +774,13 @@ const CART_ORDER = [
   'DELETE /api/v1/cart/items/{lineId}',
   'DELETE /api/v1/cart/restaurants/{restaurantId}',
 ];
+/** Checkout: quote, place, the stored replay, then reading it back. */
+const CHECKOUT_ORDER = [
+  'POST /api/v1/checkouts/quote',
+  'POST /api/v1/checkouts',
+  'GET /api/v1/checkouts/{checkoutId}',
+  'GET /api/v1/me/orders',
+];
 /** Picks an orderable item of Demo Pizzeria (and the options its required groups need). */
 const pickCartItem = {
   name: 'Pick an item from the Demo Pizzeria menu',
@@ -783,6 +828,8 @@ const rank = (key: string) => {
   if (zone >= 0) return zone;
   const cart = CART_ORDER.indexOf(key);
   if (cart >= 0) return cart;
+  const checkout = CHECKOUT_ORDER.indexOf(key);
+  if (checkout >= 0) return checkout;
   if (key.endsWith('/logout-all')) return 999; // signing out ends the folder
   if (key.endsWith('/logout')) return 1000;
   if (key.startsWith('DELETE')) return 500;
@@ -831,6 +878,67 @@ for (const [folder, list] of entries) {
       pickCartItem,
       ...items.slice(0, at),
       secondLine,
+      ...items.slice(at),
+    ]);
+  } else if (folder.startsWith('2d ')) {
+    // Fill the cart (5 × an item, delivery to the demo address), quote, place, replay, read back.
+    const cartRequest = (name: string, method: string, path: string, body: object) => ({
+      name,
+      event: [{ listen: 'test', script: { type: 'text/javascript', exec: saveIds(method, path) } }],
+      request: {
+        method,
+        header: [],
+        body: {
+          mode: 'raw',
+          raw: JSON.stringify(body, null, 2).replace('"__OPTIONS__"', '{{cartOptionIds}}'),
+          options: { raw: { language: 'json' } },
+        },
+        url: {
+          raw: `{{baseUrl}}${path}`,
+          host: ['{{baseUrl}}'],
+          path: path.split('/').filter(Boolean),
+        },
+      },
+    });
+    const placeItem = sorted.find((e) => e.key === 'POST /api/v1/checkouts')!.item as ReturnType<
+      typeof request
+    >;
+    const replay = {
+      name: 'Repeat the same request (same Idempotency-Key → the stored 201)',
+      event: [
+        {
+          listen: 'test',
+          script: {
+            type: 'text/javascript',
+            exec: [
+              "pm.test('same checkout', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('checkoutId')));",
+            ],
+          },
+        },
+      ],
+      request: {
+        ...placeItem.request,
+        description:
+          'Same key and body as "Place the checkout": nothing new is created; the response carries `Idempotent-Replayed: true`.',
+      },
+    };
+    const items = pick(() => true);
+    const at = items.indexOf(placeItem) + 1;
+    folders.set(folder, [
+      loginRequest('customer', 'customerEmail'),
+      pickCartItem,
+      cartRequest('Fill the cart (5 × the item)', 'POST', '/api/v1/cart/items', {
+        itemId: '{{cartItemId}}',
+        optionIds: '__OPTIONS__',
+        qty: 5,
+      }),
+      cartRequest('Deliver to Vesterbrogade 10', 'PUT', '/api/v1/cart/address', {
+        providerId: '0000a0de-0000-4000-8000-000000000002',
+        floor: '3',
+        door: 'th',
+      }),
+      ...items.slice(0, at),
+      replay,
       ...items.slice(at),
     ]);
   } else if (folder.startsWith('3 ')) {
@@ -887,6 +995,9 @@ const variables: Record<string, string> = {
   cartOptionIds: '[]',
   cartLineId: '',
   cartRestaurantId: '',
+  checkoutExpectedTotal: '0',
+  idempotencyKey: '',
+  checkoutId: '',
   challengeToken: '',
   totpCode: '',
   csrfToken: '',

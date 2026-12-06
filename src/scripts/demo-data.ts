@@ -5,4 +5,6 @@ export const DEMO = {
   domain: 'demo.test',
   merchantCvr: '12345674',
   applyCvr: '20000007',
+  /** Verified on the demo customer, so the Postman checkout works without an SMS. */
+  customerPhone: '+4520202020',
 } as const;

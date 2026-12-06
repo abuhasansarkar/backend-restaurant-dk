@@ -1,0 +1,726 @@
+import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import type { Db } from '../config/db.js';
+import {
+  COD_MAX_OPEN_CHECKOUTS,
+  COD_MAX_OPEN_SETTING,
+  DELIVERY_FEE_VAT_BP,
+  FIRST_ORDER_MAX_ORE,
+  FIRST_ORDER_MAX_SETTING,
+  MY_ORDERS_PAGE_SIZE,
+  ORDER_NUMBER_START,
+} from '../config/checkout.js';
+import { customerAddresses } from '../models/addresses.js';
+import { cartItems, cartRestaurantPrefs, carts, type Cart } from '../models/cart.js';
+import type { GeoPoint } from '../models/columns.js';
+import { menuItemAllergens } from '../models/menu.js';
+import { merchants, restaurants } from '../models/merchants.js';
+import {
+  blockedPhones,
+  checkouts,
+  OPEN_ORDER_STATUSES,
+  orderItemModifiers,
+  orderItems,
+  orderStatusHistory,
+  payments,
+  restaurantOrderCounters,
+  restaurantOrders,
+  type Checkout,
+  type OrderAddress,
+  type OrderItem,
+  type OrderItemModifier,
+  type Payment,
+  type RestaurantOrder,
+  type VatLine,
+} from '../models/orders.js';
+import { appSettings } from '../models/platform.js';
+import { customers, users } from '../models/users.js';
+import type { DbOrTx } from '../repositories/users.repository.js';
+import { sha256 } from '../utils/crypto.js';
+import { AppError, Errors, getPgCodeAndConstraint, getPgErrorCode } from '../utils/errors.js';
+import { formatOrderNumber, orderPrefix } from '../utils/order-number.js';
+import { vatBreakdown } from '../utils/vat.js';
+import type {
+  CheckoutQuoteBody,
+  MyOrdersQuery,
+  PlaceCheckoutBody,
+} from '../validators/checkout.validators.js';
+import { CartErrors, maxRestaurantsPerCheckout } from './cart.service.js';
+import { IdempotencyErrors } from './idempotency.service.js';
+import { enqueueEvent } from './outbox.service.js';
+import {
+  INFORMATIONAL_ISSUES,
+  priceCart,
+  type CartIssue,
+  type PricedGroup,
+  type PricingPrefs,
+} from './pricing.service.js';
+
+/*
+ * Checkout (F13): one parent checkout, one independent order per restaurant, each with its own
+ * payment record. All-or-nothing: every group is re-priced from the live menu inside one
+ * transaction; any blocking issue rolls everything back.
+ */
+
+export const ORDER_EVENTS = {
+  placed: 'order.placed',
+  checkoutPlaced: 'checkout.placed',
+} as const;
+
+/** Who is checking out: a signed-in customer, or a guest with a verified phone (OTP). */
+export type CheckoutActor =
+  | { kind: 'customer'; userId: string }
+  | { kind: 'guest'; phone: string; cartToken: string | undefined };
+
+export interface CheckoutIssue extends Omit<CartIssue, 'code'> {
+  code: CartIssue['code'] | 'NOT_IN_CART';
+}
+
+export interface GroupIssues {
+  restaurantId: string;
+  issues: CheckoutIssue[];
+}
+
+export const CheckoutErrors = {
+  invalid: (groups: GroupIssues[]) =>
+    new AppError('CHECKOUT_INVALID', 422, 'Some orders cannot be placed; nothing was ordered', {
+      groups: groups.map((g) => ({
+        restaurantId: g.restaurantId,
+        issues: g.issues.map((i) => ({
+          ...i,
+          ...(i.nextOpenAt !== undefined
+            ? { nextOpenAt: i.nextOpenAt?.toISOString() ?? null }
+            : {}),
+        })),
+      })),
+    }),
+  priceChanged: (
+    groups: { restaurantId: string; expectedTotalOre: number | null; totalOre: number }[],
+  ) =>
+    new AppError('PRICE_CHANGED', 409, 'Prices have changed; confirm the new totals', { groups }),
+  phoneNotVerified: () =>
+    new AppError('PHONE_NOT_VERIFIED', 403, 'Verify your phone number with an SMS code first'),
+  blocked: () => new AppError('CUSTOMER_BLOCKED', 403, 'Ordering is not possible for this account'),
+  codLimit: (reason: 'MAX_OPEN_ORDERS' | 'FIRST_ORDER_MAX', details: Record<string, unknown>) =>
+    new AppError(
+      'COD_LIMIT_REACHED',
+      409,
+      reason === 'MAX_OPEN_ORDERS'
+        ? 'You have too many unpaid orders in progress'
+        : 'Your first order is above the limit for payment on delivery',
+      { reason, ...details },
+    ),
+  cartEmpty: () => new AppError('CART_EMPTY', 422, 'The cart is empty'),
+  contactRequired: () => new AppError('CONTACT_REQUIRED', 400, 'A contact name is required'),
+};
+
+const COD_METHODS = ['pay_on_delivery', 'pay_at_pickup'] as const;
+
+async function setting(db: DbOrTx, key: string, fallback: number, min: number, max: number) {
+  const [row] = await db
+    .select({ value: appSettings.value })
+    .from(appSettings)
+    .where(eq(appSettings.key, key))
+    .limit(1);
+  const n = Number(row?.value);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
+/** VAT included in a group: each line at its item's rate, the delivery fee at the standard rate. */
+export function groupVat(g: Pick<PricedGroup, 'lines' | 'deliveryFeeOre'>): VatLine[] {
+  return vatBreakdown([
+    ...g.lines
+      .filter((l) => l.available && l.item)
+      .map((l) => ({ grossOre: l.lineTotalOre, rateBp: l.item!.vatRateBp })),
+    { grossOre: g.deliveryFeeOre, rateBp: DELIVERY_FEE_VAT_BP },
+  ]);
+}
+
+const blockingIssues = (issues: CheckoutIssue[]) =>
+  issues.filter((i) => !INFORMATIONAL_ISSUES.has(i.code as CartIssue['code']));
+
+export interface QuotedGroup {
+  restaurantId: string;
+  priced: PricedGroup | null;
+  issues: CheckoutIssue[];
+  vat: VatLine[];
+  orderable: boolean;
+}
+
+export interface CheckoutQuote {
+  groups: QuotedGroup[];
+  totalOre: number;
+  orderable: boolean;
+}
+
+/** A placed checkout with everything needed for the receipt. */
+export interface CheckoutDetail {
+  checkout: Checkout;
+  orders: {
+    order: RestaurantOrder;
+    slug: string | null;
+    payment: Payment | null;
+    items: { item: OrderItem; modifiers: OrderItemModifier[] }[];
+  }[];
+}
+
+/** Retries once on a serialisation failure or deadlock (F13 §9); a second one becomes 503. */
+async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const code = getPgErrorCode(err);
+    if (code === '40001' || code === '40P01') return fn();
+    throw err;
+  }
+}
+
+/** Loads checkouts with their orders, payments, items and modifiers (a few queries in total). */
+export async function loadCheckoutDetails(db: DbOrTx, rows: Checkout[]): Promise<CheckoutDetail[]> {
+  if (rows.length === 0) return [];
+  const orders = await db
+    .select({ order: restaurantOrders, slug: restaurants.slug })
+    .from(restaurantOrders)
+    .leftJoin(restaurants, eq(restaurants.id, restaurantOrders.restaurantId))
+    .where(
+      inArray(
+        restaurantOrders.checkoutId,
+        rows.map((r) => r.id),
+      ),
+    )
+    .orderBy(asc(restaurantOrders.createdAt), asc(restaurantOrders.id));
+  const orderIds = orders.map((o) => o.order.id);
+  const [pays, items] = orderIds.length
+    ? await Promise.all([
+        db.select().from(payments).where(inArray(payments.restaurantOrderId, orderIds)),
+        db
+          .select()
+          .from(orderItems)
+          .where(inArray(orderItems.restaurantOrderId, orderIds))
+          .orderBy(asc(orderItems.sort)),
+      ])
+    : [[], []];
+  const mods = items.length
+    ? await db
+        .select()
+        .from(orderItemModifiers)
+        .where(
+          inArray(
+            orderItemModifiers.orderItemId,
+            items.map((i) => i.id),
+          ),
+        )
+    : [];
+  return rows.map((checkout) => ({
+    checkout,
+    orders: orders
+      .filter((o) => o.order.checkoutId === checkout.id)
+      .map(({ order, slug }) => ({
+        order,
+        slug,
+        payment: pays.find((p) => p.restaurantOrderId === order.id) ?? null,
+        items: items
+          .filter((i) => i.restaurantOrderId === order.id)
+          .map((item) => ({ item, modifiers: mods.filter((m) => m.orderItemId === item.id) })),
+      })),
+  }));
+}
+
+export function createCheckoutService({ db }: { db: Db }) {
+  async function findCart(tx: DbOrTx, actor: CheckoutActor, now: Date, lock: boolean) {
+    const owner =
+      actor.kind === 'customer'
+        ? eq(carts.customerId, actor.userId)
+        : actor.cartToken
+          ? eq(carts.guestTokenHash, sha256(actor.cartToken))
+          : sql`false`;
+    const q = tx
+      .select()
+      .from(carts)
+      .where(and(owner, sql`${carts.expiresAt} > ${now.toISOString()}::timestamptz`))
+      .limit(1);
+    const [cart] = lock ? await q.for('update') : await q;
+    return cart ?? null;
+  }
+
+  /** The delivery address: a saved address (signed in) or the cart's. */
+  async function resolveAddress(
+    tx: DbOrTx,
+    actor: CheckoutActor,
+    cart: Cart,
+    addressId: string | undefined,
+  ): Promise<{ address: OrderAddress | null; point: GeoPoint | null }> {
+    const savedId = addressId ?? cart.addressId;
+    if (addressId && actor.kind !== 'customer') throw CartErrors.signInRequired();
+    const saved =
+      savedId && actor.kind === 'customer'
+        ? (
+            await tx
+              .select()
+              .from(customerAddresses)
+              .where(
+                and(
+                  eq(customerAddresses.id, savedId),
+                  eq(customerAddresses.customerId, actor.userId),
+                ),
+              )
+              .limit(1)
+          )[0]
+        : undefined;
+    if (addressId) {
+      if (!saved) throw Errors.notFound('Address');
+      return {
+        address: {
+          darId: saved.darId,
+          street: saved.street,
+          houseNo: saved.houseNo,
+          floor: saved.floor,
+          door: saved.door,
+          postcode: saved.postcode,
+          city: saved.city,
+          instructions: saved.instructions,
+        },
+        point: saved.location,
+      };
+    }
+    if (!cart.address || !cart.addressPoint) return { address: null, point: null };
+    return {
+      address: { ...cart.address, instructions: saved?.instructions ?? null },
+      point: cart.addressPoint,
+    };
+  }
+
+  /** Re-prices the requested groups of the cart (no writes). */
+  async function prepare(
+    tx: DbOrTx,
+    actor: CheckoutActor,
+    body: CheckoutQuoteBody | PlaceCheckoutBody,
+    now: Date,
+    lock: boolean,
+  ) {
+    const cart = await findCart(tx, actor, now, lock);
+    if (!cart) throw CheckoutErrors.cartEmpty();
+    const lines = await tx
+      .select()
+      .from(cartItems)
+      .where(eq(cartItems.cartId, cart.id))
+      .orderBy(asc(cartItems.createdAt), asc(cartItems.id));
+    if (lines.length === 0) throw CheckoutErrors.cartEmpty();
+    const { address, point } = await resolveAddress(tx, actor, cart, body.addressId);
+
+    const wanted = new Set(body.groups.map((g) => g.restaurantId));
+    const prefs = new Map<string, PricingPrefs>(
+      body.groups.map((g) => [
+        g.restaurantId,
+        {
+          fulfilment: g.fulfilment,
+          scheduledFor: g.scheduledFor ?? null,
+          note: 'note' in g ? (g.note ?? null) : null,
+        },
+      ]),
+    );
+    const quote = await priceCart(tx, {
+      // The price the customer saw is checked with expectedTotalOre, not per line.
+      lines: lines
+        .filter((l) => wanted.has(l.restaurantId))
+        .map((l) => ({ ...l, priceSeenOre: null })),
+      prefs,
+      point,
+      at: now,
+    });
+    const groups: QuotedGroup[] = body.groups.map((g) => {
+      const priced = quote.groups.find((p) => p.restaurantId === g.restaurantId) ?? null;
+      const issues: CheckoutIssue[] = priced ? priced.issues : [{ code: 'NOT_IN_CART' }];
+      return {
+        restaurantId: g.restaurantId,
+        priced,
+        issues,
+        vat: priced ? groupVat(priced) : [],
+        orderable: !!priced && priced.orderable,
+      };
+    });
+    return {
+      cart,
+      address,
+      point,
+      lineIds: lines.filter((l) => wanted.has(l.restaurantId)).map((l) => l.id),
+      quote: {
+        groups,
+        totalOre: groups.reduce((s, g) => s + (g.priced?.totalOre ?? 0), 0),
+        orderable: groups.every((g) => g.orderable),
+      } satisfies CheckoutQuote,
+    };
+  }
+
+  /** Name and verified phone of whoever is ordering; refuses blocked accounts and numbers. */
+  async function contactOf(actor: CheckoutActor, body: PlaceCheckoutBody) {
+    let name: string | undefined = body.contact?.name;
+    let phone: string;
+    if (actor.kind === 'customer') {
+      const [user] = await db.select().from(users).where(eq(users.id, actor.userId)).limit(1);
+      if (!user || user.status !== 'active') throw CheckoutErrors.blocked();
+      if (!user.phoneE164 || !user.phoneVerifiedAt) throw CheckoutErrors.phoneNotVerified();
+      phone = user.phoneE164;
+      name ??= [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || undefined;
+    } else {
+      phone = actor.phone;
+    }
+    if (!name) throw CheckoutErrors.contactRequired();
+    const [blocked] = await db
+      .select({ phone: blockedPhones.phoneE164 })
+      .from(blockedPhones)
+      .where(eq(blockedPhones.phoneE164, phone))
+      .limit(1);
+    if (blocked) throw CheckoutErrors.blocked();
+    return { name, phone };
+  }
+
+  /** D10 limits, checked under a per-phone lock so parallel checkouts cannot both pass. */
+  async function checkCodLimits(
+    tx: DbOrTx,
+    actor: CheckoutActor,
+    phone: string,
+    groups: QuotedGroup[],
+  ) {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`checkout:${phone}`}, 0))`,
+    );
+    const who =
+      actor.kind === 'customer'
+        ? sql`(${checkouts.contactPhone} = ${phone} or ${checkouts.customerId} = ${actor.userId})`
+        : sql`${checkouts.contactPhone} = ${phone}`;
+    const [open] = await tx
+      .select({ n: sql<number>`count(distinct ${checkouts.id})::int` })
+      .from(checkouts)
+      .innerJoin(restaurantOrders, eq(restaurantOrders.checkoutId, checkouts.id))
+      .innerJoin(payments, eq(payments.restaurantOrderId, restaurantOrders.id))
+      .where(
+        and(
+          who,
+          inArray(restaurantOrders.status, [...OPEN_ORDER_STATUSES]),
+          eq(payments.status, 'unpaid'),
+          inArray(payments.method, [...COD_METHODS]),
+        ),
+      );
+    const max = await setting(tx, COD_MAX_OPEN_SETTING, COD_MAX_OPEN_CHECKOUTS, 1, 20);
+    if ((open?.n ?? 0) >= max) {
+      throw CheckoutErrors.codLimit('MAX_OPEN_ORDERS', { max, open: open?.n ?? 0 });
+    }
+    const [completed] = await tx
+      .select({ n: count() })
+      .from(checkouts)
+      .innerJoin(restaurantOrders, eq(restaurantOrders.checkoutId, checkouts.id))
+      .where(and(who, eq(restaurantOrders.status, 'completed')));
+    if ((completed?.n ?? 0) === 0) {
+      const maxOre = await setting(
+        tx,
+        FIRST_ORDER_MAX_SETTING,
+        FIRST_ORDER_MAX_ORE,
+        0,
+        100_000_000,
+      );
+      const over = groups.find((g) => (g.priced?.totalOre ?? 0) > maxOre);
+      if (over) {
+        throw CheckoutErrors.codLimit('FIRST_ORDER_MAX', {
+          maxOre,
+          restaurantId: over.restaurantId,
+          totalOre: over.priced!.totalOre,
+        });
+      }
+    }
+  }
+
+  /** The next order number of a restaurant; the upsert locks its counter row until commit. */
+  async function nextOrderNumber(tx: DbOrTx, restaurantId: string, name: string) {
+    const [row] = await tx
+      .insert(restaurantOrderCounters)
+      .values({ restaurantId, prefix: orderPrefix(name), nextNumber: ORDER_NUMBER_START + 1 })
+      .onConflictDoUpdate({
+        target: restaurantOrderCounters.restaurantId,
+        set: { nextNumber: sql`${restaurantOrderCounters.nextNumber} + 1` },
+      })
+      .returning({
+        prefix: restaurantOrderCounters.prefix,
+        n: sql<number>`${restaurantOrderCounters.nextNumber} - 1`,
+      });
+    return formatOrderNumber(row!.prefix, Number(row!.n));
+  }
+
+  async function detail(tx: DbOrTx, id: string) {
+    const [row] = await tx.select().from(checkouts).where(eq(checkouts.id, id)).limit(1);
+    if (!row) return null;
+    return (await loadCheckoutDetails(tx, [row]))[0]!;
+  }
+
+  return {
+    /** Totals, VAT and issues for the chosen groups of the cart, exactly as placing would. */
+    async quote(actor: CheckoutActor, body: CheckoutQuoteBody, now = new Date()) {
+      return (await prepare(db, actor, body, now, false)).quote;
+    },
+
+    /**
+     * Places the checkout (F13 §6). Returns the new checkout. The caller wraps this in the
+     * idempotency service.
+     */
+    async place(
+      actor: CheckoutActor,
+      body: PlaceCheckoutBody,
+      idempotency: { scope: string; key: string },
+      now = new Date(),
+    ): Promise<CheckoutDetail> {
+      const contact = await contactOf(actor, body);
+      const max = await maxRestaurantsPerCheckout(db);
+      if (body.groups.length > max) throw CartErrors.restaurantLimit(max);
+
+      const run = () =>
+        db.transaction(async (tx) => {
+          const { cart, address, point, quote } = await prepare(tx, actor, body, now, true);
+
+          const invalid = quote.groups
+            .map((g) => ({ restaurantId: g.restaurantId, issues: blockingIssues(g.issues) }))
+            .filter((g) => g.issues.length > 0);
+          if (invalid.length > 0) throw CheckoutErrors.invalid(invalid);
+
+          const changed = body.groups.filter((g, i) => {
+            const total = quote.groups[i]!.priced!.totalOre;
+            return g.expectedTotalOre !== undefined && g.expectedTotalOre !== total;
+          });
+          if (changed.length > 0) {
+            throw CheckoutErrors.priceChanged(
+              body.groups.map((g, i) => ({
+                restaurantId: g.restaurantId,
+                expectedTotalOre: g.expectedTotalOre ?? null,
+                totalOre: quote.groups[i]!.priced!.totalOre,
+              })),
+            );
+          }
+
+          await checkCodLimits(tx, actor, contact.phone, quote.groups);
+
+          if (actor.kind === 'customer') {
+            await tx.insert(customers).values({ userId: actor.userId }).onConflictDoNothing();
+          }
+          const customerId = actor.kind === 'customer' ? actor.userId : null;
+          const restaurantIds = quote.groups.map((g) => g.restaurantId);
+          const [merchantRows, allergenRows] = await Promise.all([
+            tx
+              .select({
+                restaurantId: restaurants.id,
+                cvr: merchants.cvr,
+                legalName: merchants.legalName,
+              })
+              .from(restaurants)
+              .innerJoin(merchants, eq(merchants.id, restaurants.merchantId))
+              .where(inArray(restaurants.id, restaurantIds)),
+            tx
+              .select({
+                itemId: menuItemAllergens.itemId,
+                code: menuItemAllergens.allergenCode,
+                level: menuItemAllergens.level,
+              })
+              .from(menuItemAllergens)
+              .where(inArray(menuItemAllergens.restaurantId, restaurantIds)),
+          ]);
+
+          const [checkout] = await tx
+            .insert(checkouts)
+            .values({
+              customerId,
+              contact,
+              contactPhone: contact.phone,
+              idempotencyScope: idempotency.scope,
+              idempotencyKey: idempotency.key,
+              totalOre: quote.totalOre,
+              createdAt: now,
+            })
+            .returning();
+
+          // Fixed order (by restaurant id) so concurrent checkouts lock counters in the same order.
+          const ordered = body.groups
+            .map((g, i) => ({ request: g, quoted: quote.groups[i]! }))
+            .sort((a, b) => (a.request.restaurantId < b.request.restaurantId ? -1 : 1));
+          const orderIds: string[] = [];
+          for (const { request, quoted } of ordered) {
+            const g = quoted.priced!;
+            const r = g.restaurant!;
+            const m = merchantRows.find((x) => x.restaurantId === r.id)!;
+            const orderNumber = await nextOrderNumber(tx, r.id, r.name);
+            const delivery = request.fulfilment === 'delivery';
+            const [order] = await tx
+              .insert(restaurantOrders)
+              .values({
+                checkoutId: checkout!.id,
+                restaurantId: r.id,
+                customerId,
+                orderNumber,
+                fulfilment: request.fulfilment,
+                scheduledFor: request.scheduledFor ?? null,
+                contact,
+                restaurantSnapshot: {
+                  name: r.name,
+                  cvr: m.cvr,
+                  legalName: m.legalName,
+                  phone: r.phone,
+                  street: r.addressStreet,
+                  postcode: r.addressPostcode,
+                  city: r.addressCity,
+                },
+                address: delivery ? address : null,
+                addressPoint: delivery ? point : null,
+                zoneId: delivery ? g.zoneId : null,
+                note: request.note ?? null,
+                itemsSubtotalOre: g.subtotalOre,
+                deliveryFeeOre: g.deliveryFeeOre,
+                totalOre: g.totalOre,
+                vatBreakdown: quoted.vat,
+                prepMinutes: r.currentPrepMinutes,
+                etaMin: g.etaMin,
+                etaMax: g.etaMax,
+                createdAt: now,
+                updatedAt: now,
+              })
+              .returning();
+            orderIds.push(order!.id);
+
+            const items = await tx
+              .insert(orderItems)
+              .values(
+                g.lines.map((l, sort) => {
+                  const s = l.selection!;
+                  return {
+                    restaurantOrderId: order!.id,
+                    restaurantId: r.id,
+                    itemId: s.item.id,
+                    nameDa: s.item.nameDa,
+                    nameEn: s.item.nameEn,
+                    variant: s.variant
+                      ? { id: s.variant.id, nameDa: s.variant.nameDa, nameEn: s.variant.nameEn }
+                      : null,
+                    unitPriceOre: s.unitPriceOre,
+                    qty: l.line.qty,
+                    lineTotalOre: l.lineTotalOre,
+                    vatRateBp: s.item.vatRateBp,
+                    vatOre:
+                      vatBreakdown([{ grossOre: l.lineTotalOre, rateBp: s.item.vatRateBp }])[0]
+                        ?.vatOre ?? 0,
+                    note: l.line.note,
+                    allergens: allergenRows
+                      .filter((a) => a.itemId === s.item.id)
+                      .map((a) => ({ code: a.code, level: a.level }))
+                      .sort((x, y) => (x.code < y.code ? -1 : 1)),
+                    sort,
+                  };
+                }),
+              )
+              .returning({ id: orderItems.id });
+            const modifiers = g.lines.flatMap((l, i) =>
+              l.selection!.options.map((o) => ({
+                orderItemId: items[i]!.id,
+                optionId: o.id,
+                groupId: o.groupId,
+                nameDa: o.nameDa,
+                nameEn: o.nameEn,
+                priceDeltaOre: o.priceDeltaOre,
+              })),
+            );
+            if (modifiers.length) await tx.insert(orderItemModifiers).values(modifiers);
+
+            await tx.insert(payments).values({
+              restaurantOrderId: order!.id,
+              restaurantId: r.id,
+              method: request.paymentMethod,
+              amountDueOre: g.totalOre,
+              createdAt: now,
+              updatedAt: now,
+            });
+            await tx.insert(orderStatusHistory).values({
+              restaurantOrderId: order!.id,
+              toStatus: 'placed',
+              actorUserId: customerId,
+              actorRole: actor.kind,
+              createdAt: now,
+            });
+            await enqueueEvent(tx, {
+              aggregate: 'restaurant_order',
+              aggregateId: order!.id,
+              eventType: ORDER_EVENTS.placed,
+              payload: {
+                orderId: order!.id,
+                checkoutId: checkout!.id,
+                restaurantId: r.id,
+                orderNumber,
+                fulfilment: request.fulfilment,
+                scheduledFor: request.scheduledFor?.toISOString() ?? null,
+                totalOre: g.totalOre,
+              },
+            });
+          }
+          await enqueueEvent(tx, {
+            aggregate: 'checkout',
+            aggregateId: checkout!.id,
+            eventType: ORDER_EVENTS.checkoutPlaced,
+            payload: { checkoutId: checkout!.id, orderIds, customerId },
+          });
+
+          // The purchased groups leave the cart; other restaurants stay.
+          await tx
+            .delete(cartItems)
+            .where(
+              and(eq(cartItems.cartId, cart.id), inArray(cartItems.restaurantId, restaurantIds)),
+            );
+          await tx
+            .delete(cartRestaurantPrefs)
+            .where(
+              and(
+                eq(cartRestaurantPrefs.cartId, cart.id),
+                inArray(cartRestaurantPrefs.restaurantId, restaurantIds),
+              ),
+            );
+          return (await detail(tx, checkout!.id))!;
+        });
+
+      try {
+        return await withRetry(run);
+      } catch (err) {
+        const { code, constraint } = getPgCodeAndConstraint(err);
+        if (code === '23505' && constraint === 'checkouts_idempotency_uq') {
+          throw IdempotencyErrors.inProgress();
+        }
+        throw err;
+      }
+    },
+
+    /** A checkout of the caller: its customer, or the guest with the same verified phone. */
+    async get(actor: CheckoutActor | null, checkoutId: string): Promise<CheckoutDetail> {
+      if (!actor) throw Errors.unauthorized();
+      const found = await detail(db, checkoutId);
+      const allowed =
+        found &&
+        (actor.kind === 'customer'
+          ? found.checkout.customerId === actor.userId
+          : found.checkout.customerId === null && found.checkout.contactPhone === actor.phone);
+      if (!allowed) throw Errors.notFound('Checkout');
+      return found;
+    },
+
+    /** Order history of a customer, newest checkout first. */
+    async myOrders(userId: string, query: MyOrdersQuery) {
+      const after = query.cursor
+        ? sql`(date_trunc('milliseconds', ${checkouts.createdAt}), ${checkouts.id}) < (${query.cursor.createdAt.toISOString()}::timestamptz, ${query.cursor.id}::uuid)`
+        : undefined;
+      const rows = await db
+        .select()
+        .from(checkouts)
+        .where(and(eq(checkouts.customerId, userId), after))
+        .orderBy(desc(checkouts.createdAt), desc(checkouts.id))
+        .limit(MY_ORDERS_PAGE_SIZE + 1);
+      const page = rows.slice(0, MY_ORDERS_PAGE_SIZE);
+      const last = page.at(-1);
+      return {
+        items: await loadCheckoutDetails(db, page),
+        next: rows.length > MY_ORDERS_PAGE_SIZE && last ? last : null,
+      };
+    },
+  };
+}
+
+export type CheckoutService = ReturnType<typeof createCheckoutService>;
