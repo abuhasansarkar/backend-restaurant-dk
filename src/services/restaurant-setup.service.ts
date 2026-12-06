@@ -4,6 +4,7 @@ import type { RestaurantTenantContext, TenantContext } from '../middlewares/tena
 import { openingHours } from '../models/hours.js';
 import { media } from '../models/media.js';
 import { hasPublishableItem } from './menu.service.js';
+import { activeZoneCount } from './zone.service.js';
 import { merchants, restaurants, type Restaurant } from '../models/merchants.js';
 import { posDevices } from '../models/onboarding.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
@@ -63,6 +64,11 @@ export const GO_LIVE_CHECKS: GoLiveCheck[] = [
   async (_db, r) =>
     r.addressStreet && r.addressPostcode && r.addressCity && r.location ? null : 'NO_ADDRESS',
   async (_db, r) => (r.deliveryEnabled || r.pickupEnabled ? null : 'NO_SERVICE_ENABLED'),
+  // F10: delivery-only restaurants need somewhere to deliver to.
+  async (db, r) =>
+    !r.deliveryEnabled || r.pickupEnabled || (await activeZoneCount(db, r.id)) > 0
+      ? null
+      : 'NO_DELIVERY_ZONE_OR_PICKUP',
   // F07
   async (db, restaurant) => {
     const [logo] = await db

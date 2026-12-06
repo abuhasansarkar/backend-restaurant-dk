@@ -103,6 +103,15 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Saved addresses: `GET/POST/PATCH/DELETE /api/v1/me/addresses`. Only provider addresses (`providerId`) plus floor/door/instructions; max 10, one default.
 - Postcodes: synced monthly by the worker, or `npm run postcodes:sync`.
 
+## Delivery zones (F10)
+
+- `GET/POST /api/v1/merchant/restaurants/:rid/delivery-zones`, `PATCH/DELETE …/:zoneId`, `POST …/:zoneId/activate|deactivate`, `POST …/test-point {lat,lng}`.
+- Radius zones (300–15,000 m around the pin, stored as a 64-point circle) or GeoJSON polygons (`[lng, lat]`; invalid shapes refused with the reason; ≤ 1,500 km²; within 20 km of the restaurant; simplified to ≤ 500 vertices). Max 10 per restaurant; overlaps: the lowest `priority` wins.
+- Who can do what: managers create, edit and delete zones (`zone.write`); cashiers can also switch them on and off (`zone.toggle`); all staff can read and test a point.
+- A live restaurant without pickup always keeps one active zone. Going live needs an active zone or pickup (`NO_DELIVERY_ZONE_OR_PICKUP`). Moving the pin re-centres radius zones and flags polygons `needsReview`.
+- Public quote: `GET /api/v1/restaurants/:slug/delivery?lat=&lng=` returns the fee, minimum order and extra minutes, or `OUT_OF_AREA`. The coordinates are never logged.
+- For later features: `matchZone()` (cart and checkout) and `eligibleRestaurants()` (discovery) in `zone.service.ts`.
+
 ## Structure (MVC)
 
 ```
@@ -148,4 +157,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F07 Uploads (logo, cover, images)           | ✅ done |
 | F08 Menu management                         | ✅ done |
 | F09 Addresses & geocoding                   | ✅ done |
-| F10 Delivery zones                          | next    |
+| F10 Delivery zones                          | ✅ done |
+| F11 Discovery                               | next    |

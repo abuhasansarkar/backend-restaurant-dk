@@ -14,7 +14,8 @@ export const MERCHANT_PERMISSIONS = [
   'restaurant.hours.write',
   'restaurant.pause', // pause/resume, busy mode, prep time
   'media.upload', // images; attaching them still needs restaurant.write / menu.write (F07)
-  'zone.write',
+  'zone.write', // create, redraw, price, delete delivery zones (F10)
+  'zone.toggle', // switch a zone on or off, e.g. a rush-hour outer zone (F10)
   'menu.read',
   'menu.write',
   'menu.availability.write', // sold out / back in stock
@@ -62,6 +63,7 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'restaurant.pause': ['manager', 'cashier'],
   'media.upload': ['manager'],
   'zone.write': ['manager'],
+  'zone.toggle': ['manager', 'cashier'],
   'menu.read': FLOOR,
   'menu.write': ['manager'],
   'menu.availability.write': FLOOR,

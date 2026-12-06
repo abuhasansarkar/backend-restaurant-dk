@@ -113,6 +113,12 @@ async function makeLive(f: Fixture) {
       location: { lat: 56.1566, lng: 10.2039 },
     });
   expect(patch.status).toBe(200);
+  // F10: delivery is only offered (status, delivery-only) with an active zone.
+  const zone = await request(app)
+    .post(`${f.base}/delivery-zones`)
+    .set('Authorization', f.owner)
+    .send({ kind: 'radius', name: 'Aarhus', radiusM: 5000, deliveryFeeOre: 2900 });
+  expect(zone.status).toBe(201);
   const hours = await request(app)
     .put(`${f.base}/opening-hours`)
     .set('Authorization', f.owner)

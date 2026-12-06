@@ -1,5 +1,6 @@
 import { logger } from '../../config/logger.js';
 import { RESTAURANT_EVENTS } from '../../services/restaurant-profile.service.js';
+import { ZONE_EVENTS } from '../../services/zone.service.js';
 import type { DomainEventJob } from '../queues.js';
 
 export interface RevalidateConfig {
@@ -19,6 +20,7 @@ export const MENU_REVALIDATE_EVENT = 'menu.revalidate';
 export const RESTAURANT_EVENT_TYPES = new Set<string>([
   ...Object.values(RESTAURANT_EVENTS),
   MENU_REVALIDATE_EVENT,
+  ZONE_EVENTS.changed, // F10: delivery fees and eligibility shown on the page and in discovery
 ]);
 
 /**
@@ -38,6 +40,7 @@ export async function handleRestaurantEvent(event: DomainEventJob, deps: Restaur
     tags: [
       `restaurant:${restaurantId}`,
       ...(event.eventType === MENU_REVALIDATE_EVENT ? [`menu:${restaurantId}`] : []),
+      ...(event.eventType === ZONE_EVENTS.changed ? [`zones:${restaurantId}`] : []),
       'discovery',
     ],
     paths: slugs.map((s) => `/r/${s}`),

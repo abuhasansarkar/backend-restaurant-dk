@@ -6,6 +6,7 @@ import { createAdminMerchantsController } from '../controllers/admin-merchants.c
 import { createAuthController } from '../controllers/auth.controller.js';
 import { createMediaController } from '../controllers/media.controller.js';
 import { createMenuController } from '../controllers/menu.controller.js';
+import { createZoneController } from '../controllers/zone.controller.js';
 import { createMerchantController } from '../controllers/merchant.controller.js';
 import { createOnboardingController } from '../controllers/onboarding.controller.js';
 import { createRestaurantController } from '../controllers/restaurant.controller.js';
@@ -24,6 +25,7 @@ import { createMembershipService } from '../services/membership.service.js';
 import { createMenuImportService } from '../services/menu-import.service.js';
 import { createPublicMenuService } from '../services/menu-public.service.js';
 import { createMenuService } from '../services/menu.service.js';
+import { createZoneService } from '../services/zone.service.js';
 import { createOnboardingService } from '../services/onboarding.service.js';
 import { createOtpService } from '../services/otp.service.js';
 import { createRestaurantProfileService } from '../services/restaurant-profile.service.js';
@@ -32,6 +34,7 @@ import { createTokenService } from '../services/token.service.js';
 import { merchantActivityQuery } from '../validators/audit.validators.js';
 import { mediaParams, presignBody } from '../validators/media.validators.js';
 import * as mv from '../validators/menu.validators.js';
+import * as zv from '../validators/zone.validators.js';
 import {
   applyBody,
   createRestaurantBody,
@@ -117,6 +120,7 @@ export function apiRoutes(deps: AppDeps): Router {
     publicMenu: createPublicMenuService({ db: deps.db, redis: deps.redis, publicUrl }),
     publicUrl,
   });
+  const zoneController = createZoneController({ zones: createZoneService({ db: deps.db }) });
   const addressService = createAddressService({
     db: deps.db,
     redis: deps.redis,
@@ -263,6 +267,16 @@ export function apiRoutes(deps: AppDeps): Router {
         validate({ query: mv.importQuery }),
         menuController.importMenu,
       ],
+      'zone.list': zoneController.list,
+      'zone.create': [validate({ body: zv.createZoneBody }), zoneController.create],
+      'zone.testPoint': [validate({ body: zv.testPointBody }), zoneController.testPoint],
+      'zone.update': [
+        validate({ params: zv.zoneParams, body: zv.updateZoneBody }),
+        zoneController.update,
+      ],
+      'zone.delete': [validate({ params: zv.zoneParams }), zoneController.remove],
+      'zone.activate': [validate({ params: zv.zoneParams }), zoneController.activate],
+      'zone.deactivate': [validate({ params: zv.zoneParams }), zoneController.deactivate],
       'restaurant.activity': [
         validate({ query: merchantActivityQuery }),
         auditController.restaurantActivity,
@@ -273,7 +287,7 @@ export function apiRoutes(deps: AppDeps): Router {
       ],
     }),
   );
-  router.use(publicRoutes(restaurantController, menuController));
+  router.use(publicRoutes(restaurantController, menuController, zoneController));
   router.use(
     '/admin',
     adminRoutes({

@@ -40,6 +40,7 @@ import {
 import { attachedMedia, attachMedia, detachMedia } from './media.service.js';
 import { enqueueEvent } from './outbox.service.js';
 import { goLiveBlockers, uniqueRestaurantSlug } from './restaurant-setup.service.js';
+import { activeZoneCount, recomputeZonesForLocation, ZoneErrors } from './zone.service.js';
 
 /** Outbox events (F06 §7): cache busting + Next.js revalidation; later sockets (F14). */
 export const RESTAURANT_EVENTS = {
@@ -160,7 +161,17 @@ async function profileBundle(db: DbOrTx, restaurant: Restaurant, at: Date, speci
     specialHours: specialRows.filter(
       (s) => s.date >= today && s.date <= addDays(today, specialDays),
     ),
-    status: computeStatus(restaurant, weekly, specials, at),
+    // F10: delivery only counts as offered when at least one zone is active.
+    status: computeStatus(
+      {
+        ...restaurant,
+        deliveryEnabled:
+          restaurant.deliveryEnabled && (await activeZoneCount(db, restaurant.id)) > 0,
+      },
+      weekly,
+      specials,
+      at,
+    ),
   };
 }
 
@@ -287,6 +298,15 @@ export function createRestaurantProfileService({ db, access }: { db: Db; access:
                 'A live restaurant needs an address and pin',
               );
             }
+            // F10: delivery-only needs an active zone (turning pickup off, or delivery on).
+            if (
+              (patch.pickupEnabled === false || patch.deliveryEnabled === true) &&
+              next.deliveryEnabled &&
+              !next.pickupEnabled &&
+              (await activeZoneCount(tx, current.id)) === 0
+            ) {
+              throw ZoneErrors.lastZone();
+            }
           }
           // F09 fills geocoded_location; until then the pin is only checked against Denmark's bounds.
           if (patch.location && current.geocodedLocation) {
@@ -316,6 +336,11 @@ export function createRestaurantProfileService({ db, access }: { db: Db; access:
               .where(eq(restaurants.id, current.id))
               .returning()) as [Restaurant];
           }
+          // F10 §9: radius zones follow the pin; polygon zones are flagged for review.
+          const zonesMoved =
+            patch.location && JSON.stringify(current.location) !== JSON.stringify(updated.location)
+              ? await recomputeZonesForLocation(tx, current.id, updated.location!)
+              : null;
           let cuisineChange: { before: string[]; after: string[] } | null = null;
           if (input.cuisines !== undefined) {
             const before = (
@@ -387,6 +412,7 @@ export function createRestaurantProfileService({ db, access }: { db: Db; access:
             before[field] = change.before;
             after[field] = change.after;
           }
+          if (zonesMoved) after.zones = zonesMoved;
           await audit(tx, ctx, current, 'restaurant.updated', before, after);
           await emit(tx, RESTAURANT_EVENTS.updated, updated, { previousSlug: current.slug });
           return {

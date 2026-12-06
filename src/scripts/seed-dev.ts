@@ -21,6 +21,8 @@ import { createAddressService, syncPostcodes } from '../services/address.service
 import { createCustomerAddressService } from '../services/customer-address.service.js';
 import { createMembershipService } from '../services/membership.service.js';
 import { createMenuImportService } from '../services/menu-import.service.js';
+import { createZoneService } from '../services/zone.service.js';
+import type { CreateZoneBody } from '../validators/zone.validators.js';
 import { createMenuService } from '../services/menu.service.js';
 import { encrypt } from '../utils/crypto.js';
 import { otpauthUrl } from '../utils/totp.js';
@@ -48,6 +50,29 @@ const MENU_CSV = [
   'Drikke;D1;Coca-Cola 0,5 l;Coca-Cola 0.5 l;25;none;;;',
   'Drikke;D2;Danskvand 0,5 l;Sparkling water 0.5 l;20;none;vegan;;',
 ].join('\n');
+
+const DEMO_ZONES: CreateZoneBody[] = [
+  {
+    kind: 'radius',
+    name: 'Indre by (3 km)',
+    radiusM: 3000,
+    deliveryFeeOre: 2900,
+    minOrderOre: 10000,
+    extraMinutes: 0,
+    priority: 0,
+    active: true,
+  },
+  {
+    kind: 'radius',
+    name: 'Ydre zone (6 km)',
+    radiusM: 6000,
+    deliveryFeeOre: 4900,
+    minOrderOre: 20000,
+    extraMinutes: 10,
+    priority: 1,
+    active: true,
+  },
+];
 
 const MENU_GROUPS = [
   {
@@ -308,6 +333,9 @@ async function main() {
       attachedToId: pizzeria.id,
       attachedAt: new Date(),
     });
+    // Delivery zones (F10): inner ring cheaper, outer ring with a higher minimum order.
+    const zones = createZoneService({ db });
+    for (const zone of DEMO_ZONES) await zones.create(scope, zone, SYSTEM_ACTOR);
     await db.update(restaurants).set({ status: 'live' }).where(eq(restaurants.id, pizzeria.id));
 
     // Postcodes and a saved home address for the customer (F09), when a provider is configured.
@@ -338,6 +366,7 @@ Demo data created. Password for every account: ${DEMO.password}
   customer              ${email('customer')}   saved address: ${home}
 
   Demo Pizzeria (live)  ${pizzeria.id}   public slug: demo-pizzeria
+                        delivery zones: 3 km (29 kr, min. 100 kr) and 6 km (49 kr, min. 200 kr)
   Demo Burger  (draft)  ${burger.id}
   Unclaimed POS terminal for an application: serial SN-DEMO-0002, invoice INV-DEMO-0002, CVR ${DEMO.applyCvr}
 

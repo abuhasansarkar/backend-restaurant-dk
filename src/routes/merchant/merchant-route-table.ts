@@ -349,6 +349,56 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'menu.write',
   },
+  // --- Delivery zones (F10) ---
+  {
+    id: 'zone.list',
+    method: 'get',
+    path: '/restaurants/:restaurantId/delivery-zones',
+    scope: 'restaurant',
+    permission: 'restaurant.read',
+  },
+  {
+    id: 'zone.create',
+    method: 'post',
+    path: '/restaurants/:restaurantId/delivery-zones',
+    scope: 'restaurant',
+    permission: 'zone.write',
+  },
+  {
+    id: 'zone.testPoint',
+    method: 'post',
+    path: '/restaurants/:restaurantId/delivery-zones/test-point',
+    scope: 'restaurant',
+    permission: 'restaurant.read',
+  },
+  {
+    id: 'zone.update',
+    method: 'patch',
+    path: '/restaurants/:restaurantId/delivery-zones/:zoneId',
+    scope: 'restaurant',
+    permission: 'zone.write',
+  },
+  {
+    id: 'zone.delete',
+    method: 'delete',
+    path: '/restaurants/:restaurantId/delivery-zones/:zoneId',
+    scope: 'restaurant',
+    permission: 'zone.write',
+  },
+  {
+    id: 'zone.activate',
+    method: 'post',
+    path: '/restaurants/:restaurantId/delivery-zones/:zoneId/activate',
+    scope: 'restaurant',
+    permission: 'zone.toggle',
+  },
+  {
+    id: 'zone.deactivate',
+    method: 'post',
+    path: '/restaurants/:restaurantId/delivery-zones/:zoneId/deactivate',
+    scope: 'restaurant',
+    permission: 'zone.toggle',
+  },
 ] as const satisfies readonly MerchantRouteSpec[];
 
 export type MerchantRouteId = (typeof MERCHANT_ROUTES)[number]['id'];

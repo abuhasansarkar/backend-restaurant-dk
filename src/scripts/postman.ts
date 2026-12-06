@@ -138,6 +138,7 @@ function saveIds(method: string, path: string): string[] {
   if (is('GET', '/addresses/autocomplete'))
     lines.push(...set('providerId', '(b.items || [])[0] && b.items[0].providerId'));
   if (is('POST', '/me/addresses')) lines.push(...set('savedAddressId', 'b.id'));
+  if (is('POST', '/delivery-zones')) lines.push(...set('zoneId', 'b.id'));
   if (is('GET', '/me/addresses'))
     lines.push(...set('savedAddressId', '(b.items || [])[0] && b.items[0].id'));
   if (is('GET', '/{restaurantId}/menu')) {
@@ -168,6 +169,22 @@ function saveIds(method: string, path: string): string[] {
 
 const R = '/api/v1/merchant/restaurants/{restaurantId}';
 const M = `${R}/menu`;
+const Z = `${R}/delivery-zones`;
+
+/** Around Demo Pizzeria (Vesterbro): a closed ring, GeoJSON [lng, lat]. */
+const FREDERIKSBERG = {
+  type: 'Polygon',
+  coordinates: [
+    [
+      [12.515, 55.668],
+      [12.545, 55.668],
+      [12.552, 55.684],
+      [12.52, 55.689],
+      [12.505, 55.679],
+      [12.515, 55.668],
+    ],
+  ],
+};
 
 const MENU_CSV = [
   'category;sku;name_da;name_en;price;allergens;dietary;variants;modifier_groups',
@@ -300,6 +317,17 @@ const BODIES: Record<string, unknown> = {
   [`PATCH ${M}/modifier-groups/{groupId}/options/{optionId}`]: { priceDeltaOre: 1000 },
   [`PATCH ${M}/modifier-options/{optionId}/availability`]: { isAvailable: false },
   [`POST ${M}/import`]: MENU_CSV,
+  [`POST ${Z}`]: {
+    kind: 'polygon',
+    name: 'Frederiksberg',
+    geojson: FREDERIKSBERG,
+    deliveryFeeOre: 3900,
+    minOrderOre: 15000,
+    extraMinutes: 5,
+    priority: 2,
+  },
+  [`POST ${Z}/test-point`]: { lat: 55.6795, lng: 12.5335 },
+  [`PATCH ${Z}/{zoneId}`]: { deliveryFeeOre: 3500, name: 'Frederiksberg (kampagne)' },
   'POST /api/v1/admin/restaurants/{id}/menu/import': MENU_CSV,
   'POST /api/v1/admin/sold-terminals/import': [
     'serial_no,invoice_no,sold_to_cvr,sold_at,provider',
@@ -318,6 +346,9 @@ const QUERY_EXAMPLES: Record<string, string> = {
   'GET /api/v1/addresses/reverse lat': '56.1552',
   'GET /api/v1/addresses/reverse lng': '10.208',
   'GET /api/v1/addresses/reverse accuracy': '25',
+  // Vesterbrogade 10: inside the demo 3 km zone
+  'GET /api/v1/restaurants/{slug}/delivery lat': '55.6731',
+  'GET /api/v1/restaurants/{slug}/delivery lng': '12.5615',
 };
 
 /** Pre-request scripts per endpoint. */
@@ -338,6 +369,10 @@ const NOTES: Record<string, string> = {
   'POST /api/v1/merchant/applications':
     'Sign in as the **customer** first (an account without a merchant). Uses the unclaimed demo terminal; approve it in Admin.',
   'POST /api/v1/auth/otp/verify': 'In development the SMS code is printed in the API log.',
+  [`POST ${Z}`]:
+    'Radius zones: `{ "kind": "radius", "radiusM": 3000, ... }` around the restaurant pin. Polygons: GeoJSON `[lng, lat]`, e.g. drawn on geojson.io. Overlaps: the lowest `priority` wins.',
+  [`POST ${Z}/test-point`]:
+    'Which zone applies to an address. Inactive zones are listed in `covering` but never match.',
   [`POST ${R}/uploads/presign`]:
     'Returns a presigned POST: upload the file to `upload.url` with `upload.fields` + `file` as form-data (needs MinIO running), then call Complete.',
 };
@@ -411,6 +446,7 @@ function folderOf(path: string, op: Operation): string {
   if (tag === 'Auth' || tag === 'Me') return '1 · Auth';
   if (tag === 'Admin') return '8 · Admin (sign in as admin)';
   if (path.includes('/menu')) return '7 · Merchant · Menu';
+  if (path.includes('/delivery-zones')) return '7b · Merchant · Delivery zones';
   if (path.includes('/uploads')) return '6 · Merchant · Uploads';
   if (path.includes('-hours')) return '5 · Merchant · Opening hours';
   if (path.startsWith('/api/v1/merchant/restaurants/')) return '4 · Merchant · Restaurant';
@@ -641,6 +677,16 @@ const MENU_ORDER = [
   `DELETE ${M}/modifier-groups/{groupId}`,
   `DELETE ${M}/categories/{categoryId}`,
 ];
+/** Zones: create, test, edit, switch off and on, then delete the one created here. */
+const ZONE_ORDER = [
+  `GET ${Z}`,
+  `POST ${Z}`,
+  `POST ${Z}/test-point`,
+  `PATCH ${Z}/{zoneId}`,
+  `POST ${Z}/{zoneId}/deactivate`,
+  `POST ${Z}/{zoneId}/activate`,
+  `DELETE ${Z}/{zoneId}`,
+];
 /** Onboarding: a customer applies (approved in the Admin folder) before the owner's requests. */
 const APPLICANT = new Set([
   'GET /api/v1/merchant/cvr-lookup/{cvr}',
@@ -651,6 +697,8 @@ const APPLICANT = new Set([
 const rank = (key: string) => {
   const menu = MENU_ORDER.indexOf(key);
   if (menu >= 0) return menu;
+  const zone = ZONE_ORDER.indexOf(key);
+  if (zone >= 0) return zone;
   if (key.endsWith('/logout-all')) return 999; // signing out ends the folder
   if (key.endsWith('/logout')) return 1000;
   if (key.startsWith('DELETE')) return 500;
@@ -723,6 +771,7 @@ const variables: Record<string, string> = {
   applicationId: '',
   providerId: '',
   savedAddressId: '',
+  zoneId: '',
   challengeToken: '',
   totpCode: '',
   csrfToken: '',
