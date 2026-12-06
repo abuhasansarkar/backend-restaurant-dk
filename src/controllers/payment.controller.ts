@@ -10,6 +10,7 @@ import { AppError } from '../utils/errors.js';
 import { stableStringify } from '../utils/order-number.js';
 import type {
   AdjustmentBody,
+  ExportQuery,
   MarkPaidBody,
   ReconcileBody,
   RefundBody,
@@ -17,7 +18,12 @@ import type {
   SummaryQuery,
 } from '../validators/payment.validators.js';
 import { merchantOrderDetailView } from '../views/order.view.js';
-import { refundView, shiftDetailView, shiftSummaryView } from '../views/payment.view.js';
+import {
+  paymentsCsv,
+  refundView,
+  shiftDetailView,
+  shiftSummaryView,
+} from '../views/payment.view.js';
 
 function staffContext(req: Request): StaffContext {
   const tenant = req.tenant as RestaurantTenantContext;
@@ -142,5 +148,16 @@ export function createPaymentController({
     );
   };
 
-  return { markPaid, refund, listShifts, getShift, reconcile, adjust, summary };
+  /** CSV for the accountant (F17 production checklist): one row per order in the range. */
+  const exportCsv: RequestHandler = async (req, res) => {
+    const query = req.valid.query as ExportQuery;
+    const ctx = staffContext(req);
+    const { from, to, items } = await payments.exportRows(ctx.restaurantId, query);
+    const name = from === to ? `betalinger-${from}.csv` : `betalinger-${from}_${to}.csv`;
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Content-Disposition', `attachment; filename="${name}"`);
+    res.type('text/csv; charset=utf-8').send(paymentsCsv(items, query.lang));
+  };
+
+  return { markPaid, refund, listShifts, getShift, reconcile, adjust, summary, exportCsv };
 }

@@ -48,3 +48,33 @@ export function parseCsv(text: string): string[][] {
   // Drop fully empty lines.
   return rows.filter((r) => r.some((cell) => cell.trim() !== ''));
 }
+
+// ---------- writing (F17 export) ----------
+
+/**
+ * CSV for Danish spreadsheets (Excel/Numbers with a Danish locale): `;` between fields, decimal
+ * comma, CRLF line ends and a UTF-8 BOM so æ/ø/å open correctly.
+ */
+export type CsvCell = string | number | null | undefined;
+
+export const CSV_BOM = String.fromCharCode(0xfeff);
+
+export function csvCell(value: CsvCell, sep = ';'): string {
+  if (value === null || value === undefined) return '';
+  const s = String(value);
+  // Quote fields with the separator, quotes or line breaks; neutralise formula injection.
+  const safe = /^[=+\-@\t\r]/.test(s) && Number.isNaN(Number(s.replace(',', '.'))) ? `'${s}` : s;
+  return new RegExp(`[${sep}"\r\n]`).test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+export function toCsv(rows: readonly (readonly CsvCell[])[], sep = ';'): string {
+  return CSV_BOM + rows.map((r) => r.map((c) => csvCell(c, sep)).join(sep)).join('\r\n') + '\r\n';
+}
+
+/** 24550 → "245,50"; −1000 → "-10,00" (no thousands separator, so spreadsheets read a number). */
+export function oreToKrCell(ore: number | null | undefined): string {
+  if (ore === null || ore === undefined) return '';
+  const sign = ore < 0 ? '-' : '';
+  const abs = Math.abs(ore);
+  return `${sign}${Math.floor(abs / 100)},${String(abs % 100).padStart(2, '0')}`;
+}

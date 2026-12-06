@@ -193,3 +193,19 @@ path(
   {},
   'Orders placed between `from` and `to` (Copenhagen dates, inclusive, at most 31 days; one date = that day; none = today).',
 );
+registry.registerPath({
+  ...route('payment.export'),
+  summary: 'CSV export for the accountant (one row per order)',
+  description:
+    'Same range as the summary. Danish spreadsheet format: `;` separated, decimal comma, UTF-8 with BOM, Copenhagen local times; Danish headers and values unless `lang=en`. Sent as a download (`Content-Disposition`).',
+  request: { params: z.object({ restaurantId: z.uuid() }), query: pv.exportQuery },
+  responses: {
+    200: {
+      description: 'CSV file',
+      content: { 'text/csv': { schema: z.string().openapi({ format: 'binary' }) } },
+    },
+    400: problemResponse('VALIDATION_FAILED'),
+    404: problemResponse('NOT_FOUND'),
+    ...tenantErrors,
+  },
+} as Parameters<typeof registry.registerPath>[0]);

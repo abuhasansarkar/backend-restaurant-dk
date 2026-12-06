@@ -12,6 +12,7 @@ import {
 } from '../../src/services/membership.service.js';
 import { runShiftAutoEnd } from '../../src/services/payment.service.js';
 import { createTokenService } from '../../src/services/token.service.js';
+import { parseCsv } from '../../src/utils/csv.js';
 import { createOrderFixtures, type Shop } from '../helpers/order-fixtures.js';
 import { startTestInfra, testConfig, type TestInfra } from '../helpers/test-app.js';
 
@@ -444,5 +445,25 @@ describe('payments · summary', () => {
       (await merchant(s, 'get', '/payments/summary?from=2020-01-01&to=2020-03-01')).status,
     ).toBe(400);
     expect((await merchant(s, 'get', '/payments/summary', 'cashier')).status).toBe(403);
+
+    // The accountant's CSV: the same orders, Danish spreadsheet format.
+    const csv = await merchant(s, 'get', '/payments/export');
+    expect(csv.status).toBe(200);
+    expect(csv.headers['content-type']).toMatch(/^text\/csv/);
+    expect(csv.headers['content-disposition']).toMatch(
+      /attachment; filename="betalinger-\d{4}-\d{2}-\d{2}\.csv"/,
+    );
+    expect(csv.text.charCodeAt(0)).toBe(0xfeff);
+    const lines = parseCsv(csv.text);
+    expect(lines[0]!.slice(0, 3)).toEqual(['Dato', 'Tid', 'Ordrenr.']);
+    expect(lines).toHaveLength(1 + 4);
+    const refunded = lines.find((l) => l[5] === 'Delvist refunderet')!;
+    // Due, paid, refunded, cash, card, difference.
+    expect(refunded.slice(6, 12)).toEqual(['100,00', '100,00', '15,00', '102,00', '0,00', '2,00']);
+    expect(lines.find((l) => l[5] === 'Annulleret')).toBeDefined();
+    const en = parseCsv((await merchant(s, 'get', '/payments/export?lang=en')).text);
+    expect(en[0]![0]).toBe('Date');
+    expect(en.some((l) => l[5] === 'partially_refunded')).toBe(true);
+    expect((await merchant(s, 'get', '/payments/export', 'cashier')).status).toBe(403);
   });
 });

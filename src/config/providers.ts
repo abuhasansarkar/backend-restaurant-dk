@@ -22,6 +22,11 @@ import {
   UnconfiguredStorage,
   type ObjectStorage,
 } from '../integrations/storage/object-storage.js';
+import {
+  RecordingPushProvider,
+  WebPushProvider,
+  type PushProvider,
+} from '../integrations/push/push-provider.js';
 import type { Env } from './env.js';
 
 /** Chooses external-service adapters from configuration. */
@@ -77,4 +82,15 @@ export function createObjectStorage(env: Env): ObjectStorage {
     secretAccessKey: env.S3_SECRET_ACCESS_KEY,
     publicBaseUrl: env.MEDIA_PUBLIC_BASE_URL,
   });
+}
+
+/**
+ * Web push with VAPID keys. Without them push is off for browsers (no public key, so the web app
+ * does not subscribe and SMS fallbacks apply); subscriptions made by hand are only recorded.
+ */
+export function createPushProvider(env: Env): PushProvider {
+  if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+    return new WebPushProvider(env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY, env.VAPID_SUBJECT);
+  }
+  return new RecordingPushProvider(null);
 }

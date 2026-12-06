@@ -10,8 +10,10 @@ import {
   createBreachChecker,
   createMailer,
   createObjectStorage,
+  createPushProvider,
   createSmsProvider,
 } from './config/providers.js';
+import { CHANNEL_PRIORITY } from './config/notifications.js';
 import { createRedis } from './config/redis.js';
 import { handleDomainEvent } from './jobs/domain-events.js';
 import { relayOutboxBatch } from './jobs/outbox-relay.job.js';
@@ -19,9 +21,12 @@ import {
   QUEUES,
   createDomainEventsQueue,
   createImageProcessingQueue,
+  createNotificationsQueue,
   type DomainEventJob,
   type ImageProcessingJob,
+  type NotificationJob,
 } from './jobs/queues.js';
+import { checkNotificationHealth, createNotifier } from './services/notification.service.js';
 import { UnconfiguredStorage } from './integrations/storage/object-storage.js';
 import { media } from './models/media.js';
 import { processMedia } from './services/image-processing.js';
@@ -66,6 +71,26 @@ const domainEvents = createDomainEventsQueue(queueConnection);
 // Socket events (F14): published through Redis to the API's Socket.IO servers.
 const realtime = createRealtimeEmitter(queueConnection);
 const imageQueue = createImageProcessingQueue(queueConnection);
+const notificationsQueue = createNotificationsQueue(queueConnection);
+
+// Notifications (F18): events store messages; each is sent by its own job (retries, priority).
+const notifier = createNotifier({
+  db,
+  mailer,
+  sms,
+  push: createPushProvider(env),
+  realtime,
+  legalFooter: env.EMAIL_LEGAL_FOOTER.split('|'),
+  enqueue: async (rows) => {
+    await notificationsQueue.addBulk(
+      rows.map((n) => ({
+        name: n.channel,
+        data: { notificationId: n.id },
+        opts: { jobId: `notif-${n.id}`, priority: CHANNEL_PRIORITY[n.channel] },
+      })),
+    );
+  },
+});
 
 // Outbox relay: DB → BullMQ. jobId = outbox id, so a re-published event is deduplicated by BullMQ.
 let relayRunning = false;
@@ -104,6 +129,7 @@ const domainEventsWorker = new Worker<DomainEventJob>(
       mailer,
       sms,
       realtime,
+      notifier,
       appPublicUrl: authConfig.appPublicUrl,
       salesInbox: env.SALES_INBOX_EMAIL,
       revalidate:
@@ -142,6 +168,20 @@ const domainEventsWorker = new Worker<DomainEventJob>(
 );
 domainEventsWorker.on('failed', (job, err) =>
   logger.error({ err, jobId: job?.id, eventType: job?.name }, 'Domain event job failed'),
+);
+
+const notificationsWorker = new Worker<NotificationJob>(
+  QUEUES.notifications,
+  async (job) => {
+    await notifier.deliver(job.data.notificationId);
+  },
+  { connection: workerConnection, concurrency: 10 },
+);
+notificationsWorker.on('failed', (job, err) =>
+  logger.warn(
+    { err, notificationId: job?.data.notificationId, attempt: job?.attemptsMade },
+    'Notification send failed',
+  ),
 );
 
 // Image processing (F07): CPU-heavy, so low concurrency per worker process.
@@ -232,6 +272,10 @@ function housekeeping() {
       if (n) logger.info({ shifts: n }, 'Forgotten driver shifts ended');
     })
     .catch((err: unknown) => logger.error({ err }, 'Shift auto-end failed'));
+  // F18: alert when more than 5 % of the last hour's messages failed.
+  checkNotificationHealth(db).catch((err: unknown) =>
+    logger.error({ err }, 'Notification health check failed'),
+  );
 }
 housekeeping();
 const cleanupTimer = setInterval(housekeeping, CLEANUP_INTERVAL_MS);
@@ -270,8 +314,8 @@ onShutdown(async () => {
   clearInterval(cleanupTimer);
   clearInterval(autoResumeTimer);
   clearInterval(lifecycleTimer);
-  await Promise.all([domainEventsWorker.close(), imageWorker.close()]);
-  await Promise.all([domainEvents.close(), imageQueue.close()]);
+  await Promise.all([domainEventsWorker.close(), imageWorker.close(), notificationsWorker.close()]);
+  await Promise.all([domainEvents.close(), imageQueue.close(), notificationsQueue.close()]);
   await pool.end();
   await Promise.all([queueConnection.quit(), workerConnection.quit()]);
 });

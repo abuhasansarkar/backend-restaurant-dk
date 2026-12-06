@@ -53,17 +53,27 @@ export const adjustmentBody = z.object({
   reason: z.string().trim().min(REFUND_REASON_MIN).max(REFUND_REASON_MAX),
 });
 
+type Range = { from?: string | undefined; to?: string | undefined };
+const fromBeforeTo = (q: Range) => !q.from || !q.to || q.from <= q.to;
+const withinMax = (q: Range) => !q.from || !q.to || addDays(q.from, SUMMARY_MAX_DAYS - 1) >= q.to;
+const ORDER_MSG = { message: '`from` must not be after `to`', path: ['from'] };
+const MAX_MSG = { message: `At most ${SUMMARY_MAX_DAYS} days`, path: ['to'] };
+
 /** Copenhagen dates, inclusive; default today; at most SUMMARY_MAX_DAYS. */
 export const summaryQuery = z
   .object({ from: date.optional(), to: date.optional() })
-  .refine((q) => !q.from || !q.to || q.from <= q.to, {
-    message: '`from` must not be after `to`',
-    path: ['from'],
+  .refine(fromBeforeTo, ORDER_MSG)
+  .refine(withinMax, MAX_MSG);
+
+/** The same range as the summary; Danish headers and values by default. */
+export const exportQuery = z
+  .object({
+    from: date.optional(),
+    to: date.optional(),
+    lang: z.enum(['da', 'en']).default('da'),
   })
-  .refine((q) => !q.from || !q.to || addDays(q.from, SUMMARY_MAX_DAYS - 1) >= q.to, {
-    message: `At most ${SUMMARY_MAX_DAYS} days`,
-    path: ['to'],
-  });
+  .refine(fromBeforeTo, ORDER_MSG)
+  .refine(withinMax, MAX_MSG);
 
 export type MarkPaidBody = z.infer<typeof markPaidBody>;
 export type RefundBody = z.infer<typeof refundBody>;
@@ -71,6 +81,7 @@ export type ShiftsQuery = z.infer<typeof shiftsQuery>;
 export type ReconcileBody = z.infer<typeof reconcileBody>;
 export type AdjustmentBody = z.infer<typeof adjustmentBody>;
 export type SummaryQuery = z.infer<typeof summaryQuery>;
+export type ExportQuery = z.infer<typeof exportQuery>;
 
 export function markPaidCollections(body: MarkPaidBody): Collection[] {
   if ('collections' in body) return body.collections;

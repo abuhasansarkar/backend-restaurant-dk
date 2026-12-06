@@ -495,6 +495,7 @@ export function createCheckoutService({ db }: { db: Db }) {
               customerId,
               contact,
               contactPhone: contact.phone,
+              locale: body.locale ?? 'da',
               idempotencyScope: idempotency.scope,
               idempotencyKey: idempotency.key,
               totalOre: quote.totalOre,

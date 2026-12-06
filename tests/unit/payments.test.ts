@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { collectionMethodOf, needsReview } from '../../src/services/payment-collect.js';
+import { csvCell, oreToKrCell, parseCsv, toCsv } from '../../src/utils/csv.js';
 import { collectionsOf, completeTaskBody } from '../../src/validators/delivery.validators.js';
 import {
   adjustmentBody,
@@ -77,5 +78,34 @@ describe('payments · validators', () => {
     expect(summaryQuery.safeParse({ from: '2026-12-01', to: '2027-01-01' }).success).toBe(false);
     expect(summaryQuery.safeParse({ from: '2026-12-06', to: '2026-12-05' }).success).toBe(false);
     expect(summaryQuery.safeParse({ from: '6/12' }).success).toBe(false);
+  });
+});
+
+describe('payments · CSV export format', () => {
+  it('amounts as Danish numbers without thousands separators', () => {
+    expect(oreToKrCell(24550)).toBe('245,50');
+    expect(oreToKrCell(5)).toBe('0,05');
+    expect(oreToKrCell(-1000)).toBe('-10,00');
+    expect(oreToKrCell(123456789)).toBe('1234567,89');
+    expect(oreToKrCell(null)).toBe('');
+  });
+
+  it('quotes separators, quotes and line breaks; neutralises formulas', () => {
+    expect(csvCell('Kold; pizza')).toBe('"Kold; pizza"');
+    expect(csvCell('Sagde "nej"')).toBe('"Sagde ""nej"""');
+    expect(csvCell('=HYPERLINK("x")')).toBe(`"'=HYPERLINK(""x"")"`);
+    expect(csvCell('-10,00')).toBe('-10,00'); // a number stays a number
+    expect(csvCell(null)).toBe('');
+  });
+
+  it('BOM, CRLF, and it reads back with the import parser', () => {
+    const rows = [
+      ['Ordrenr.', 'Note'],
+      ['DP-1', 'Æble; "rød"\nsød'],
+    ];
+    const text = toCsv(rows);
+    expect(text.charCodeAt(0)).toBe(0xfeff);
+    expect(text.endsWith('\r\n')).toBe(true);
+    expect(parseCsv(text)).toEqual(rows);
   });
 });

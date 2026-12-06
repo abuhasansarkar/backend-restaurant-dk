@@ -98,6 +98,36 @@ export interface PaymentSummary {
 
 const today = (now: Date) => toCopenhagenParts(now).date;
 
+/** Orders placed between two Copenhagen dates (inclusive). One date: that day; none: today. */
+function orderRange(restaurantId: string, query: SummaryQuery, now: Date) {
+  const from = query.from ?? query.to ?? today(now);
+  const to = query.to ?? query.from ?? today(now);
+  const start = copenhagenToUtc(from, 0);
+  const end = copenhagenToUtc(addDays(to, 1), 0);
+  const inRange = sql`o.restaurant_id = ${restaurantId}
+    and o.created_at >= ${start.toISOString()}::timestamptz
+    and o.created_at < ${end.toISOString()}::timestamptz`;
+  return { from, to, inRange };
+}
+
+/** One order's payment for the accountant's export (F17 production checklist). */
+export interface ExportRow {
+  createdAt: Date;
+  orderNumber: string;
+  fulfilment: string;
+  method: string;
+  status: string;
+  amountDueOre: number;
+  amountPaidOre: number;
+  amountRefundedOre: number;
+  cashOre: number;
+  terminalOre: number;
+  differenceOre: number | null;
+  needsReview: boolean;
+  terminalRefs: string | null;
+  paidAt: Date | null;
+}
+
 async function lockOrderWithPayment(tx: DbOrTx, restaurantId: string, orderId: string) {
   const [order] = await tx
     .select()
@@ -444,7 +474,60 @@ export function createPaymentService({ db }: { db: Db }) {
       return shiftDetail(ctx.restaurantId, shiftId);
     },
 
-    // ---------- summary ----------
+    // ---------- summary and export ----------
+
+    /** Every order's payment in the range, oldest first (for the CSV export). */
+    async exportRows(restaurantId: string, query: SummaryQuery, now = new Date()) {
+      const { from, to, inRange } = orderRange(restaurantId, query, now);
+      const rows = await db.execute<{
+        created_at: Date;
+        order_number: string;
+        fulfilment: string;
+        method: string;
+        status: string;
+        due: number;
+        paid: number;
+        refunded: number;
+        cash: number;
+        terminal: number;
+        difference: number | null;
+        needs_review: boolean;
+        terminal_refs: string | null;
+        paid_at: Date | null;
+      }>(sql`
+        select o.created_at, o.order_number, o.fulfilment, p.method, p.status,
+               p.amount_due_ore as due, p.amount_paid_ore as paid,
+               p.amount_refunded_ore as refunded,
+               coalesce((select sum(t.amount_ore) from payment_transactions t
+                 where t.payment_id = p.id and t.type = 'cash_collection'), 0)::int as cash,
+               coalesce((select sum(t.amount_ore) from payment_transactions t
+                 where t.payment_id = p.id and t.type = 'terminal_collection'), 0)::int as terminal,
+               p.collection_difference_ore as difference, p.needs_review,
+               (select string_agg(t.terminal_ref, ', ' order by t.created_at)
+                  from payment_transactions t
+                 where t.payment_id = p.id and t.terminal_ref is not null) as terminal_refs,
+               p.paid_at
+        from payments p join restaurant_orders o on o.id = p.restaurant_order_id
+        where ${inRange}
+        order by o.created_at, o.order_number`);
+      const items: ExportRow[] = rows.rows.map((r) => ({
+        createdAt: new Date(r.created_at),
+        orderNumber: r.order_number,
+        fulfilment: r.fulfilment,
+        method: r.method,
+        status: r.status,
+        amountDueOre: Number(r.due),
+        amountPaidOre: Number(r.paid),
+        amountRefundedOre: Number(r.refunded),
+        cashOre: Number(r.cash),
+        terminalOre: Number(r.terminal),
+        differenceOre: r.difference === null ? null : Number(r.difference),
+        needsReview: r.needs_review,
+        terminalRefs: r.terminal_refs,
+        paidAt: r.paid_at ? new Date(r.paid_at) : null,
+      }));
+      return { from, to, items };
+    },
 
     /** Paid, unpaid, uncollected and refunded amounts of the orders placed in a date range. */
     async summary(
@@ -452,14 +535,7 @@ export function createPaymentService({ db }: { db: Db }) {
       query: SummaryQuery,
       now = new Date(),
     ): Promise<PaymentSummary> {
-      // One date given: that day. None: today.
-      const from = query.from ?? query.to ?? today(now);
-      const to = query.to ?? query.from ?? today(now);
-      const start = copenhagenToUtc(from, 0);
-      const end = copenhagenToUtc(addDays(to, 1), 0);
-      const inRange = sql`o.restaurant_id = ${restaurantId}
-        and o.created_at >= ${start.toISOString()}::timestamptz
-        and o.created_at < ${end.toISOString()}::timestamptz`;
+      const { from, to, inRange } = orderRange(restaurantId, query, now);
       const [byStatus, collected] = await Promise.all([
         db.execute<{
           status: string;

@@ -1,3 +1,4 @@
+import { LOCALES } from '../models/users.js';
 import { z } from 'zod';
 import { GROUP_NOTE_MAX, SCHEDULE_DAYS_AHEAD, SLOT_MINUTES } from '../config/cart.js';
 import { FULFILMENTS } from '../models/cart.js';
@@ -48,6 +49,8 @@ export const placeCheckoutBody = z
       .strict()
       .optional(),
     addressId: z.uuid().optional(),
+    /** Language of the messages about this order (guests; customers use their account's). */
+    locale: z.enum(LOCALES).optional(),
     groups: z
       .array(
         z

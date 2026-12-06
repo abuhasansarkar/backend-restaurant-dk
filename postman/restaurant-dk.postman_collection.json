@@ -2376,13 +2376,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T15:36:56.004Z",
+                  "value": "2026-12-06T15:51:38.493Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T15:36:56.004Z",
+                  "value": "2026-12-06T15:51:38.493Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2579,13 +2579,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T15:36:56.004Z",
+                  "value": "2026-12-06T15:51:38.493Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T15:36:56.004Z",
+                  "value": "2026-12-06T15:51:38.493Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2822,13 +2822,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-06T15:36:56.005Z",
+                  "value": "2026-12-06T15:51:38.495Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T15:36:56.005Z",
+                  "value": "2026-12-06T15:51:38.495Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -3742,7 +3742,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-06T15:36:56.005Z",
+                  "value": "2026-12-06T15:51:38.495Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -4533,6 +4533,47 @@
               ]
             },
             "description": "Orders placed between `from` and `to` (Copenhagen dates, inclusive, at most 31 days; one date = that day; none = today).\n\n**Permissions:** `report.read`"
+          }
+        },
+        {
+          "name": "CSV export for the accountant (one row per order)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/payments/export?",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "payments",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-24",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-24",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "lang",
+                  "value": "da",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Same range as the summary. Danish spreadsheet format: `;` separated, decimal comma, UTF-8 with BOM, Copenhagen local times; Danish headers and values unless `lang=en`. Sent as a download (`Content-Disposition`).\n\n**Permissions:** `report.read`\n\nA CSV download for the accountant (Danish Excel format). In Postman use **Send and Download** to save the file; `lang=en` for English headers."
           }
         },
         {
@@ -6090,13 +6131,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T15:36:56.006Z",
+                  "value": "2026-12-06T15:51:38.495Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T15:36:56.006Z",
+                  "value": "2026-12-06T15:51:38.495Z",
                   "disabled": true,
                   "description": "optional"
                 },

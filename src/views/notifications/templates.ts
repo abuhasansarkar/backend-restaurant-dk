@@ -1,0 +1,349 @@
+import type { NotificationChannel } from '../../config/notifications.js';
+import type { Locale } from '../../models/users.js';
+
+/**
+ * Built-in notification templates (F18), Danish first. Admins may override a text per channel
+ * and language (`notification_templates`); every `{{variable}}` must be one the template
+ * declares. SMS texts stay within one 160-character segment with the sample values. Push and
+ * in-app use `subject` as the title. Push texts carry the order number and status only.
+ */
+export interface TemplateText {
+  subject?: string;
+  body: string;
+}
+
+export interface TemplateDef {
+  description: string;
+  variables: readonly string[];
+  /** Realistic values for previews, admin test sends and the length check. */
+  sample: Record<string, string>;
+  channels: Partial<Record<NotificationChannel, Record<Locale, TemplateText>>>;
+}
+
+const ORDER_SAMPLE = {
+  name: 'Mette',
+  orderNumber: 'DP-1042',
+  restaurant: 'Pizzeria Roma Vesterbro',
+  eta: '18:45',
+  link: 'https://restaurant.dk/ordrer/0190a3c2-7e1b-7c55-9b1e-3f2a1d9c8e77',
+};
+
+export const TEMPLATES = {
+  'checkout.confirmation': {
+    description: 'Customer: order confirmation listing every restaurant order of the checkout',
+    variables: ['name', 'orders', 'total', 'payment', 'link'],
+    sample: {
+      ...ORDER_SAMPLE,
+      orders: 'DP-1042 · Pizzeria Roma Vesterbro · Levering · 245,00 kr.',
+      total: '245,00 kr.',
+      payment: 'Du betaler ved levering.',
+    },
+    channels: {
+      email: {
+        da: {
+          subject: 'Tak for din bestilling',
+          body: 'Hej {{name}}\n\nVi har sendt din bestilling videre:\n\n{{orders}}\n\nI alt: {{total}}. {{payment}}\n\nFølg din bestilling her:\n{{link}}',
+        },
+        en: {
+          subject: 'Thank you for your order',
+          body: 'Hi {{name}}\n\nWe have passed your order on:\n\n{{orders}}\n\nTotal: {{total}}. {{payment}}\n\nFollow your order here:\n{{link}}',
+        },
+      },
+      in_app: {
+        da: { subject: 'Bestilling sendt', body: 'I alt {{total}}. Vi giver besked, når restauranten svarer.' },
+        en: { subject: 'Order sent', body: 'Total {{total}}. We will let you know when the restaurant replies.' },
+      },
+    },
+  },
+
+  'order.accepted': {
+    description: 'Customer: the restaurant accepted the order (SMS only without push)',
+    variables: ['orderNumber', 'restaurant', 'eta'],
+    sample: ORDER_SAMPLE,
+    channels: {
+      push: {
+        da: { subject: 'Ordre accepteret', body: '{{restaurant}} har accepteret ordre {{orderNumber}}. Forventet kl. {{eta}}.' },
+        en: { subject: 'Order accepted', body: '{{restaurant}} accepted order {{orderNumber}}. Expected at {{eta}}.' },
+      },
+      in_app: {
+        da: { subject: 'Ordre accepteret', body: '{{restaurant}} har accepteret ordre {{orderNumber}}. Forventet kl. {{eta}}.' },
+        en: { subject: 'Order accepted', body: '{{restaurant}} accepted order {{orderNumber}}. Expected at {{eta}}.' },
+      },
+      sms: {
+        da: { body: '{{restaurant}} har accepteret din ordre {{orderNumber}}. Forventet kl. {{eta}}. Hilsen Restaurant DK' },
+        en: { body: '{{restaurant}} accepted your order {{orderNumber}}. Expected at {{eta}}. Restaurant DK' },
+      },
+    },
+  },
+
+  'order.rejected': {
+    description: 'Customer: the restaurant could not take the order',
+    variables: ['name', 'orderNumber', 'restaurant', 'reason'],
+    sample: { ...ORDER_SAMPLE, reason: 'travlt lige nu' },
+    channels: {
+      sms: {
+        da: { body: 'Beklager, {{restaurant}} kunne ikke tage din ordre {{orderNumber}} ({{reason}}). Du skal ikke betale noget. Restaurant DK' },
+        en: { body: 'Sorry, {{restaurant}} could not take your order {{orderNumber}} ({{reason}}). You pay nothing. Restaurant DK' },
+      },
+      email: {
+        da: {
+          subject: 'Din ordre {{orderNumber}} blev afvist',
+          body: 'Hej {{name}}\n\nBeklager, {{restaurant}} kunne ikke tage din ordre {{orderNumber}} ({{reason}}).\n\nDu skal ikke betale noget. Prøv gerne en anden restaurant.',
+        },
+        en: {
+          subject: 'Your order {{orderNumber}} was declined',
+          body: 'Hi {{name}}\n\nSorry, {{restaurant}} could not take your order {{orderNumber}} ({{reason}}).\n\nYou pay nothing. Why not try another restaurant?',
+        },
+      },
+      in_app: {
+        da: { subject: 'Ordre afvist', body: '{{restaurant}} kunne ikke tage ordre {{orderNumber}} ({{reason}}).' },
+        en: { subject: 'Order declined', body: '{{restaurant}} could not take order {{orderNumber}} ({{reason}}).' },
+      },
+    },
+  },
+
+  'order.expired': {
+    description: 'Customer: the restaurant did not answer in time',
+    variables: ['name', 'orderNumber', 'restaurant'],
+    sample: ORDER_SAMPLE,
+    channels: {
+      sms: {
+        da: { body: '{{restaurant}} svarede ikke på din ordre {{orderNumber}} i tide, så den er annulleret. Du skal ikke betale noget. Restaurant DK' },
+        en: { body: '{{restaurant}} did not answer your order {{orderNumber}} in time, so it is cancelled. You pay nothing. Restaurant DK' },
+      },
+      email: {
+        da: {
+          subject: 'Din ordre {{orderNumber}} er annulleret',
+          body: 'Hej {{name}}\n\n{{restaurant}} svarede ikke på din ordre {{orderNumber}} i tide, så vi har annulleret den.\n\nDu skal ikke betale noget.',
+        },
+        en: {
+          subject: 'Your order {{orderNumber}} is cancelled',
+          body: 'Hi {{name}}\n\n{{restaurant}} did not answer your order {{orderNumber}} in time, so we cancelled it.\n\nYou pay nothing.',
+        },
+      },
+      in_app: {
+        da: { subject: 'Ordre annulleret', body: '{{restaurant}} svarede ikke i tide på ordre {{orderNumber}}.' },
+        en: { subject: 'Order cancelled', body: '{{restaurant}} did not answer order {{orderNumber}} in time.' },
+      },
+    },
+  },
+
+  'order.cancelled': {
+    description: 'Customer: the restaurant or support cancelled an accepted order',
+    variables: ['name', 'orderNumber', 'restaurant', 'reason'],
+    sample: { ...ORDER_SAMPLE, reason: 'problem i køkkenet' },
+    channels: {
+      sms: {
+        da: { body: '{{restaurant}} har desværre annulleret din ordre {{orderNumber}} ({{reason}}). Du skal ikke betale noget. Restaurant DK' },
+        en: { body: '{{restaurant}} has cancelled your order {{orderNumber}} ({{reason}}). You pay nothing. Restaurant DK' },
+      },
+      email: {
+        da: {
+          subject: 'Din ordre {{orderNumber}} er annulleret',
+          body: 'Hej {{name}}\n\n{{restaurant}} har desværre annulleret din ordre {{orderNumber}} ({{reason}}).\n\nDu skal ikke betale noget.',
+        },
+        en: {
+          subject: 'Your order {{orderNumber}} is cancelled',
+          body: 'Hi {{name}}\n\n{{restaurant}} has cancelled your order {{orderNumber}} ({{reason}}).\n\nYou pay nothing.',
+        },
+      },
+      in_app: {
+        da: { subject: 'Ordre annulleret', body: '{{restaurant}} har annulleret ordre {{orderNumber}} ({{reason}}).' },
+        en: { subject: 'Order cancelled', body: '{{restaurant}} cancelled order {{orderNumber}} ({{reason}}).' },
+      },
+    },
+  },
+
+  'order.ready': {
+    description: 'Customer: a pickup order is ready',
+    variables: ['orderNumber', 'restaurant'],
+    sample: ORDER_SAMPLE,
+    channels: {
+      sms: {
+        da: { body: 'Din ordre {{orderNumber}} er klar til afhentning hos {{restaurant}}. Hilsen Restaurant DK' },
+        en: { body: 'Your order {{orderNumber}} is ready for pickup at {{restaurant}}. Restaurant DK' },
+      },
+      push: {
+        da: { subject: 'Klar til afhentning', body: 'Ordre {{orderNumber}} er klar hos {{restaurant}}.' },
+        en: { subject: 'Ready for pickup', body: 'Order {{orderNumber}} is ready at {{restaurant}}.' },
+      },
+      in_app: {
+        da: { subject: 'Klar til afhentning', body: 'Ordre {{orderNumber}} er klar hos {{restaurant}}.' },
+        en: { subject: 'Ready for pickup', body: 'Order {{orderNumber}} is ready at {{restaurant}}.' },
+      },
+    },
+  },
+
+  'order.out_for_delivery': {
+    description: 'Customer: the driver is on the way',
+    variables: ['orderNumber', 'restaurant', 'eta'],
+    sample: ORDER_SAMPLE,
+    channels: {
+      sms: {
+        da: { body: 'Din mad er på vej! Ordre {{orderNumber}} fra {{restaurant}} forventes kl. {{eta}}. Hilsen Restaurant DK' },
+        en: { body: 'Your food is on the way! Order {{orderNumber}} from {{restaurant}} is expected at {{eta}}. Restaurant DK' },
+      },
+      push: {
+        da: { subject: 'Maden er på vej', body: 'Ordre {{orderNumber}} forventes kl. {{eta}}.' },
+        en: { subject: 'Food on the way', body: 'Order {{orderNumber}} is expected at {{eta}}.' },
+      },
+      in_app: {
+        da: { subject: 'Maden er på vej', body: 'Ordre {{orderNumber}} fra {{restaurant}} forventes kl. {{eta}}.' },
+        en: { subject: 'Food on the way', body: 'Order {{orderNumber}} from {{restaurant}} is expected at {{eta}}.' },
+      },
+    },
+  },
+
+  'order.receipt': {
+    description: 'Customer: receipt once the payment is recorded (delivery or counter)',
+    variables: ['name', 'orderNumber', 'restaurant', 'date', 'items', 'total', 'paid', 'method', 'link'],
+    sample: {
+      ...ORDER_SAMPLE,
+      date: '6.12.2026 18:47',
+      items: '1 × Margherita (stor) – 99,00 kr.\n2 × Cola – 50,00 kr.',
+      total: '178,00 kr.',
+      paid: '178,00 kr.',
+      method: 'kontant',
+    },
+    channels: {
+      email: {
+        da: {
+          subject: 'Kvittering for ordre {{orderNumber}}',
+          body: 'Hej {{name}}\n\nTak, du har betalt {{paid}} ({{method}}) til {{restaurant}}.\n\nOrdre {{orderNumber}} · {{date}}\n{{items}}\nI alt: {{total}}\n\nSe ordren: {{link}}',
+        },
+        en: {
+          subject: 'Receipt for order {{orderNumber}}',
+          body: 'Hi {{name}}\n\nThank you, you paid {{paid}} ({{method}}) to {{restaurant}}.\n\nOrder {{orderNumber}} · {{date}}\n{{items}}\nTotal: {{total}}\n\nView the order: {{link}}',
+        },
+      },
+      in_app: {
+        da: { subject: 'Kvittering', body: 'Du har betalt {{paid}} til {{restaurant}} for ordre {{orderNumber}}.' },
+        en: { subject: 'Receipt', body: 'You paid {{paid}} to {{restaurant}} for order {{orderNumber}}.' },
+      },
+    },
+  },
+
+  'delivery.failed': {
+    description: 'Customer: the driver could not deliver',
+    variables: ['orderNumber', 'restaurant', 'restaurantPhone'],
+    sample: { ...ORDER_SAMPLE, restaurantPhone: '+45 33 12 34 56' },
+    channels: {
+      sms: {
+        da: { body: 'Vi kunne ikke levere ordre {{orderNumber}} fra {{restaurant}}. Ring til restauranten på {{restaurantPhone}}. Restaurant DK' },
+        en: { body: 'We could not deliver order {{orderNumber}} from {{restaurant}}. Call the restaurant on {{restaurantPhone}}. Restaurant DK' },
+      },
+    },
+  },
+
+  'refund.recorded': {
+    description: 'Customer: the restaurant refunded money outside the platform',
+    variables: ['name', 'orderNumber', 'restaurant', 'amount', 'reason'],
+    sample: { ...ORDER_SAMPLE, amount: '20,00 kr.', reason: 'Manglende dip' },
+    channels: {
+      email: {
+        da: {
+          subject: 'Refusion for ordre {{orderNumber}}',
+          body: 'Hej {{name}}\n\n{{restaurant}} har refunderet {{amount}} for ordre {{orderNumber}}.\nBegrundelse: {{reason}}\n\nPengene får du direkte fra restauranten.',
+        },
+        en: {
+          subject: 'Refund for order {{orderNumber}}',
+          body: 'Hi {{name}}\n\n{{restaurant}} refunded {{amount}} for order {{orderNumber}}.\nReason: {{reason}}\n\nThe restaurant pays the money back to you directly.',
+        },
+      },
+      in_app: {
+        da: { subject: 'Refusion', body: '{{restaurant}} har refunderet {{amount}} for ordre {{orderNumber}}.' },
+        en: { subject: 'Refund', body: '{{restaurant}} refunded {{amount}} for order {{orderNumber}}.' },
+      },
+    },
+  },
+
+  'staff.order_placed': {
+    description: 'Restaurant staff: a new order arrived (push next to the screen alarm)',
+    variables: ['orderNumber', 'restaurant', 'fulfilment', 'total'],
+    sample: { ...ORDER_SAMPLE, fulfilment: 'Levering', total: '245,00 kr.' },
+    channels: {
+      push: {
+        da: { subject: 'Ny ordre {{orderNumber}}', body: '{{restaurant}} · {{fulfilment}} · {{total}}' },
+        en: { subject: 'New order {{orderNumber}}', body: '{{restaurant}} · {{fulfilment}} · {{total}}' },
+      },
+    },
+  },
+
+  'staff.order_escalated': {
+    description: 'Owners and managers: an order is not accepted after 3 minutes',
+    variables: ['orderNumber', 'restaurant', 'minutes'],
+    sample: { ...ORDER_SAMPLE, minutes: '3' },
+    channels: {
+      sms: {
+        da: { body: 'Restaurant DK: Ordre {{orderNumber}} hos {{restaurant}} er ikke accepteret efter {{minutes}} min. Åbn ordreskærmen nu.' },
+        en: { body: 'Restaurant DK: Order {{orderNumber}} at {{restaurant}} is not accepted after {{minutes}} min. Open the order screen now.' },
+      },
+    },
+  },
+
+  'staff.delivery_failed': {
+    description: 'Managers: a delivery failed; retry or close it',
+    variables: ['orderNumber', 'reason'],
+    sample: { ...ORDER_SAMPLE, reason: 'kunden svarede ikke' },
+    channels: {
+      push: {
+        da: { subject: 'Levering mislykkedes', body: 'Ordre {{orderNumber}}: {{reason}}. Prøv igen eller luk ordren.' },
+        en: { subject: 'Delivery failed', body: 'Order {{orderNumber}}: {{reason}}. Retry or close the order.' },
+      },
+    },
+  },
+
+  'driver.delivery_assigned': {
+    description: 'Driver: a delivery was assigned to you',
+    variables: ['orderNumber', 'restaurant'],
+    sample: ORDER_SAMPLE,
+    channels: {
+      push: {
+        da: { subject: 'Ny levering', body: 'Ordre {{orderNumber}} fra {{restaurant}}.' },
+        en: { subject: 'New delivery', body: 'Order {{orderNumber}} from {{restaurant}}.' },
+      },
+      in_app: {
+        da: { subject: 'Ny levering', body: 'Ordre {{orderNumber}} fra {{restaurant}} er tildelt dig.' },
+        en: { subject: 'New delivery', body: 'Order {{orderNumber}} from {{restaurant}} is assigned to you.' },
+      },
+    },
+  },
+} as const satisfies Record<string, TemplateDef>;
+
+export type TemplateKey = keyof typeof TEMPLATES;
+export const TEMPLATE_KEYS = Object.keys(TEMPLATES) as TemplateKey[];
+
+export const isTemplateKey = (key: string): key is TemplateKey => key in TEMPLATES;
+
+/** What customers read for a reason code (codes stay in the data, F14). */
+export const REASON_TEXT: Record<Locale, Record<string, string>> = {
+  da: {
+    too_busy: 'travlt lige nu',
+    item_unavailable: 'en vare er udsolgt',
+    closing: 'restauranten lukker',
+    outside_area: 'adressen er uden for leveringsområdet',
+    kitchen_problem: 'problem i køkkenet',
+    customer_request: 'efter dit ønske',
+    no_answer: 'kunden svarede ikke',
+    wrong_address: 'forkert adresse',
+    refused: 'kunden afviste ordren',
+    unsafe: 'utryg leveringssituation',
+    other: 'andet',
+  },
+  en: {
+    too_busy: 'too busy right now',
+    item_unavailable: 'an item is sold out',
+    closing: 'the restaurant is closing',
+    outside_area: 'the address is outside the delivery area',
+    kitchen_problem: 'a kitchen problem',
+    customer_request: 'at your request',
+    no_answer: 'the customer did not answer',
+    wrong_address: 'wrong address',
+    refused: 'the customer refused the order',
+    unsafe: 'an unsafe delivery situation',
+    other: 'other',
+  },
+};
+
+export const reasonText = (locale: Locale, code: unknown) =>
+  typeof code === 'string' ? (REASON_TEXT[locale][code] ?? code) : '';

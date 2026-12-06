@@ -540,6 +540,8 @@ const HEADERS: Record<string, { key: string; value: string }[]> = {
 
 /** Extra notes shown in Postman's request docs. */
 const NOTES: Record<string, string> = {
+  [`GET ${R}/payments/export`]:
+    'A CSV download for the accountant (Danish Excel format). In Postman use **Send and Download** to save the file; `lang=en` for English headers.',
   [`POST ${R}/orders/{orderId}/mark-paid`]:
     'For pickup orders at the counter. In the collection run the demo order was already paid on delivery, so this shows the expected 409 `PAYMENT_STATE_CONFLICT`.',
   [`PUT ${M}/categories/order`]:
@@ -645,7 +647,11 @@ function folderOf(path: string, op: Operation): string {
     /\/drivers$|\/orders\/\{orderId\}\/(assign|unassign|delivery-retry|delivery-close)$/.test(path)
   )
     return '4d · Delivery (manager + driver)';
-  if (/\/orders\/\{orderId\}\/(mark-paid|refunds)$|\/shifts(\/|$)|\/payments\/summary$/.test(path))
+  if (
+    /\/orders\/\{orderId\}\/(mark-paid|refunds)$|\/shifts(\/|$)|\/payments\/(summary|export)$/.test(
+      path,
+    )
+  )
     return '4e · Merchant · Payments & cash';
   if (/\/staff|\/devices|\/device\//.test(path)) return '4c · Merchant · Staff';
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
@@ -1276,6 +1282,7 @@ for (const [folder, list] of entries) {
       by(`POST ${R}/orders/{orderId}/mark-paid`),
       by(`POST ${R}/orders/{orderId}/refunds`),
       by(`GET ${R}/payments/summary`),
+      by(`GET ${R}/payments/export`),
       by(`POST ${S}/{shiftId}/adjustments`),
     ];
     const used = new Set<Item>([...flow, list]);

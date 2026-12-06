@@ -16,7 +16,7 @@ import type { CartAddress } from './cart.js';
 import { FULFILMENTS } from './cart.js';
 import { createdAt, geographyPoint, idColumn, updatedAt } from './columns.js';
 import { restaurants } from './merchants.js';
-import { customers } from './users.js';
+import { customers, LOCALES } from './users.js';
 import { deliveryZones } from './zones.js';
 
 /** F14 state machine; F13 only creates `placed`. */
@@ -114,6 +114,8 @@ export const checkouts = pgTable(
     customerId: uuid('customer_id').references(() => customers.userId, { onDelete: 'set null' }),
     contact: jsonb('contact').$type<OrderContact>().notNull(),
     contactPhone: text('contact_phone').notNull(),
+    /** Language for messages about this checkout (guests have no account locale, F18). */
+    locale: text('locale', { enum: LOCALES }).notNull().default('da'),
     /** `u:{userId}` or `g:{sha256(phone)}`; with the key, the safety net against duplicates. */
     idempotencyScope: text('idempotency_scope').notNull(),
     idempotencyKey: text('idempotency_key').notNull(),

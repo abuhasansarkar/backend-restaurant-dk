@@ -435,6 +435,10 @@ export function apiRoutes(deps: AppDeps): Router {
         validate({ params: ov.restaurantOrdersParams, query: pv.summaryQuery }),
         paymentController.summary,
       ],
+      'payment.export': [
+        validate({ params: ov.restaurantOrdersParams, query: pv.exportQuery }),
+        paymentController.exportCsv,
+      ],
       'restaurant.activity': [
         validate({ query: merchantActivityQuery }),
         auditController.restaurantActivity,

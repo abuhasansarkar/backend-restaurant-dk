@@ -593,6 +593,13 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'report.read',
   },
+  {
+    id: 'payment.export',
+    method: 'get',
+    path: '/restaurants/:restaurantId/payments/export',
+    scope: 'restaurant',
+    permission: 'report.read',
+  },
 ] as const satisfies readonly MerchantRouteSpec[];
 
 export type MerchantRouteId = (typeof MERCHANT_ROUTES)[number]['id'];

@@ -179,6 +179,8 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
   - `POST …/shifts/:shiftId/reconcile` (`handedInCashOre`) locks the shift. Owners correct it later with `POST …/adjustments`.
   - The worker ends shifts open longer than 14 h.
 - `GET …/payments/summary?from&to` (`report.read`): paid, unpaid, uncollected, refunded, cash vs terminal, tips. Commission is always 0.
+- `GET …/payments/export?from&to&lang=da|en` (`report.read`): a CSV with one row per order for the accountant (Danish Excel format).
+- Restaurant guide (Danish): `../docs/guides/kasseafstemning-restauranter.md`.
 - No customer or unauthenticated request can mark a payment paid.
 
 ## Structure (MVC)

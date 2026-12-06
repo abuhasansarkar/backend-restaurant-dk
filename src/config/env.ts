@@ -59,6 +59,12 @@ const envSchema = z.object({
   /** Only "console" exists until an SMS provider is chosen; it is refused in production. */
   SMS_PROVIDER: z.enum(['console']).default('console'),
   SMS_SENDER: z.string().max(11).default('Restaurant'),
+  /** Legal footer of every email (company name, CVR, address); lines separated by "|". */
+  EMAIL_LEGAL_FOOTER: z.string().default('Restaurant DK|CVR 00000000|Danmark'),
+  /** Web push (F18). Generate with `npx web-push generate-vapid-keys`; unset = push off. */
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().default('mailto:support@localhost.test'),
 
   // --- Merchant onboarding (F05) ---
   /** "manual" = admins verify companies by hand; "fake" is for development/tests only. */
