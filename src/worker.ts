@@ -1,0 +1,100 @@
+import 'dotenv/config';
+import './instrument.js';
+import { Worker } from 'bullmq';
+import { authConfigFromEnv } from './config/app-config.js';
+import { createDb, createPool } from './config/db.js';
+import { loadEnv } from './config/env.js';
+import { logger } from './config/logger.js';
+import { createBreachChecker, createMailer, createSmsProvider } from './config/providers.js';
+import { createRedis } from './config/redis.js';
+import { handleDomainEvent } from './jobs/domain-events.js';
+import { relayOutboxBatch } from './jobs/outbox-relay.job.js';
+import { QUEUES, createDomainEventsQueue, type DomainEventJob } from './jobs/queues.js';
+import { createAuthService } from './services/auth.service.js';
+import { createOtpService } from './services/otp.service.js';
+import { createTokenService } from './services/token.service.js';
+import { onShutdown } from './utils/shutdown.js';
+
+const RELAY_INTERVAL_MS = 500;
+const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+
+const env = loadEnv();
+const authConfig = authConfigFromEnv(env);
+const pool = createPool(env.DATABASE_URL, 5);
+const db = createDb(pool);
+const queueConnection = createRedis(env.REDIS_URL, 'restaurant-dk-worker-queue');
+const workerConnection = createRedis(env.REDIS_URL, 'restaurant-dk-worker');
+const mailer = createMailer(env);
+
+const domainEvents = createDomainEventsQueue(queueConnection);
+
+// Outbox relay: DB → BullMQ. jobId = outbox id, so a re-published event is deduplicated by BullMQ.
+let relayRunning = false;
+let stopped = false;
+const relayTimer = setInterval(() => {
+  if (relayRunning || stopped) return;
+  relayRunning = true;
+  relayOutboxBatch(db, async (event) => {
+    await domainEvents.add(
+      event.eventType,
+      {
+        outboxId: event.id,
+        aggregate: event.aggregate,
+        aggregateId: event.aggregateId,
+        eventType: event.eventType,
+        payload: event.payload,
+        occurredAt: event.createdAt.toISOString(),
+      },
+      { jobId: `outbox-${event.id}` },
+    );
+  })
+    .then((count) => {
+      if (count > 0) logger.debug({ count }, 'Outbox events published');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Outbox relay failed'))
+    .finally(() => {
+      relayRunning = false;
+    });
+}, RELAY_INTERVAL_MS);
+
+const domainEventsWorker = new Worker<DomainEventJob>(
+  QUEUES.domainEvents,
+  async (job) => {
+    await handleDomainEvent(job.data, { db, mailer, appPublicUrl: authConfig.appPublicUrl });
+  },
+  { connection: workerConnection, concurrency: 10 },
+);
+domainEventsWorker.on('failed', (job, err) =>
+  logger.error({ err, jobId: job?.id, eventType: job?.name }, 'Domain event job failed'),
+);
+
+// Hourly housekeeping: expired refresh tokens, email tokens and OTP codes.
+const authService = createAuthService({
+  db,
+  config: authConfig,
+  tokens: createTokenService(authConfig.accessTokenSecret),
+  breachChecker: createBreachChecker(env),
+});
+const otpService = createOtpService({
+  db,
+  redis: queueConnection,
+  sms: createSmsProvider(env),
+  config: authConfig,
+});
+const cleanupTimer = setInterval(() => {
+  Promise.all([authService.cleanupExpired(), otpService.cleanupExpired()]).catch((err: unknown) =>
+    logger.error({ err }, 'Auth cleanup failed'),
+  );
+}, CLEANUP_INTERVAL_MS);
+
+logger.info('Worker started');
+
+onShutdown(async () => {
+  stopped = true;
+  clearInterval(relayTimer);
+  clearInterval(cleanupTimer);
+  await domainEventsWorker.close();
+  await domainEvents.close();
+  await pool.end();
+  await Promise.all([queueConnection.quit(), workerConnection.quit()]);
+});

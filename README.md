@@ -1,0 +1,90 @@
+# Restaurant DK — Backend API
+
+Express 5 (TypeScript, MVC) · PostgreSQL 17 + PostGIS · Drizzle ORM · Redis · BullMQ.
+Plans and specifications live in [`../docs`](../docs/README.md). The feature plans are in [`../docs/backend/features`](../docs/backend/features/README.md).
+
+## Requirements
+
+- Node.js ≥ 24 (developed on 26)
+- Docker (local Postgres/Redis/Mailpit and the integration tests)
+
+## Getting started
+
+```bash
+cp .env.example .env
+docker compose up -d --wait   # Postgres+PostGIS :5433, Redis :6379, Mailpit UI :8025
+npm install
+npm run db:migrate
+npm run dev                   # API on http://localhost:4000
+npm run dev:worker            # outbox relay + background jobs (second terminal)
+```
+
+API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/live`, `/health/ready`
+
+## Scripts
+
+| Script                               | What it does                                                                                                                                             |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev` / `dev:worker`                 | API / worker with reload                                                                                                                                 |
+| `build` → `start` / `start:worker`   | Compile to `dist/` and run                                                                                                                               |
+| `typecheck` · `lint` · `format`      | Quality checks                                                                                                                                           |
+| `test:unit`                          | Fast tests, no Docker                                                                                                                                    |
+| `test:integration`                   | Real PostGIS + Redis through Testcontainers (Docker required; the first run pulls images)                                                                |
+| `db:generate`                        | Create a migration from `src/models` changes (commit it)                                                                                                 |
+| `db:migrate` / `db:migrate:prod`     | Apply migrations (dev / compiled release step)                                                                                                           |
+| `admin:create` / `admin:create:prod` | Create a platform admin: `npm run admin:create -- --email a@b.dk --role super`. Prints the TOTP setup URL (password from `ADMIN_PASSWORD`, or generated) |
+
+> **Windows note:** run the tests with `npm test…`, not `npx vitest`. The wrapper in `scripts/vitest.mjs` fixes a Vitest problem when the shell reports a lower-case drive letter (`d:\`), which happens in Git Bash.
+
+## Authentication (F02)
+
+- Browser sessions use httpOnly cookies: `rdk_access` (15 min JWT), `rdk_refresh` (rotated on every use, path `/api/v1/auth`), `rdk_guest` (guest checkout, 7 days).
+- **CSRF:** on unsafe requests that carry those cookies, send the readable `rdk_csrf` cookie value in the `x-csrf-token` header.
+- Non-browser clients may send `Authorization: Bearer <access token>` instead.
+- Admins always need TOTP. Emails (verification, reset) are sent by the worker; in development open Mailpit at http://localhost:8025. SMS codes are printed to the API log (`[dev SMS]`).
+
+## Authorization (F03)
+
+- Named permissions in `src/config/permissions.ts`; routes require permissions, never role names.
+- Merchant endpoints are added as rows in `src/routes/merchant/merchant-route-table.ts` plus a handler with the same id. That automatically applies `tenantScope` (404 for other tenants) and `authorize(permission)`, and adds the route to the cross-tenant test matrix.
+- Admin endpoints use `authorizeAdmin('admin.…')` (admin role + TOTP + permission).
+
+## Structure (MVC)
+
+```
+src/
+  server.ts / worker.ts   entry points (API process, worker process)
+  app.ts                  express app factory (middlewares → routes → error handler)
+  config/                 env (zod-validated), db, redis, logger
+  routes/                 URL → controller mapping (/health, /api/v1/*)
+  controllers/            thin HTTP layer
+  services/               business logic and transactions
+  models/                 Drizzle table schemas (the M in MVC)
+  views/                  response presenters (from F02 onward)
+  middlewares/            requestId, validate, rateLimit, errorHandler, httpLogger
+  jobs/                   BullMQ queues and job handlers (outbox relay)
+  docs/                   OpenAPI registry, per-feature path docs
+  utils/                  errors, money (øre), time (Europe/Copenhagen), shutdown
+drizzle/                  SQL migrations (generated, reviewed, committed)
+tests/unit · tests/integration
+```
+
+## Conventions
+
+- Money is **integer øre**. Timestamps are stored in UTC and business time is computed in **Europe/Copenhagen**.
+- Errors use RFC 9457 problem details with a stable `code` (`application/problem+json`).
+- Controllers are thin; services own DB transactions; domain events go through the **outbox** in the same transaction (`enqueueEvent(tx, …)`).
+- Every endpoint gets a Zod schema and an OpenAPI registration in `src/docs/paths`.
+- No PII in logs.
+
+## Deployment
+
+One Docker image, three commands: `node dist/server.js` (API), `node dist/worker.js` (worker), `node dist/db/migrate.cli.js` (release step, run before the new version starts).
+
+## Feature status
+
+| Feature                                     | Status  |
+| ------------------------------------------- | ------- |
+| F01 Foundation                              | ✅ done |
+| F02 Authentication                          | ✅ done |
+| F03 Authorization (RBAC) & tenant isolation | next    |

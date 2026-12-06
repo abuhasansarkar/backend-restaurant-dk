@@ -1,0 +1,176 @@
+import type { Request, RequestHandler, Response } from 'express';
+import type { AuthConfig } from '../config/app-config.js';
+import type { AccessService } from '../services/access.service.js';
+import type { AuthService, RequestMeta, SessionResult } from '../services/auth.service.js';
+import type { OtpService } from '../services/otp.service.js';
+import type { TokenService } from '../services/token.service.js';
+import {
+  COOKIES,
+  clearSessionCookies,
+  setGuestCookie,
+  setSessionCookies,
+} from '../utils/cookies.js';
+import { AppError, Errors } from '../utils/errors.js';
+import type {
+  ForgotPasswordBody,
+  LoginBody,
+  OtpRequestBody,
+  OtpVerifyBody,
+  RegisterBody,
+  ResetPasswordBody,
+  TokenBody,
+  TotpVerifyBody,
+} from '../validators/auth.validators.js';
+import { membershipSummary } from '../views/merchant.view.js';
+import { sessionView } from '../views/session.view.js';
+
+interface Deps {
+  config: AuthConfig;
+  authService: AuthService;
+  otpService: OtpService;
+  tokens: TokenService;
+  access: AccessService;
+}
+
+const meta = (req: Request): RequestMeta => ({
+  ...(req.ip ? { ip: req.ip } : {}),
+  ...(req.get('user-agent') ? { userAgent: req.get('user-agent') } : {}),
+});
+
+export function createAuthController({ config, authService, otpService, tokens, access }: Deps) {
+  const memberships = async (userId: string) => membershipSummary(await access.get(userId));
+
+  async function respondWithSession(res: Response, session: SessionResult) {
+    setSessionCookies(res, config, session);
+    res.json(
+      sessionView(session.user, {
+        mfa: session.mfa,
+        memberships: await memberships(session.user.id),
+        ...(session.adminRole ? { adminRole: session.adminRole } : {}),
+      }),
+    );
+  }
+
+  const register: RequestHandler = async (req, res) => {
+    await authService.register(req.valid.body as RegisterBody);
+    // Same answer whether or not the email already has an account.
+    res.status(202).json({ status: 'check_your_email' });
+  };
+
+  const login: RequestHandler = async (req, res) => {
+    const result = await authService.login(req.valid.body as LoginBody, meta(req));
+    if (result.kind === 'mfa_challenge') {
+      res.json({ challenge: 'totp', challengeToken: result.challengeToken });
+      return;
+    }
+    await respondWithSession(res, result);
+  };
+
+  const verifyTotp: RequestHandler = async (req, res) => {
+    await respondWithSession(
+      res,
+      await authService.verifyAdminTotp(req.valid.body as TotpVerifyBody, meta(req)),
+    );
+  };
+
+  const refresh: RequestHandler = async (req, res) => {
+    const token = req.cookies?.[COOKIES.refresh] as string | undefined;
+    if (!token) throw new AppError('SESSION_INVALID', 401, 'Session expired, please log in');
+    try {
+      await respondWithSession(res, await authService.refresh(token, meta(req)));
+    } catch (err) {
+      clearSessionCookies(res, config);
+      throw err;
+    }
+  };
+
+  const logout: RequestHandler = async (req, res) => {
+    await authService.logout(req.cookies?.[COOKIES.refresh] as string | undefined);
+    clearSessionCookies(res, config);
+    res.status(204).end();
+  };
+
+  const logoutAll: RequestHandler = async (req, res) => {
+    await authService.logoutAll(req.auth!.userId);
+    clearSessionCookies(res, config);
+    res.status(204).end();
+  };
+
+  const verifyEmail: RequestHandler = async (req, res) => {
+    await authService.verifyEmail((req.valid.body as TokenBody).token);
+    res.status(204).end();
+  };
+
+  const forgotPassword: RequestHandler = async (req, res) => {
+    await authService.forgotPassword((req.valid.body as ForgotPasswordBody).email);
+    res.status(202).json({ status: 'check_your_email' });
+  };
+
+  const resetPassword: RequestHandler = async (req, res) => {
+    await authService.resetPassword(req.valid.body as ResetPasswordBody);
+    clearSessionCookies(res, config);
+    res.status(204).end();
+  };
+
+  const requestOtp: RequestHandler = async (req, res) => {
+    const body = req.valid.body as OtpRequestBody;
+    if (body.purpose === 'verify_phone' && !req.auth) throw Errors.unauthorized();
+    let locale = body.locale;
+    if (!locale && req.auth) locale = (await authService.getUser(req.auth.userId)).locale;
+    const result = await otpService.request({
+      phone: body.phone,
+      purpose: body.purpose,
+      locale: locale ?? 'da',
+      ...(req.auth ? { userId: req.auth.userId } : {}),
+      ...(req.ip ? { ip: req.ip } : {}),
+    });
+    res.status(202).json(result);
+  };
+
+  const verifyOtp: RequestHandler = async (req, res) => {
+    const body = req.valid.body as OtpVerifyBody;
+    if (body.purpose === 'verify_phone') {
+      if (!req.auth) throw Errors.unauthorized();
+      const phone = await otpService.verify({ ...body, userId: req.auth.userId });
+      const user = await authService.setVerifiedPhone(req.auth.userId, phone);
+      res.json(
+        sessionView(user, {
+          mfa: req.auth.mfa,
+          memberships: await memberships(user.id),
+          ...(req.auth.adminRole ? { adminRole: req.auth.adminRole } : {}),
+        }),
+      );
+      return;
+    }
+
+    const phone = await otpService.verify(body);
+    setGuestCookie(res, config, await tokens.signGuest({ phone }));
+    res.json({ guest: { phone } });
+  };
+
+  const session: RequestHandler = async (req, res) => {
+    const user = await authService.getUser(req.auth!.userId);
+    res.json(
+      sessionView(user, {
+        mfa: req.auth!.mfa,
+        memberships: await memberships(user.id),
+        ...(req.auth!.adminRole ? { adminRole: req.auth!.adminRole } : {}),
+      }),
+    );
+  };
+
+  return {
+    register,
+    login,
+    verifyTotp,
+    refresh,
+    logout,
+    logoutAll,
+    verifyEmail,
+    forgotPassword,
+    resetPassword,
+    requestOtp,
+    verifyOtp,
+    session,
+  };
+}

@@ -1,0 +1,16 @@
+import type pg from 'pg';
+import type { Redis } from 'ioredis';
+import type { AppConfig } from './config/app-config.js';
+import type { Db } from './config/db.js';
+import type { PasswordBreachChecker } from './integrations/passwords/breach-checker.js';
+import type { SmsProvider } from './integrations/sms/sms-provider.js';
+
+/** Everything the HTTP app needs, injected so tests can pass real containers or fakes. */
+export interface AppDeps {
+  config: AppConfig;
+  pool: pg.Pool;
+  db: Db;
+  redis: Redis;
+  sms: SmsProvider;
+  breachChecker: PasswordBreachChecker;
+}

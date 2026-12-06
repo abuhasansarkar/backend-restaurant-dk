@@ -1,0 +1,125 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  foreignKey,
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  unique,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { createdAt, idColumn, updatedAt } from './columns.js';
+import { users } from './users.js';
+
+export const MERCHANT_STATUSES = ['applied', 'verified', 'suspended'] as const;
+export const RESTAURANT_STATUSES = ['draft', 'live', 'paused', 'suspended'] as const;
+export const MEMBERSHIP_STATUSES = ['active', 'removed'] as const;
+/** Restaurant-level staff roles. "Owner" is a merchant-wide flag on the membership, not a role here. */
+export const STAFF_ROLES = ['manager', 'cashier', 'kitchen', 'driver'] as const;
+
+export type MerchantStatus = (typeof MERCHANT_STATUSES)[number];
+export type RestaurantStatus = (typeof RESTAURANT_STATUSES)[number];
+export type StaffRole = (typeof STAFF_ROLES)[number];
+
+/**
+ * Tenant root: the company (CVR) that bought the POS terminal.
+ * F03 creates the minimal table; F05 (onboarding) adds address, VAT, DAC7 and POS fields.
+ */
+export const merchants = pgTable(
+  'merchants',
+  {
+    id: idColumn(),
+    legalName: text('legal_name').notNull(),
+    cvr: text('cvr').notNull(),
+    status: text('status', { enum: MERCHANT_STATUSES }).notNull().default('applied'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('merchants_cvr_uq').on(t.cvr),
+    check('merchants_cvr_format', sql`${t.cvr} ~ '^[0-9]{8}$'`),
+  ],
+);
+
+/** F03 creates the minimal table; F06 adds address, location, hours and service settings. */
+export const restaurants = pgTable(
+  'restaurants',
+  {
+    id: idColumn(),
+    merchantId: uuid('merchant_id')
+      .notNull()
+      .references(() => merchants.id, { onDelete: 'restrict' }),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    status: text('status', { enum: RESTAURANT_STATUSES }).notNull().default('draft'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('restaurants_slug_uq').on(t.slug),
+    index('restaurants_merchant_idx').on(t.merchantId),
+    // Target of the composite FK that keeps staff roles inside their merchant.
+    unique('restaurants_id_merchant_uq').on(t.id, t.merchantId),
+  ],
+);
+
+export const merchantMemberships = pgTable(
+  'merchant_memberships',
+  {
+    id: idColumn(),
+    merchantId: uuid('merchant_id')
+      .notNull()
+      .references(() => merchants.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    isOwner: boolean('is_owner').notNull().default(false),
+    status: text('status', { enum: MEMBERSHIP_STATUSES }).notNull().default('active'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('merchant_memberships_merchant_user_uq').on(t.merchantId, t.userId),
+    // MVP rule: a person works for at most one merchant at a time.
+    uniqueIndex('merchant_memberships_one_active_per_user_uq')
+      .on(t.userId)
+      .where(sql`${t.status} = 'active'`),
+    unique('merchant_memberships_id_merchant_uq').on(t.id, t.merchantId),
+  ],
+);
+
+/**
+ * Which roles a member has in which restaurant. `merchant_id` is denormalised so two composite
+ * foreign keys can guarantee the restaurant belongs to the membership's merchant (F03 §4).
+ */
+export const membershipRestaurantRoles = pgTable(
+  'membership_restaurant_roles',
+  {
+    membershipId: uuid('membership_id').notNull(),
+    merchantId: uuid('merchant_id').notNull(),
+    restaurantId: uuid('restaurant_id').notNull(),
+    role: text('role', { enum: STAFF_ROLES }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.membershipId, t.restaurantId, t.role] }),
+    foreignKey({
+      name: 'mrr_membership_same_merchant_fk',
+      columns: [t.membershipId, t.merchantId],
+      foreignColumns: [merchantMemberships.id, merchantMemberships.merchantId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'mrr_restaurant_same_merchant_fk',
+      columns: [t.restaurantId, t.merchantId],
+      foreignColumns: [restaurants.id, restaurants.merchantId],
+    }).onDelete('cascade'),
+    index('mrr_restaurant_idx').on(t.restaurantId),
+  ],
+);
+
+export type Merchant = typeof merchants.$inferSelect;
+export type Restaurant = typeof restaurants.$inferSelect;
+export type MerchantMembership = typeof merchantMemberships.$inferSelect;

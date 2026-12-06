@@ -1,0 +1,36 @@
+import { OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
+import { registry } from './registry.js';
+// Path registrations (import for side effects). Add one line per feature.
+import './paths/health.docs.js';
+import './paths/auth.docs.js';
+import './paths/merchant.docs.js';
+
+let cached: ReturnType<OpenApiGeneratorV31['generateDocument']> | undefined;
+
+export function buildOpenApiDocument() {
+  cached ??= new OpenApiGeneratorV31(registry.definitions).generateDocument({
+    openapi: '3.1.0',
+    info: {
+      title: 'Restaurant DK API',
+      version: '0.1.0',
+      description:
+        'Danish zero-commission multi-vendor food marketplace. Money is integer øre (DKK); timestamps are ISO 8601 UTC.',
+    },
+    servers: [{ url: '/' }],
+  });
+  return cached;
+}
+
+/** Minimal docs page using the Scalar CDN bundle (served only when API_DOCS_ENABLED=true). */
+export const DOCS_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restaurant DK API</title>
+  </head>
+  <body>
+    <script id="api-reference" data-url="/api/v1/openapi.json"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+  </body>
+</html>`;

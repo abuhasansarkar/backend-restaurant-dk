@@ -1,0 +1,43 @@
+import { Router, type RequestHandler } from 'express';
+import { authorize, tenantScope } from '../../middlewares/tenant.js';
+import type { AccessService } from '../../services/access.service.js';
+import {
+  MERCHANT_ROUTES,
+  RESTAURANT_PARAM,
+  type MerchantRouteId,
+  type MerchantRouteSpec,
+} from './merchant-route-table.js';
+
+/** Fails at startup if a table row breaks the scoping convention. */
+export function assertRouteSpec(spec: MerchantRouteSpec) {
+  const scoped = spec.path.startsWith(`/restaurants/:${RESTAURANT_PARAM}`);
+  if (spec.scope === 'restaurant' && !scoped) {
+    throw new Error(
+      `Merchant route ${spec.id}: restaurant scope needs /restaurants/:${RESTAURANT_PARAM}`,
+    );
+  }
+  if (spec.scope === 'merchant' && spec.path.includes(`:${RESTAURANT_PARAM}`)) {
+    throw new Error(`Merchant route ${spec.id}: merchant scope must not take :${RESTAURANT_PARAM}`);
+  }
+}
+
+/**
+ * /api/v1/merchant. Handlers are keyed by route id: a missing handler is a type error, and a
+ * handler cannot be mounted without its tenantScope/authorize chain.
+ */
+export function merchantRoutes(
+  access: AccessService,
+  handlers: Record<MerchantRouteId, RequestHandler | RequestHandler[]>,
+): Router {
+  const router = Router();
+  for (const spec of MERCHANT_ROUTES as readonly MerchantRouteSpec[]) {
+    assertRouteSpec(spec);
+    const chain: RequestHandler[] = [
+      tenantScope(access, spec.scope === 'restaurant' ? { param: RESTAURANT_PARAM } : {}),
+    ];
+    if (spec.permission) chain.push(authorize(spec.permission));
+    const handler = handlers[spec.id as MerchantRouteId];
+    router[spec.method](spec.path, ...chain, ...(Array.isArray(handler) ? handler : [handler]));
+  }
+  return router;
+}

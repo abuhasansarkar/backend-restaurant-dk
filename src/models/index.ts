@@ -1,0 +1,5 @@
+// Drizzle schema registry. Each feature adds its own model file and re-exports it here.
+export * from './platform.js';
+export * from './users.js';
+export * from './auth.js';
+export * from './merchants.js';

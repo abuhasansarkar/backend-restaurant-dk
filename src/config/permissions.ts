@@ -1,0 +1,117 @@
+import type { StaffRole } from '../models/merchants.js';
+import type { AdminRole } from '../models/users.js';
+
+/**
+ * THE permission table (F03 §3). Routes require named permissions, never raw role names.
+ * Changing who may do what is a one-line change here, reviewed like any security change.
+ *
+ * Merchant permissions are checked per restaurant. A merchant owner has every merchant
+ * permission in every restaurant of the merchant.
+ */
+export const MERCHANT_PERMISSIONS = [
+  'restaurant.read',
+  'restaurant.write', // profile, settings (F06)
+  'restaurant.hours.write',
+  'restaurant.pause', // pause/resume, busy mode, prep time
+  'zone.write',
+  'menu.read',
+  'menu.write',
+  'menu.availability.write', // sold out / back in stock
+  'order.read',
+  'order.accept',
+  'order.reject',
+  'order.status.write', // preparing / ready / handed over
+  'order.payment.mark_paid',
+  'delivery.manage', // assign drivers, see all tasks of the restaurant
+  'delivery.own', // a driver's own tasks and shifts
+  'staff.read',
+  'staff.write', // invite, change roles, remove (never owners, F15)
+  'report.read',
+  'merchant.settings.write', // owner only: company, billing, owners
+] as const;
+
+export const ADMIN_PERMISSIONS = [
+  'admin.merchant.read',
+  'admin.merchant.review', // applications, POS verification, restaurant activation
+  'admin.merchant.suspend',
+  'admin.order.read',
+  'admin.order.cancel', // with a reason
+  'admin.customer.read',
+  'admin.customer.block',
+  'admin.complaint.manage',
+  'admin.catalog.write', // menus/prices of any restaurant (super only, audited)
+  'admin.settings.write', // feature flags, app settings
+  'admin.user.manage', // admin accounts
+  'admin.audit.read',
+] as const;
+
+export type MerchantPermission = (typeof MERCHANT_PERMISSIONS)[number];
+export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
+
+const ALL_STAFF = ['manager', 'cashier', 'kitchen', 'driver'] as const;
+const FLOOR = ['manager', 'cashier', 'kitchen'] as const;
+
+/** Roles (besides owners) that hold each merchant permission. */
+const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
+  'restaurant.read': ALL_STAFF,
+  'restaurant.write': ['manager'],
+  'restaurant.hours.write': ['manager'],
+  'restaurant.pause': ['manager', 'cashier'],
+  'zone.write': ['manager'],
+  'menu.read': FLOOR,
+  'menu.write': ['manager'],
+  'menu.availability.write': FLOOR,
+  'order.read': FLOOR,
+  'order.accept': FLOOR,
+  'order.reject': ['manager', 'cashier'],
+  'order.status.write': FLOOR,
+  'order.payment.mark_paid': ['manager', 'cashier'],
+  'delivery.manage': ['manager', 'cashier'],
+  'delivery.own': ['driver'],
+  'staff.read': ['manager'],
+  'staff.write': ['manager'],
+  'report.read': ['manager'],
+  'merchant.settings.write': [],
+};
+
+const ADMIN_GRANTS: Record<AdminPermission, readonly AdminRole[]> = {
+  'admin.merchant.read': ['super', 'support', 'sales'],
+  'admin.merchant.review': ['super', 'sales'],
+  'admin.merchant.suspend': ['super'],
+  'admin.order.read': ['super', 'support'],
+  'admin.order.cancel': ['super', 'support'],
+  'admin.customer.read': ['super', 'support'],
+  'admin.customer.block': ['super', 'support'],
+  'admin.complaint.manage': ['super', 'support'],
+  'admin.catalog.write': ['super'],
+  'admin.settings.write': ['super'],
+  'admin.user.manage': ['super'],
+  'admin.audit.read': ['super', 'support'],
+};
+
+/**
+ * What staff of a suspended merchant may still do (F03 §9): read their history and reports.
+ * Everything else returns 403 MERCHANT_SUSPENDED.
+ */
+export const ALLOWED_WHEN_SUSPENDED: ReadonlySet<MerchantPermission> = new Set([
+  'restaurant.read',
+  'order.read',
+  'report.read',
+  'staff.read',
+]);
+
+export function roleHasPermission(role: StaffRole | 'owner', permission: MerchantPermission) {
+  return role === 'owner' || MERCHANT_GRANTS[permission].includes(role);
+}
+
+export function permissionsForRoles(roles: readonly (StaffRole | 'owner')[]): MerchantPermission[] {
+  return MERCHANT_PERMISSIONS.filter((p) => roles.some((r) => roleHasPermission(r, p)));
+}
+
+export function adminHasPermission(role: AdminRole, permission: AdminPermission) {
+  return ADMIN_GRANTS[permission].includes(role);
+}
+
+export function adminPermissions(role: AdminRole): AdminPermission[] {
+  return ADMIN_PERMISSIONS.filter((p) => adminHasPermission(role, p));
+}

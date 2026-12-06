@@ -1,0 +1,102 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`admin permission table > matches the reviewed admin matrix 1`] = `
+{
+  "sales": [
+    "admin.merchant.read",
+    "admin.merchant.review",
+  ],
+  "super": [
+    "admin.merchant.read",
+    "admin.merchant.review",
+    "admin.merchant.suspend",
+    "admin.order.read",
+    "admin.order.cancel",
+    "admin.customer.read",
+    "admin.customer.block",
+    "admin.complaint.manage",
+    "admin.catalog.write",
+    "admin.settings.write",
+    "admin.user.manage",
+    "admin.audit.read",
+  ],
+  "support": [
+    "admin.merchant.read",
+    "admin.order.read",
+    "admin.order.cancel",
+    "admin.customer.read",
+    "admin.customer.block",
+    "admin.complaint.manage",
+    "admin.audit.read",
+  ],
+}
+`;
+
+exports[`merchant permission table > matches the reviewed role × permission matrix 1`] = `
+{
+  "cashier": [
+    "restaurant.read",
+    "restaurant.pause",
+    "menu.read",
+    "menu.availability.write",
+    "order.read",
+    "order.accept",
+    "order.reject",
+    "order.status.write",
+    "order.payment.mark_paid",
+    "delivery.manage",
+  ],
+  "driver": [
+    "restaurant.read",
+    "delivery.own",
+  ],
+  "kitchen": [
+    "restaurant.read",
+    "menu.read",
+    "menu.availability.write",
+    "order.read",
+    "order.accept",
+    "order.status.write",
+  ],
+  "manager": [
+    "restaurant.read",
+    "restaurant.write",
+    "restaurant.hours.write",
+    "restaurant.pause",
+    "zone.write",
+    "menu.read",
+    "menu.write",
+    "menu.availability.write",
+    "order.read",
+    "order.accept",
+    "order.reject",
+    "order.status.write",
+    "order.payment.mark_paid",
+    "delivery.manage",
+    "staff.read",
+    "staff.write",
+    "report.read",
+  ],
+  "owner": [
+    "restaurant.read",
+    "restaurant.write",
+    "restaurant.hours.write",
+    "restaurant.pause",
+    "zone.write",
+    "menu.read",
+    "menu.write",
+    "menu.availability.write",
+    "order.read",
+    "order.accept",
+    "order.reject",
+    "order.status.write",
+    "order.payment.mark_paid",
+    "delivery.manage",
+    "delivery.own",
+    "staff.read",
+    "staff.write",
+    "report.read",
+    "merchant.settings.write",
+  ],
+}
+`;

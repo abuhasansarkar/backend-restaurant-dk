@@ -1,0 +1,72 @@
+import { randomBytes } from 'node:crypto';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
+import type { Express } from 'express';
+import type { AppDeps } from '../../src/app-deps.js';
+import { createApp } from '../../src/app.js';
+import type { AppConfig } from '../../src/config/app-config.js';
+import { createDb, createPool } from '../../src/config/db.js';
+import { createRedis } from '../../src/config/redis.js';
+import { runMigrations } from '../../src/db/migrate.js';
+import { NoopBreachChecker } from '../../src/integrations/passwords/breach-checker.js';
+import { ConsoleSmsProvider } from '../../src/integrations/sms/sms-provider.js';
+
+export const POSTGIS_IMAGE = 'postgis/postgis:17-3.5';
+export const REDIS_IMAGE = 'redis:7-alpine';
+
+export const TEST_ENCRYPTION_KEY = randomBytes(32);
+
+export const testConfig = (overrides: Partial<AppConfig> = {}): AppConfig => ({
+  nodeEnv: 'test',
+  corsOrigins: ['http://localhost:3000'],
+  trustProxy: 0,
+  apiDocsEnabled: true,
+  rateLimit: { points: 10_000, durationSeconds: 60 },
+  auth: {
+    accessTokenSecret: 'test-secret-that-is-long-enough-for-hs256-signing',
+    encryptionKey: TEST_ENCRYPTION_KEY,
+    cookieSecure: false,
+    appPublicUrl: 'http://localhost:3000',
+  },
+  ...overrides,
+});
+
+export interface TestInfra {
+  deps: Omit<AppDeps, 'config'> & { sms: ConsoleSmsProvider };
+  makeApp: (config?: Partial<AppConfig>) => Express;
+  pgContainer: StartedPostgreSqlContainer;
+  redisContainer: StartedRedisContainer;
+  stop: () => Promise<void>;
+}
+
+/** Starts real PostGIS + Redis containers, runs all migrations, and returns app factories. */
+export async function startTestInfra(): Promise<TestInfra> {
+  const [pgContainer, redisContainer] = await Promise.all([
+    new PostgreSqlContainer(POSTGIS_IMAGE).start(),
+    new RedisContainer(REDIS_IMAGE).start(),
+  ]);
+
+  const pool = createPool(pgContainer.getConnectionUri(), 10);
+  const db = createDb(pool);
+  await runMigrations(db);
+  const redis = createRedis(redisContainer.getConnectionUrl(), 'test');
+  const deps = {
+    pool,
+    db,
+    redis,
+    sms: new ConsoleSmsProvider('Test'),
+    breachChecker: new NoopBreachChecker(),
+  };
+
+  return {
+    deps,
+    pgContainer,
+    redisContainer,
+    makeApp: (config) => createApp({ ...deps, config: testConfig(config) }),
+    stop: async () => {
+      await redis.quit();
+      await pool.end();
+      await Promise.all([pgContainer.stop(), redisContainer.stop()]);
+    },
+  };
+}

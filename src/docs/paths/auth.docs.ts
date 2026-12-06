@@ -1,0 +1,215 @@
+import { z } from 'zod';
+import {
+  forgotPasswordBody,
+  loginBody,
+  otpRequestBody,
+  otpVerifyBody,
+  registerBody,
+  resetPasswordBody,
+  tokenBody,
+  totpVerifyBody,
+} from '../../validators/auth.validators.js';
+import { MERCHANT_STATUSES, STAFF_ROLES } from '../../models/merchants.js';
+import { problemResponse, registry } from '../registry.js';
+
+const SessionSchema = registry.register(
+  'Session',
+  z.object({
+    user: z.object({
+      id: z.uuid(),
+      email: z.string().nullable(),
+      emailVerified: z.boolean(),
+      phone: z.string().nullable(),
+      phoneVerified: z.boolean(),
+      firstName: z.string().nullable(),
+      lastName: z.string().nullable(),
+      locale: z.enum(['da', 'en']),
+    }),
+    admin: z.object({ role: z.enum(['super', 'support', 'sales']), mfa: z.boolean() }).nullable(),
+    memberships: z.array(
+      z.object({
+        merchantId: z.uuid(),
+        merchantName: z.string(),
+        merchantStatus: z.enum(MERCHANT_STATUSES),
+        isOwner: z.boolean(),
+        restaurants: z.array(
+          z.object({
+            id: z.uuid(),
+            name: z.string(),
+            roles: z.array(z.enum([...STAFF_ROLES, 'owner'])),
+          }),
+        ),
+      }),
+    ),
+  }),
+);
+
+const json = (schema: z.ZodType) => ({ content: { 'application/json': { schema } } });
+const body = (schema: z.ZodType) => ({ body: json(schema) });
+const csrfNote =
+  'Browser requests that carry session cookies must send the `rdk_csrf` cookie value in the `x-csrf-token` header.';
+
+const errors = {
+  400: problemResponse('Validation error (VALIDATION_FAILED, WEAK_PASSWORD, OTP_INVALID, …)'),
+  429: problemResponse('Rate limited'),
+};
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/register',
+  tags: ['Auth'],
+  summary: 'Register a customer (always 202; a verification email is sent)',
+  request: body(registerBody),
+  responses: {
+    202: { description: 'Accepted', ...json(z.object({ status: z.literal('check_your_email') })) },
+    ...errors,
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/login',
+  tags: ['Auth'],
+  summary: 'Log in with email and password',
+  description:
+    'Sets `rdk_access` and `rdk_refresh` cookies. Admin accounts get a TOTP challenge instead.',
+  request: body(loginBody),
+  responses: {
+    200: {
+      description: 'Session, or a TOTP challenge for admins',
+      ...json(
+        z.union([
+          SessionSchema,
+          z.object({ challenge: z.literal('totp'), challengeToken: z.string() }),
+        ]),
+      ),
+    },
+    401: problemResponse('INVALID_CREDENTIALS'),
+    403: problemResponse('ACCOUNT_BLOCKED'),
+    ...errors,
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/admin/totp/verify',
+  tags: ['Auth'],
+  summary: 'Complete admin login with a TOTP code',
+  request: body(totpVerifyBody),
+  responses: {
+    200: { description: 'Admin session', ...json(SessionSchema) },
+    401: problemResponse('TOTP_INVALID, CHALLENGE_EXPIRED'),
+    ...errors,
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/refresh',
+  tags: ['Auth'],
+  summary: 'Rotate the refresh token and get a new access token',
+  description: `Uses the \`rdk_refresh\` cookie. Reusing an old refresh token logs out every device of that session. ${csrfNote}`,
+  responses: {
+    200: { description: 'New session', ...json(SessionSchema) },
+    401: problemResponse('SESSION_INVALID, TOKEN_REUSED'),
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/logout',
+  tags: ['Auth'],
+  summary: 'Log out this session',
+  description: csrfNote,
+  responses: { 204: { description: 'Logged out' } },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/logout-all',
+  tags: ['Auth'],
+  summary: 'Log out all sessions of the current user',
+  description: csrfNote,
+  responses: {
+    204: { description: 'Logged out everywhere' },
+    401: problemResponse('UNAUTHORIZED'),
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/verify-email',
+  tags: ['Auth'],
+  summary: 'Confirm an email address with the emailed token',
+  request: body(tokenBody),
+  responses: { 204: { description: 'Verified' }, 400: problemResponse('TOKEN_INVALID') },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/password/forgot',
+  tags: ['Auth'],
+  summary: 'Request a password reset email (always 202)',
+  request: body(forgotPasswordBody),
+  responses: { 202: { description: 'Accepted' }, ...errors },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/password/reset',
+  tags: ['Auth'],
+  summary: 'Set a new password with the emailed token (logs out all sessions)',
+  request: body(resetPasswordBody),
+  responses: {
+    204: { description: 'Password changed' },
+    400: problemResponse('TOKEN_INVALID, WEAK_PASSWORD'),
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/otp/request',
+  tags: ['Auth'],
+  summary: 'Send an SMS code',
+  description:
+    '`verify_phone` requires a signed-in user; `guest_checkout` is public. Limits: 3 per phone per 15 min, 10 per day, 5 per IP per hour.',
+  request: body(otpRequestBody),
+  responses: {
+    202: {
+      description: 'Code sent',
+      ...json(z.object({ phone: z.string(), expiresInSeconds: z.number() })),
+    },
+    400: problemResponse('PHONE_INVALID'),
+    429: problemResponse('OTP_RATE_LIMITED'),
+    503: problemResponse('SMS_UNAVAILABLE'),
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/otp/verify',
+  tags: ['Auth'],
+  summary: 'Verify an SMS code',
+  description:
+    '`verify_phone` returns the updated session; `guest_checkout` sets the `rdk_guest` cookie (7 days).',
+  request: body(otpVerifyBody),
+  responses: {
+    200: {
+      description: 'Verified',
+      ...json(z.union([SessionSchema, z.object({ guest: z.object({ phone: z.string() }) })])),
+    },
+    400: problemResponse('OTP_INVALID, OTP_EXPIRED'),
+    409: problemResponse('PHONE_IN_USE'),
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/me/session',
+  tags: ['Me'],
+  summary: 'The signed-in user',
+  responses: {
+    200: { description: 'Session', ...json(SessionSchema) },
+    401: problemResponse('UNAUTHORIZED'),
+  },
+});
