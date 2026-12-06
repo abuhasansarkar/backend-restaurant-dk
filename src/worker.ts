@@ -25,6 +25,9 @@ import { UnconfiguredStorage } from './integrations/storage/object-storage.js';
 import { media } from './models/media.js';
 import { processMedia } from './services/image-processing.js';
 import { cleanupMedia } from './services/media.service.js';
+import { clearExpiredSoldOut } from './services/menu.service.js';
+import { MENU_REVALIDATE_DEBOUNCE_MS } from './config/menu.js';
+import { MENU_REVALIDATE_EVENT } from './jobs/handlers/restaurant-events.handler.js';
 import { AUDIT_PARTITION_MONTHS_AHEAD, AUDIT_RETENTION } from './config/audit.js';
 import { createAccessService } from './services/access.service.js';
 import { maintainAuditPartitions } from './services/audit.service.js';
@@ -95,6 +98,29 @@ const domainEventsWorker = new Worker<DomainEventJob>(
         env.FRONTEND_REVALIDATE_URL && env.REVALIDATE_SECRET
           ? { url: env.FRONTEND_REVALIDATE_URL, secret: env.REVALIDATE_SECRET }
           : null,
+      scheduleMenuRevalidation: async (restaurantId, slug) => {
+        await domainEvents.add(
+          MENU_REVALIDATE_EVENT,
+          {
+            outboxId: 0,
+            aggregate: 'restaurant',
+            aggregateId: restaurantId,
+            eventType: MENU_REVALIDATE_EVENT,
+            payload: { restaurantId, slug },
+            occurredAt: new Date().toISOString(),
+          },
+          {
+            delay: MENU_REVALIDATE_DEBOUNCE_MS,
+            // Debounce: a newer change replaces the waiting job and restarts the delay.
+            deduplication: {
+              id: `menu-revalidate-${restaurantId}`,
+              ttl: MENU_REVALIDATE_DEBOUNCE_MS,
+              extend: true,
+              replace: true,
+            },
+          },
+        );
+      },
       enqueueImageProcessing: async (mediaId) => {
         await imageQueue.add('process', { mediaId }, { jobId: `media-${mediaId}` });
       },
@@ -158,6 +184,12 @@ function housekeeping() {
       })
       .catch((err: unknown) => logger.error({ err }, 'Media cleanup failed'));
   }
+  // Menu (F08): expired "sold out" marks (the public menu also checks them lazily).
+  clearExpiredSoldOut(db)
+    .then((ids) => {
+      if (ids.length) logger.info({ restaurants: ids.length }, 'Sold-out marks cleared');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Sold-out cleanup failed'));
   // D7: terminal grace period (F05).
   runPosGraceCheck(db, access)
     .then((r) => {

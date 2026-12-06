@@ -3,6 +3,7 @@ import type { Db } from '../config/db.js';
 import type { RestaurantTenantContext, TenantContext } from '../middlewares/tenant.js';
 import { openingHours } from '../models/hours.js';
 import { media } from '../models/media.js';
+import { hasPublishableItem } from './menu.service.js';
 import { merchants, restaurants, type Restaurant } from '../models/merchants.js';
 import { posDevices } from '../models/onboarding.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
@@ -21,7 +22,7 @@ export type GoLiveBlocker =
   | 'NO_ADDRESS' // F06: address and map pin
   | 'NO_SERVICE_ENABLED' // F06: neither delivery nor pickup
   | 'NO_LOGO' // F07
-  | 'NO_MENU_ITEMS' // F08
+  | 'NO_MENU_ITEMS' // F08: ≥1 available item with declared allergens
   | 'NO_DELIVERY_ZONE_OR_PICKUP'; // F10
 
 type GoLiveCheck = (db: DbOrTx, restaurant: Restaurant) => Promise<GoLiveBlocker | null>;
@@ -77,6 +78,9 @@ export const GO_LIVE_CHECKS: GoLiveCheck[] = [
       .limit(1);
     return logo ? null : 'NO_LOGO';
   },
+  // F08
+  async (db, restaurant) =>
+    (await hasPublishableItem(db, restaurant.id)) ? null : 'NO_MENU_ITEMS',
 ];
 
 export async function goLiveBlockers(db: DbOrTx, restaurant: Restaurant): Promise<GoLiveBlocker[]> {

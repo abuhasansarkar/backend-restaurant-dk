@@ -73,6 +73,14 @@ API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/li
 - Only `public/*` is readable (served via `MEDIA_PUBLIC_BASE_URL`, a CDN in production); originals stay private and are deleted after 7 days, unattached uploads after 24 h.
 - Attach images in the owning transaction with `attachMedia()` / `detachMedia()` from `src/services/media.service.ts` (one image per entity; F08 uses `menu_item`).
 
+## Menu (F08)
+
+- Editor: `GET/POST/PATCH/PUT/DELETE /api/v1/merchant/restaurants/:rid/menu/…` (`menu.write`; availability via `menu.availability.write` for cashier/kitchen). Every change is audited, writes a `menu.changed` outbox event and bumps the Redis menu cache version (`bumpMenuVersion`).
+- Public: `GET /api/v1/restaurants/:slug/menu` (`max-age=15`) shows only declared, available, orderable items. Time windows and sold-out marks are applied per request. `GET /api/v1/allergens` lists the 14 EU allergens.
+- Composite FKs `(id, restaurant_id)` keep every menu link inside one restaurant at the database level.
+- Import: `POST …/menu/import` (and `/api/v1/admin/restaurants/:id/menu/import`) accepts `text/csv` or JSON, `?dryRun=true` by default, `&mode=replace` to remove missing SKUs. It is idempotent by SKU, and any error changes nothing (row-numbered `IMPORT_INVALID`).
+- An item is customer-visible only with an allergen declaration (`allergens_declared_at`); go-live needs at least one (`NO_MENU_ITEMS`).
+
 ## Structure (MVC)
 
 ```
@@ -116,4 +124,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F05 Merchant onboarding                     | ✅ done |
 | F06 Restaurant profile, hours & status      | ✅ done |
 | F07 Uploads (logo, cover, images)           | ✅ done |
-| F08 Menu management                         | next    |
+| F08 Menu management                         | ✅ done |
+| F09 Addresses & geocoding                   | next    |

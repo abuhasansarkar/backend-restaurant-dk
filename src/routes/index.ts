@@ -1,13 +1,15 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import type { AppDeps } from '../app-deps.js';
 import { createAuditController } from '../controllers/audit.controller.js';
 import { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
 import { createAuthController } from '../controllers/auth.controller.js';
 import { createMediaController } from '../controllers/media.controller.js';
+import { createMenuController } from '../controllers/menu.controller.js';
 import { createMerchantController } from '../controllers/merchant.controller.js';
 import { createOnboardingController } from '../controllers/onboarding.controller.js';
 import { createRestaurantController } from '../controllers/restaurant.controller.js';
 import { authenticate } from '../middlewares/authenticate.js';
+import { MENU_LIMITS } from '../config/menu.js';
 import { csrfProtection } from '../middlewares/csrf.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
 import { validate } from '../middlewares/validate.js';
@@ -16,6 +18,9 @@ import { createAdminMerchantsService } from '../services/admin-merchants.service
 import { createAuthService } from '../services/auth.service.js';
 import { createMediaService } from '../services/media.service.js';
 import { createMembershipService } from '../services/membership.service.js';
+import { createMenuImportService } from '../services/menu-import.service.js';
+import { createPublicMenuService } from '../services/menu-public.service.js';
+import { createMenuService } from '../services/menu.service.js';
 import { createOnboardingService } from '../services/onboarding.service.js';
 import { createOtpService } from '../services/otp.service.js';
 import { createRestaurantProfileService } from '../services/restaurant-profile.service.js';
@@ -23,6 +28,7 @@ import { createRestaurantSetupService } from '../services/restaurant-setup.servi
 import { createTokenService } from '../services/token.service.js';
 import { merchantActivityQuery } from '../validators/audit.validators.js';
 import { mediaParams, presignBody } from '../validators/media.validators.js';
+import * as mv from '../validators/menu.validators.js';
 import {
   applyBody,
   createRestaurantBody,
@@ -83,7 +89,7 @@ export function apiRoutes(deps: AppDeps): Router {
   const restaurantSetup = createRestaurantSetupService({ db: deps.db, access });
   const restaurantController = createRestaurantController({
     profile: createRestaurantProfileService({ db: deps.db, access }),
-    publicUrl: (key) => deps.storage.publicUrl(key),
+    publicUrl: (key: string) => deps.storage.publicUrl(key),
   });
   const onboardingController = createOnboardingController({
     db: deps.db,
@@ -97,6 +103,15 @@ export function apiRoutes(deps: AppDeps): Router {
   const mediaController = createMediaController({
     media: createMediaService({ db: deps.db, storage: deps.storage }),
     storage: deps.storage,
+  });
+  const publicUrl = (key: string) => deps.storage.publicUrl(key);
+  const menuService = createMenuService({ db: deps.db, redis: deps.redis });
+  const menuController = createMenuController({
+    db: deps.db,
+    menu: menuService,
+    imports: createMenuImportService({ db: deps.db, menu: menuService }),
+    publicMenu: createPublicMenuService({ db: deps.db, redis: deps.redis, publicUrl }),
+    publicUrl,
   });
   const presignLimit = rateLimit(deps.redis, {
     keyPrefix: 'merchant:upload-presign',
@@ -164,6 +179,75 @@ export function apiRoutes(deps: AppDeps): Router {
       'media.presign': [presignLimit, validate({ body: presignBody }), mediaController.presign],
       'media.complete': [validate({ params: mediaParams }), mediaController.complete],
       'media.get': [validate({ params: mediaParams }), mediaController.get],
+      'menu.get': menuController.get,
+      'menu.category.create': [
+        validate({ body: mv.createCategoryBody }),
+        menuController.createCategory,
+      ],
+      'menu.category.order': [validate({ body: mv.orderBody }), menuController.orderCategories],
+      'menu.category.update': [
+        validate({ params: mv.categoryParams, body: mv.updateCategoryBody }),
+        menuController.updateCategory,
+      ],
+      'menu.category.delete': [
+        validate({ params: mv.categoryParams }),
+        menuController.deleteCategory,
+      ],
+      'menu.item.order': [
+        validate({ params: mv.categoryParams, body: mv.orderBody }),
+        menuController.orderItems,
+      ],
+      'menu.item.create': [validate({ body: mv.createItemBody }), menuController.createItem],
+      'menu.item.update': [
+        validate({ params: mv.itemParams, body: mv.updateItemBody }),
+        menuController.updateItem,
+      ],
+      'menu.item.delete': [validate({ params: mv.itemParams }), menuController.deleteItem],
+      'menu.item.groups': [
+        validate({ params: mv.itemParams, body: mv.itemGroupsBody }),
+        menuController.setItemGroups,
+      ],
+      'menu.item.allergens': [
+        validate({ params: mv.itemParams, body: mv.allergensBody }),
+        menuController.setAllergens,
+      ],
+      'menu.item.availability': [
+        validate({ params: mv.itemParams, body: mv.availabilityBody }),
+        menuController.setItemAvailability,
+      ],
+      'menu.variant.create': [
+        validate({ params: mv.itemParams, body: mv.createVariantBody }),
+        menuController.createVariant,
+      ],
+      'menu.variant.update': [
+        validate({ params: mv.variantParams, body: mv.updateVariantBody }),
+        menuController.updateVariant,
+      ],
+      'menu.variant.delete': [validate({ params: mv.variantParams }), menuController.deleteVariant],
+      'menu.group.create': [validate({ body: mv.createGroupBody }), menuController.createGroup],
+      'menu.group.update': [
+        validate({ params: mv.groupParams, body: mv.updateGroupBody }),
+        menuController.updateGroup,
+      ],
+      'menu.group.delete': [validate({ params: mv.groupParams }), menuController.deleteGroup],
+      'menu.option.create': [
+        validate({ params: mv.groupParams, body: mv.createOptionBody }),
+        menuController.createOption,
+      ],
+      'menu.option.update': [
+        validate({ params: mv.optionParams, body: mv.updateOptionBody }),
+        menuController.updateOption,
+      ],
+      'menu.option.delete': [validate({ params: mv.optionParams }), menuController.deleteOption],
+      'menu.option.availability': [
+        validate({ params: mv.optionOnlyParams, body: mv.optionAvailabilityBody }),
+        menuController.setOptionAvailability,
+      ],
+      'menu.import': [
+        express.text({ type: 'text/csv', limit: MENU_LIMITS.importBytes }),
+        validate({ query: mv.importQuery }),
+        menuController.importMenu,
+      ],
       'restaurant.activity': [
         validate({ query: merchantActivityQuery }),
         auditController.restaurantActivity,
@@ -174,10 +258,14 @@ export function apiRoutes(deps: AppDeps): Router {
       ],
     }),
   );
-  router.use(publicRoutes(restaurantController));
+  router.use(publicRoutes(restaurantController, menuController));
   router.use(
     '/admin',
-    adminRoutes({ audit: auditController, merchants: adminMerchantsController }),
+    adminRoutes({
+      audit: auditController,
+      merchants: adminMerchantsController,
+      menu: menuController,
+    }),
   );
 
   return router;

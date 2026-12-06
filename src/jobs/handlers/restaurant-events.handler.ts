@@ -13,7 +13,13 @@ export interface RestaurantEventDeps {
   fetch?: typeof fetch;
 }
 
-export const RESTAURANT_EVENT_TYPES = new Set<string>(Object.values(RESTAURANT_EVENTS));
+/** Synthetic, debounced job scheduled by the menu.changed handler (F08). */
+export const MENU_REVALIDATE_EVENT = 'menu.revalidate';
+
+export const RESTAURANT_EVENT_TYPES = new Set<string>([
+  ...Object.values(RESTAURANT_EVENTS),
+  MENU_REVALIDATE_EVENT,
+]);
 
 /**
  * F06 §7: tell the Next.js app to revalidate the restaurant page (ISR) and its cache tags.
@@ -29,7 +35,11 @@ export async function handleRestaurantEvent(event: DomainEventJob, deps: Restaur
   ];
   const body = {
     event: event.eventType,
-    tags: [`restaurant:${restaurantId}`, 'discovery'],
+    tags: [
+      `restaurant:${restaurantId}`,
+      ...(event.eventType === MENU_REVALIDATE_EVENT ? [`menu:${restaurantId}`] : []),
+      'discovery',
+    ],
     paths: slugs.map((s) => `/r/${s}`),
   };
   const res = await (deps.fetch ?? fetch)(deps.revalidate.url, {

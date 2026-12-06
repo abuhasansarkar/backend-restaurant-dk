@@ -1,6 +1,9 @@
 import express, { Router } from 'express';
 import type { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
 import type { createAuditController } from '../controllers/audit.controller.js';
+import type { MenuController } from '../controllers/menu.controller.js';
+import { MENU_LIMITS } from '../config/menu.js';
+import { importQuery as menuImportQuery } from '../validators/menu.validators.js';
 import { authorizeAdmin } from '../middlewares/tenant.js';
 import { validate } from '../middlewares/validate.js';
 import { adminAuditQuery } from '../validators/audit.validators.js';
@@ -16,6 +19,7 @@ import {
 export function adminRoutes(c: {
   audit: ReturnType<typeof createAuditController>;
   merchants: ReturnType<typeof createAdminMerchantsController>;
+  menu: MenuController;
 }): Router {
   const router = Router();
   const review = authorizeAdmin('admin.merchant.review');
@@ -72,6 +76,16 @@ export function adminRoutes(c: {
     byId,
     validate({ body: reasonBody }),
     c.merchants.reactivatePos,
+  );
+
+  // Menu import for onboarding (F08): CSV or JSON, dry run by default.
+  router.post(
+    '/restaurants/:id/menu/import',
+    review,
+    byId,
+    express.text({ type: 'text/csv', limit: MENU_LIMITS.importBytes }),
+    validate({ query: menuImportQuery }),
+    c.menu.adminImport,
   );
 
   // Merchant status (super admins)

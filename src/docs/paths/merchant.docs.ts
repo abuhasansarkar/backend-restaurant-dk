@@ -276,7 +276,7 @@ registry.registerPath({
           canGoLive: z.boolean(),
           blockers: z.array(z.string()).openapi({
             description:
-              'RESTAURANT_SUSPENDED, MERCHANT_NOT_VERIFIED, NO_VERIFIED_POS, NO_OPENING_HOURS, NO_ADDRESS, NO_SERVICE_ENABLED, NO_LOGO (+ menu, zones in later features)',
+              'RESTAURANT_SUSPENDED, MERCHANT_NOT_VERIFIED, NO_VERIFIED_POS, NO_OPENING_HOURS, NO_ADDRESS, NO_SERVICE_ENABLED, NO_LOGO, NO_MENU_ITEMS (+ delivery zones in F10)',
           }),
         }),
       ),

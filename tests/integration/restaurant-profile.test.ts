@@ -18,6 +18,7 @@ import { runAutoResume } from '../../src/services/restaurant-profile.service.js'
 import { createTokenService } from '../../src/services/token.service.js';
 import { addDays, toCopenhagenParts } from '../../src/utils/time.js';
 import { insertReadyLogo } from '../helpers/media-fixtures.js';
+import { insertPublishableItem } from '../helpers/menu-fixtures.js';
 import { startTestInfra, testConfig, type TestInfra } from '../helpers/test-app.js';
 
 let infra: TestInfra;
@@ -103,6 +104,7 @@ const ALL_DAY = [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
 /** Logo, address, pin and round-the-clock hours, then go live. */
 async function makeLive(f: Fixture) {
   await insertReadyLogo(infra.deps.db, f.restaurant.id);
+  await insertPublishableItem(infra.deps.db, f.restaurant.id);
   const patch = await request(app)
     .patch(f.base)
     .set('Authorization', f.owner)
@@ -271,7 +273,12 @@ describe('opening hours and go-live checks', () => {
     const f = await fixture('Hours Grill');
     const check = async () =>
       (await request(app).get(`${f.base}/go-live-check`).set('Authorization', f.owner)).body;
-    expect((await check()).blockers).toEqual(['NO_OPENING_HOURS', 'NO_ADDRESS', 'NO_LOGO']);
+    expect((await check()).blockers).toEqual([
+      'NO_OPENING_HOURS',
+      'NO_ADDRESS',
+      'NO_LOGO',
+      'NO_MENU_ITEMS',
+    ]);
 
     const put = (intervals: object[], auth = f.staff.manager) =>
       request(app).put(`${f.base}/opening-hours`).set('Authorization', auth).send({ intervals });
@@ -317,8 +324,14 @@ describe('opening hours and go-live checks', () => {
       .patch(f.base)
       .set('Authorization', f.owner)
       .send({ deliveryEnabled: false, pickupEnabled: false });
-    expect((await check()).blockers).toEqual(['NO_ADDRESS', 'NO_SERVICE_ENABLED', 'NO_LOGO']);
+    expect((await check()).blockers).toEqual([
+      'NO_ADDRESS',
+      'NO_SERVICE_ENABLED',
+      'NO_LOGO',
+      'NO_MENU_ITEMS',
+    ]);
     await insertReadyLogo(infra.deps.db, f.restaurant.id);
+    await insertPublishableItem(infra.deps.db, f.restaurant.id);
     await request(app)
       .patch(f.base)
       .set('Authorization', f.owner)

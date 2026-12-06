@@ -18,6 +18,7 @@ import { runPosGraceCheck } from '../../src/services/pos-grace.service.js';
 import { goLiveBlockers } from '../../src/services/restaurant-setup.service.js';
 import { createTokenService } from '../../src/services/token.service.js';
 import { insertReadyLogo } from '../helpers/media-fixtures.js';
+import { insertPublishableItem } from '../helpers/menu-fixtures.js';
 import { startTestInfra, testConfig, type TestInfra } from '../helpers/test-app.js';
 
 let infra: TestInfra;
@@ -128,7 +129,7 @@ async function approvedMerchant() {
   return { owner, merchantId: res.body.merchant.id as string, applicationId, serial, cvr };
 }
 
-/** Creates a restaurant and fills in what the F06/F07 go-live checks need (address, pin, hours, logo). */
+/** Creates a restaurant and fills in what the go-live checks need (address, pin, hours, logo, menu). */
 async function createRestaurant(ownerId: string, name = 'Pizzeria Ålborg & Søn') {
   const res = await request(app)
     .post('/api/v1/merchant/restaurants')
@@ -148,6 +149,7 @@ async function createRestaurant(ownerId: string, name = 'Pizzeria Ålborg & Søn
       .insert(openingHours)
       .values({ restaurantId: res.body.id, weekday: 1, opensAt: '11:00', closesAt: '21:00' });
     await insertReadyLogo(infra.deps.db, res.body.id);
+    await insertPublishableItem(infra.deps.db, res.body.id);
   }
   return res;
 }
@@ -539,6 +541,7 @@ describe('rejected or suspended merchants cannot go live', () => {
       'NO_OPENING_HOURS',
       'NO_ADDRESS',
       'NO_LOGO',
+      'NO_MENU_ITEMS',
     ]);
   });
 });
