@@ -16,6 +16,10 @@ import './paths/order.docs.js';
 import './paths/staff.docs.js';
 import './paths/delivery.docs.js';
 import './paths/payment.docs.js';
+import './paths/notifications.docs.js';
+import './paths/kitchen.docs.js';
+import './paths/report.docs.js';
+import './paths/admin-backoffice.docs.js';
 import './paths/admin.docs.js';
 
 let cached: ReturnType<OpenApiGeneratorV31['generateDocument']> | undefined;

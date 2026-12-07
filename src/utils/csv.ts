@@ -78,3 +78,8 @@ export function oreToKrCell(ore: number | null | undefined): string {
   const abs = Math.abs(ore);
   return `${sign}${Math.floor(abs / 100)},${String(abs % 100).padStart(2, '0')}`;
 }
+
+/** One CSV line with its CRLF, for streaming (write CSV_BOM first). */
+export function csvLine(row: readonly CsvCell[], sep = ';'): string {
+  return row.map((c) => csvCell(c, sep)).join(sep) + '\r\n';
+}

@@ -16,7 +16,7 @@ import type { CartAddress } from './cart.js';
 import { FULFILMENTS } from './cart.js';
 import { createdAt, geographyPoint, idColumn, updatedAt } from './columns.js';
 import { restaurants } from './merchants.js';
-import { customers, LOCALES } from './users.js';
+import { customers, LOCALES, users } from './users.js';
 import { deliveryZones } from './zones.js';
 
 /** F14 state machine; F13 only creates `placed`. */
@@ -182,6 +182,8 @@ export const restaurantOrders = pgTable(
     cancelNote: text('cancel_note'),
     /** When a final state was reached. */
     closedAt: timestamp('closed_at', { withTimezone: true }),
+    /** The kitchen screen saw an accepted order's cancellation (F19); until then it stays red. */
+    kitchenAckAt: timestamp('kitchen_ack_at', { withTimezone: true }),
     /** Optimistic lock for status changes (F14). */
     version: integer('version').notNull().default(1),
     createdAt: createdAt(),
@@ -194,6 +196,8 @@ export const restaurantOrders = pgTable(
       t.status,
       t.createdAt.desc(),
     ),
+    // Reports and exports (F20): one restaurant's orders by placement time.
+    index('restaurant_orders_restaurant_created_idx').on(t.restaurantId, t.createdAt),
     index('restaurant_orders_checkout_idx').on(t.checkoutId),
     index('restaurant_orders_customer_idx').on(t.customerId),
     // The lifecycle sweep: unaccepted orders, and scheduled orders waiting for release.
@@ -326,6 +330,22 @@ export const orderStatusHistory = pgTable(
   (t) => [index('order_status_history_order_idx').on(t.restaurantOrderId, t.createdAt)],
 );
 
+/** Kitchen display (F19): a line ticked off as done. One row per finished line. */
+export const orderItemProgress = pgTable(
+  'order_item_progress',
+  {
+    orderItemId: uuid('order_item_id')
+      .primaryKey()
+      .references(() => orderItems.id, { onDelete: 'cascade' }),
+    restaurantOrderId: uuid('restaurant_order_id')
+      .notNull()
+      .references(() => restaurantOrders.id, { onDelete: 'cascade' }),
+    doneAt: timestamp('done_at', { withTimezone: true }).notNull(),
+    doneBy: uuid('done_by').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (t) => [index('order_item_progress_order_idx').on(t.restaurantOrderId)],
+);
+
 /** Per-restaurant order numbers `{prefix}-{n}`; the row is locked by the upsert that takes a number. */
 export const restaurantOrderCounters = pgTable('restaurant_order_counters', {
   restaurantId: uuid('restaurant_id')
@@ -348,3 +368,4 @@ export type RestaurantOrder = typeof restaurantOrders.$inferSelect;
 export type OrderItem = typeof orderItems.$inferSelect;
 export type OrderItemModifier = typeof orderItemModifiers.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
+export type OrderItemProgress = typeof orderItemProgress.$inferSelect;

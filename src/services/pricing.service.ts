@@ -1,3 +1,4 @@
+import { getSetting } from './settings.service.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { SCHEDULE_DAYS_AHEAD, SLOT_MINUTES } from '../config/cart.js';
 import type { Fulfilment } from '../models/cart.js';
@@ -336,9 +337,11 @@ export function leadMinutes(
   fulfilment: Fulfilment,
   point: GeoPoint | null,
   extraMinutes = 0,
+  speedKmh?: number,
 ) {
   const distance = point && restaurant.location ? distanceMeters(restaurant.location, point) : 0;
-  return estimateEta(fulfilment, restaurant.currentPrepMinutes, distance, extraMinutes).etaMin;
+  return estimateEta(fulfilment, restaurant.currentPrepMinutes, distance, extraMinutes, speedKmh)
+    .etaMin;
 }
 
 /**
@@ -356,10 +359,11 @@ export async function priceCart(
 ): Promise<CartQuote> {
   const { lines, point, at } = input;
   const restaurantIds = [...new Set(lines.map((l) => l.restaurantId))];
-  const [restaurantRows, menu, hours] = await Promise.all([
+  const [restaurantRows, menu, hours, speed] = await Promise.all([
     loadRestaurants(db, restaurantIds),
     loadMenuData(db, restaurantIds, [...new Set(lines.map((l) => l.itemId))]),
     hoursFor(db, restaurantIds, at),
+    getSetting(db, 'discovery.delivery_speed_kmh'),
   ]);
 
   const groups: PricedGroup[] = [];
@@ -455,7 +459,7 @@ export async function priceCart(
       const paused =
         restaurant.status === 'paused' ||
         (restaurant.pausedUntil !== null && restaurant.pausedUntil > at);
-      const lead = leadMinutes(restaurant, prefs.fulfilment, point, extraMinutes);
+      const lead = leadMinutes(restaurant, prefs.fulfilment, point, extraMinutes, speed);
       if (prefs.scheduledFor === null) {
         const status = computeStatus(
           { ...restaurant, deliveryEnabled: true, pickupEnabled: true },
@@ -475,6 +479,7 @@ export async function priceCart(
             ? distanceMeters(restaurant.location, point)
             : 0,
           extraMinutes,
+          speed,
         );
       } else {
         if (paused && !restaurant.acceptScheduledWhenPaused) {

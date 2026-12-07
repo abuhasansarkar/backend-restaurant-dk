@@ -37,6 +37,7 @@ export const discoveryListView = (
     total: number;
     nextOffset: number | null;
     suggestPickup: boolean;
+    serviceArea: ServiceAreaStatus | null;
   },
   url: PublicUrl,
 ) => ({
@@ -44,7 +45,18 @@ export const discoveryListView = (
   total: r.total,
   nextCursor: r.nextOffset === null ? null : encodeCursor(r.nextOffset),
   suggestPickup: r.suggestPickup,
+  serviceArea: serviceAreaView(r.serviceArea),
 });
+
+interface ServiceAreaStatus {
+  available: boolean;
+  area: string | null;
+  configured: boolean;
+}
+
+/** With `postcode`: is the marketplace open there ("Not available in your area yet", F21)? */
+const serviceAreaView = (s: ServiceAreaStatus | null) =>
+  s ? { available: s.available, area: s.area } : null;
 
 export const searchView = (r: SearchResult, url: PublicUrl) => ({
   items: r.items.map((i) => ({
@@ -58,6 +70,7 @@ export const searchView = (r: SearchResult, url: PublicUrl) => ({
     })),
   })),
   total: r.total,
+  serviceArea: serviceAreaView(r.serviceArea),
 });
 
 export const eligibilityView = (e: Eligibility) => ({

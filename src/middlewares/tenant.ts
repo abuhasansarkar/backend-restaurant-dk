@@ -4,11 +4,13 @@ import {
   adminHasPermission,
   ALLOWED_WHEN_SUSPENDED,
   roleHasPermission,
+  SUPPORT_SESSION_PERMISSIONS,
   type AdminPermission,
   type MerchantPermission,
 } from '../config/permissions.js';
 import type { AccessService, MerchantAccess, TenantRole } from '../services/access.service.js';
 import { AppError, Errors } from '../utils/errors.js';
+import { SUPPORT_SESSION_HEADER } from '../config/admin.js';
 
 /**
  * Set on `req.tenant` by `tenantScope`. Repositories take this object (not a bare id), so data
@@ -21,6 +23,8 @@ export interface TenantContext {
   isOwner: boolean;
   merchantStatus: MerchantAccess['merchantStatus'];
   access: MerchantAccess;
+  /** Set when an admin works here in a support session (F21): only SUPPORT_SESSION_PERMISSIONS. */
+  supportSessionId?: string;
 }
 
 /** A tenant context narrowed to one restaurant the user may access. */
@@ -40,6 +44,43 @@ const uuid = z.uuid();
 export function tenantScope(access: AccessService, opts: { param?: string } = {}): RequestHandler {
   return async (req, _res, next) => {
     if (!req.auth) return next(Errors.unauthorized());
+
+    // An admin in a support session (F21): access to that one restaurant, limited permissions.
+    const sessionId = req.get(SUPPORT_SESSION_HEADER);
+    if (sessionId && req.auth.adminRole) {
+      const { adminRole, mfa, userId } = req.auth;
+      if (!mfa || !adminHasPermission(adminRole, 'admin.support.session')) {
+        return next(
+          new AppError('FORBIDDEN', 403, 'Admin permission required', {
+            permission: 'admin.support.session',
+          }),
+        );
+      }
+      const param: unknown = opts.param ? req.params[opts.param] : undefined;
+      if (typeof param !== 'string' || !uuid.safeParse(sessionId).success) {
+        return next(
+          new AppError('FORBIDDEN', 403, "Support sessions work on one restaurant's routes"),
+        );
+      }
+      if (!uuid.safeParse(param).success) return next(Errors.notFound('Restaurant'));
+      try {
+        const support = await access.supportAccess(userId, sessionId, param);
+        req.tenant = {
+          userId,
+          merchantId: support.access.merchantId,
+          membershipId: '',
+          isOwner: false,
+          merchantStatus: support.access.merchantStatus,
+          access: support.access,
+          supportSessionId: support.sessionId,
+          restaurantId: param,
+          roles: [],
+        } satisfies RestaurantTenantContext;
+        return next();
+      } catch (err) {
+        return next(err);
+      }
+    }
 
     const raw: unknown = opts.param ? req.params[opts.param] : undefined;
     const restaurantId = typeof raw === 'string' ? raw : undefined;
@@ -86,6 +127,7 @@ export function restaurantIdsWith(tenant: TenantContext, permission: MerchantPer
 }
 
 export function hasPermission(tenant: TenantContext, permission: MerchantPermission): boolean {
+  if (tenant.supportSessionId) return SUPPORT_SESSION_PERMISSIONS.has(permission);
   if (isRestaurantScoped(tenant)) {
     return tenant.roles.some((role) => roleHasPermission(role, permission));
   }

@@ -1,10 +1,9 @@
+import { getSetting } from './settings.service.js';
 import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import {
-  COD_MAX_OPEN_CHECKOUTS,
   COD_MAX_OPEN_SETTING,
   DELIVERY_FEE_VAT_BP,
-  FIRST_ORDER_MAX_ORE,
   FIRST_ORDER_MAX_SETTING,
   MY_ORDERS_PAGE_SIZE,
   ORDER_NUMBER_START,
@@ -28,7 +27,6 @@ import {
   type OrderAddress,
   type VatLine,
 } from '../models/orders.js';
-import { appSettings } from '../models/platform.js';
 import { customers, users } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { sha256 } from '../utils/crypto.js';
@@ -117,16 +115,6 @@ export const CheckoutErrors = {
 };
 
 const COD_METHODS = ['pay_on_delivery', 'pay_at_pickup'] as const;
-
-async function setting(db: DbOrTx, key: string, fallback: number, min: number, max: number) {
-  const [row] = await db
-    .select({ value: appSettings.value })
-    .from(appSettings)
-    .where(eq(appSettings.key, key))
-    .limit(1);
-  const n = Number(row?.value);
-  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
-}
 
 /** VAT included in a group: each line at its item's rate, the delivery fee at the standard rate. */
 export function groupVat(g: Pick<PricedGroup, 'lines' | 'deliveryFeeOre'>): VatLine[] {
@@ -369,7 +357,7 @@ export function createCheckoutService({ db }: { db: Db }) {
           inArray(payments.method, [...COD_METHODS]),
         ),
       );
-    const max = await setting(tx, COD_MAX_OPEN_SETTING, COD_MAX_OPEN_CHECKOUTS, 1, 20);
+    const max = await getSetting(tx, COD_MAX_OPEN_SETTING);
     if ((open?.n ?? 0) >= max) {
       throw CheckoutErrors.codLimit('MAX_OPEN_ORDERS', { max, open: open?.n ?? 0 });
     }
@@ -379,13 +367,7 @@ export function createCheckoutService({ db }: { db: Db }) {
       .innerJoin(restaurantOrders, eq(restaurantOrders.checkoutId, checkouts.id))
       .where(and(who, eq(restaurantOrders.status, 'completed')));
     if ((completed?.n ?? 0) === 0) {
-      const maxOre = await setting(
-        tx,
-        FIRST_ORDER_MAX_SETTING,
-        FIRST_ORDER_MAX_ORE,
-        0,
-        100_000_000,
-      );
+      const maxOre = await getSetting(tx, FIRST_ORDER_MAX_SETTING);
       const over = groups.find((g) => (g.priced?.totalOre ?? 0) > maxOre);
       if (over) {
         throw CheckoutErrors.codLimit('FIRST_ORDER_MAX', {

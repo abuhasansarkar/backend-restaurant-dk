@@ -297,6 +297,8 @@ async function main() {
           addressCity: 'København V',
           location: { lng: 12.5646, lat: 55.6736 },
           descriptionDa: `${name} — demo-restaurant til lokal test.`,
+          // Joined three months ago, so closed months have statements to open (F20).
+          createdAt: new Date(Date.now() - 90 * 24 * 3600_000),
         })
         .returning();
       await db.insert(restaurantCuisines).values({ restaurantId: r!.id, cuisineCode: cuisine });

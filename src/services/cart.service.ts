@@ -1,10 +1,10 @@
+import { getSetting } from './settings.service.js';
 import { and, asc, count, eq, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import {
   CART_QTY,
   CART_TTL_DAYS,
   MAX_CART_LINES,
-  MAX_RESTAURANTS_PER_CHECKOUT,
   MAX_RESTAURANTS_SETTING,
 } from '../config/cart.js';
 import { customerAddresses } from '../models/addresses.js';
@@ -19,7 +19,6 @@ import {
 } from '../models/cart.js';
 import type { Media } from '../models/media.js';
 import { menuItems } from '../models/menu.js';
-import { appSettings } from '../models/platform.js';
 import { customers } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { randomToken, sha256 } from '../utils/crypto.js';
@@ -103,13 +102,7 @@ export function configHash(
 
 /** D5: max restaurants per checkout, overridable in app_settings without a deploy. */
 export async function maxRestaurantsPerCheckout(db: DbOrTx): Promise<number> {
-  const [row] = await db
-    .select({ value: appSettings.value })
-    .from(appSettings)
-    .where(eq(appSettings.key, MAX_RESTAURANTS_SETTING))
-    .limit(1);
-  const n = Number(row?.value);
-  return Number.isInteger(n) && n >= 1 && n <= 10 ? n : MAX_RESTAURANTS_PER_CHECKOUT;
+  return getSetting(db, MAX_RESTAURANTS_SETTING);
 }
 
 /** Deletes carts without a change for 7 days (worker, daily). */
@@ -499,6 +492,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
             body.fulfilment,
             body.fulfilment === 'delivery' ? cart.addressPoint : null,
             zone?.extraMinutes ?? 0,
+            await getSetting(tx, 'discovery.delivery_speed_kmh'),
           );
           if (!slotAvailable(scheduledFor, body.fulfilment, hours, now, lead))
             throw CartErrors.slot();
@@ -594,7 +588,13 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
         fulfilment,
         hours,
         now,
-        leadMinutes(restaurant, fulfilment, point, zone?.extraMinutes ?? 0),
+        leadMinutes(
+          restaurant,
+          fulfilment,
+          point,
+          zone?.extraMinutes ?? 0,
+          await getSetting(db, 'discovery.delivery_speed_kmh'),
+        ),
       );
     },
 

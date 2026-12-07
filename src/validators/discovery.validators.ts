@@ -13,6 +13,11 @@ const point = {
   lng: z.coerce.number().min(DENMARK_BOUNDS.minLng).max(DENMARK_BOUNDS.maxLng),
 };
 const mode = z.enum(DISCOVERY_MODES).default('delivery');
+/** The address's postcode: outside the service areas the list is empty (F21). */
+const postcode = z
+  .string()
+  .regex(/^\d{4}$/)
+  .optional();
 const q = z
   .string()
   .trim()
@@ -58,6 +63,7 @@ export const discoveryQuery = z
     q: q.optional(),
     sort: z.enum(DISCOVERY_SORTS).default('recommended'),
     cursor: cursor.optional(),
+    postcode,
   })
   .refine(
     (v) =>
@@ -67,7 +73,7 @@ export const discoveryQuery = z
   );
 export type DiscoveryQuery = z.infer<typeof discoveryQuery>;
 
-export const searchQuery = z.object({ ...point, mode, q });
+export const searchQuery = z.object({ ...point, mode, q, postcode });
 export type SearchQuery = z.infer<typeof searchQuery>;
 
 /** GET /restaurants/:slug: an optional point adds `eligibility` (both or neither). */

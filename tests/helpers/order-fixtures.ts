@@ -32,7 +32,9 @@ export function createOrderFixtures(
     lng: p.lng,
   });
   let seq = 0;
-  const phone = () => `+4561${String(randomInt(100_000, 999_999))}`;
+  // Sequential from a random start: unique within a test file (verified phones are unique).
+  let phoneSeq = randomInt(0, 800_000);
+  const phone = () => `+4561${String(100_000 + (phoneSeq++ % 900_000))}`;
 
   async function user(label: string, verifiedPhone = false) {
     const [u] = await ctx()

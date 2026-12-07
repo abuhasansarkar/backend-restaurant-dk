@@ -64,7 +64,7 @@ export const refundView = (r: Refund) => ({
 
 // ---------- CSV export for the accountant (F17) ----------
 
-const LABELS = {
+export const PAYMENT_CSV_LABELS = {
   da: {
     headers: [
       'Dato',
@@ -130,7 +130,7 @@ const LABELS = {
 
 /** The accountant's export: one row per order, Copenhagen local times, amounts in kroner. */
 export function paymentsCsv(rows: readonly ExportRow[], lang: 'da' | 'en'): string {
-  const l = LABELS[lang];
+  const l = PAYMENT_CSV_LABELS[lang];
   const local = (d: Date) => toCopenhagenParts(d);
   const stamp = (d: Date | null) => (d ? `${local(d).date} ${local(d).time}` : null);
   return toCsv([

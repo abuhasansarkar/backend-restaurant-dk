@@ -4,7 +4,9 @@ import type { AppConfig } from './config/app-config.js';
 import type { Db } from './config/db.js';
 import type { AddressProvider } from './integrations/address/address-provider.js';
 import type { CvrProvider } from './integrations/cvr/cvr-provider.js';
+import type { Mailer } from './integrations/email/mailer.js';
 import type { PasswordBreachChecker } from './integrations/passwords/breach-checker.js';
+import type { PushProvider } from './integrations/push/push-provider.js';
 import type { SmsProvider } from './integrations/sms/sms-provider.js';
 import type { ObjectStorage } from './integrations/storage/object-storage.js';
 
@@ -19,4 +21,7 @@ export interface AppDeps {
   cvr: CvrProvider;
   storage: ObjectStorage;
   address: AddressProvider;
+  /** Admin test sends of notification templates (F18); events are sent by the worker. */
+  mailer: Mailer;
+  push: PushProvider;
 }

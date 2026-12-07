@@ -628,10 +628,17 @@ describe('staff · kitchen devices', () => {
     const days = (session!.expiresAt.getTime() - Date.now()) / 86_400_000;
     expect(days).toBeGreaterThan(89);
 
-    // Kitchen rights only.
-    expect((await tablet.call('get', `${M}/restaurants/${s.r1.id}/orders`)).status).toBe(200);
+    // The kitchen display only (F19): no order details with customer data, no staff list.
+    expect((await tablet.call('get', `${M}/restaurants/${s.r1.id}/kitchen/queue`)).status).toBe(
+      200,
+    );
+    const orders = await tablet.call('get', `${M}/restaurants/${s.r1.id}/orders`);
+    expect(orders.status).toBe(403);
+    expect(orders.body.code).toBe('DEVICE_NOT_ALLOWED');
     expect((await tablet.call('get', `${M}/restaurants/${s.r1.id}/staff`)).status).toBe(403);
-    expect((await tablet.call('get', `${M}/restaurants/${s.r2.id}/orders`)).status).toBe(404);
+    expect((await tablet.call('get', `${M}/restaurants/${s.r2.id}/kitchen/queue`)).status).toBe(
+      404,
+    );
 
     // A code works once.
     const reuse = await browser().call('post', '/api/v1/auth/device/pair', { code });
@@ -669,7 +676,9 @@ describe('staff · kitchen devices', () => {
     expect(
       (await mgr('delete', `${M}/restaurants/${s.r1.id}/devices/${membership!.id}`)).status,
     ).toBe(204);
-    expect((await tablet2.call('get', `${M}/restaurants/${s.r1.id}/orders`)).status).toBe(404);
+    expect((await tablet2.call('get', `${M}/restaurants/${s.r1.id}/kitchen/queue`)).status).toBe(
+      404,
+    );
     expect((await tablet2.call('post', '/api/v1/auth/refresh')).status).toBe(401);
     const list = await mgr('get', `${M}/restaurants/${s.r1.id}/staff`);
     expect(list.body.devices).toEqual([]);

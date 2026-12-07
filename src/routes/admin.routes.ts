@@ -1,7 +1,15 @@
 import express, { Router } from 'express';
 import type { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
+import type { AdminOpsController } from '../controllers/admin-ops.controller.js';
+import * as av from '../validators/admin.validators.js';
 import type { createAuditController } from '../controllers/audit.controller.js';
 import type { MenuController } from '../controllers/menu.controller.js';
+import type { NotificationController } from '../controllers/notification.controller.js';
+import {
+  previewTemplateBody,
+  saveTemplateBody,
+  templateParams,
+} from '../validators/notification.validators.js';
 import type { OrderController } from '../controllers/order.controller.js';
 import { adminCancelBody, orderParams } from '../validators/order.validators.js';
 import { MENU_LIMITS } from '../config/menu.js';
@@ -23,8 +31,183 @@ export function adminRoutes(c: {
   merchants: ReturnType<typeof createAdminMerchantsController>;
   menu: MenuController;
   orders: OrderController;
+  notifications: NotificationController;
+  ops: AdminOpsController;
 }): Router {
   const router = Router();
+  const { ops } = c;
+  const byIdParam = validate({ params: av.adminIdParams });
+
+  // Dashboard and search (F21): every admin; search sections follow the admin's permissions.
+  const dashboard = authorizeAdmin('admin.dashboard.read');
+  router.get('/metrics/live', dashboard, ops.metrics);
+  router.get('/search', dashboard, validate({ query: av.searchQuery }), ops.search);
+
+  // Merchants and restaurants (read)
+  const merchantRead = authorizeAdmin('admin.merchant.read');
+  router.get('/merchants', merchantRead, validate({ query: av.merchantListQuery }), ops.merchants);
+  router.get('/merchants/:id', merchantRead, byIdParam, ops.merchant);
+  router.get(
+    '/restaurants',
+    merchantRead,
+    validate({ query: av.restaurantListQuery }),
+    ops.restaurants,
+  );
+  router.get('/restaurants/:id', merchantRead, byIdParam, ops.restaurant);
+
+  // Checkouts: search and the full timeline
+  const orderRead = authorizeAdmin('admin.order.read');
+  router.get('/checkouts', orderRead, validate({ query: av.pagedSearchQuery }), ops.checkouts);
+  router.get('/checkouts/:id', orderRead, byIdParam, ops.checkout);
+
+  // Customers
+  const customerRead = authorizeAdmin('admin.customer.read');
+  const customerBlock = authorizeAdmin('admin.customer.block');
+  router.get('/customers', customerRead, validate({ query: av.pagedSearchQuery }), ops.customers);
+  router.get('/customers/:id', customerRead, byIdParam, ops.customer);
+  router.post(
+    '/customers/:id/block',
+    customerBlock,
+    byIdParam,
+    validate({ body: av.blockBody }),
+    ops.block,
+  );
+  router.post(
+    '/customers/:id/unblock',
+    customerBlock,
+    byIdParam,
+    validate({ body: av.adminReasonBody }),
+    ops.unblock,
+  );
+
+  // Complaints
+  const complaintsPerm = authorizeAdmin('admin.complaint.manage');
+  router.get(
+    '/complaints',
+    complaintsPerm,
+    validate({ query: av.complaintListQuery }),
+    ops.complaints,
+  );
+  router.post(
+    '/complaints',
+    complaintsPerm,
+    validate({ body: av.createComplaintBody }),
+    ops.createComplaint,
+  );
+  router.get('/complaints/:id', complaintsPerm, byIdParam, ops.complaint);
+  router.patch(
+    '/complaints/:id',
+    complaintsPerm,
+    byIdParam,
+    validate({ body: av.updateComplaintBody }),
+    ops.updateComplaint,
+  );
+  router.post(
+    '/complaints/:id/messages',
+    complaintsPerm,
+    byIdParam,
+    validate({ body: av.complaintMessageBody }),
+    ops.addComplaintMessage,
+  );
+
+  // Platform catalog and settings (super)
+  const superOnly = authorizeAdmin('admin.settings.write');
+  const byCode = validate({ params: av.cuisineParams });
+  router.get('/cuisines', superOnly, ops.cuisines);
+  router.post('/cuisines', superOnly, validate({ body: av.createCuisineBody }), ops.createCuisine);
+  router.patch(
+    '/cuisines/:code',
+    superOnly,
+    byCode,
+    validate({ body: av.updateCuisineBody }),
+    ops.updateCuisine,
+  );
+  router.delete('/cuisines/:code', superOnly, byCode, ops.deleteCuisine);
+  router.get('/banners', superOnly, ops.banners);
+  router.post('/banners', superOnly, validate({ body: av.createBannerBody }), ops.createBanner);
+  router.patch(
+    '/banners/:id',
+    superOnly,
+    byIdParam,
+    validate({ body: av.updateBannerBody }),
+    ops.updateBanner,
+  );
+  router.delete('/banners/:id', superOnly, byIdParam, ops.deleteBanner);
+  router.get('/service-areas', superOnly, ops.serviceAreas);
+  router.post('/service-areas', superOnly, validate({ body: av.createAreaBody }), ops.createArea);
+  router.patch(
+    '/service-areas/:id',
+    superOnly,
+    byIdParam,
+    validate({ body: av.updateAreaBody }),
+    ops.updateArea,
+  );
+  router.delete('/service-areas/:id', superOnly, byIdParam, ops.deleteArea);
+  router.get('/settings', superOnly, ops.settings);
+  router.put(
+    '/settings/:key',
+    superOnly,
+    validate({ params: av.settingParams, body: av.saveSettingBody }),
+    ops.saveSetting,
+  );
+
+  // Admin accounts (super); creating one stays a CLI step (it prints the TOTP secret).
+  const usersPerm = authorizeAdmin('admin.user.manage');
+  const byUser = validate({ params: av.adminUserParams });
+  router.get('/admin-users', usersPerm, ops.adminUsers);
+  router.patch(
+    '/admin-users/:userId',
+    usersPerm,
+    byUser,
+    validate({ body: av.setRoleBody }),
+    ops.setAdminRole,
+  );
+  router.post(
+    '/admin-users/:userId/revoke',
+    usersPerm,
+    byUser,
+    validate({ body: av.adminReasonBody }),
+    ops.revokeAdmin,
+  );
+
+  // "Act as support" sessions
+  const supportPerm = authorizeAdmin('admin.support.session');
+  router.get(
+    '/support-sessions',
+    supportPerm,
+    validate({ query: av.supportSessionListQuery }),
+    ops.supportSessions,
+  );
+  router.post(
+    '/support-sessions',
+    supportPerm,
+    validate({ body: av.startSupportSessionBody }),
+    ops.startSupportSession,
+  );
+  router.delete('/support-sessions/:id', supportPerm, byIdParam, ops.endSupportSession);
+
+  // Notification templates (F18): built-in texts with admin overrides per channel and language.
+  const templatesWrite = authorizeAdmin('admin.settings.write');
+  const tpl = validate({ params: templateParams });
+  const tplPath = '/notification-templates/:key/:channel/:locale';
+  router.get('/notification-templates', templatesWrite, c.notifications.listTemplates);
+  router.get(tplPath, templatesWrite, tpl, c.notifications.getTemplate);
+  router.put(
+    tplPath,
+    templatesWrite,
+    tpl,
+    validate({ body: saveTemplateBody }),
+    c.notifications.saveTemplate,
+  );
+  router.delete(tplPath, templatesWrite, tpl, c.notifications.resetTemplate);
+  router.post(
+    `${tplPath}/preview`,
+    templatesWrite,
+    tpl,
+    validate({ body: previewTemplateBody }),
+    c.notifications.previewTemplate,
+  );
+  router.post(`${tplPath}/test`, templatesWrite, tpl, c.notifications.testTemplate);
   const review = authorizeAdmin('admin.merchant.review');
   const byId = validate({ params: idParams });
 

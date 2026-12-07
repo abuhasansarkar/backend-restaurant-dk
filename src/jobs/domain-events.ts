@@ -44,6 +44,7 @@ import {
   handleNotificationEvent,
   type NotificationEventDeps,
 } from './handlers/notification-events.handler.js';
+import { emitKitchenEvent } from './handlers/kitchen-events.handler.js';
 import type { DomainEventJob } from './queues.js';
 
 export type DomainEventDeps = AuthEmailDeps &
@@ -62,6 +63,8 @@ export async function handleDomainEvent(
   deps: DomainEventDeps,
 ): Promise<void> {
   if (LIVE_RESTAURANT_EVENTS.has(event.eventType)) emitRestaurantEvent(event, deps.realtime);
+  // F19: the kitchen display's room, next to the event's own handler.
+  emitKitchenEvent(event, deps.realtime);
   if (AUTH_EMAIL_EVENT_TYPES.has(event.eventType)) {
     await handleAuthEmailEvent(event, deps);
   } else if (MERCHANT_EVENT_TYPES.has(event.eventType)) {

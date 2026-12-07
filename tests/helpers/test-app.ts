@@ -11,6 +11,8 @@ import { runMigrations } from '../../src/db/migrate.js';
 import { FakeAddressProvider } from '../../src/integrations/address/fake-address-provider.js';
 import { FakeCvrProvider } from '../../src/integrations/cvr/cvr-provider.js';
 import { NoopBreachChecker } from '../../src/integrations/passwords/breach-checker.js';
+import { MemoryMailer } from '../../src/integrations/email/mailer.js';
+import { RecordingPushProvider } from '../../src/integrations/push/push-provider.js';
 import { ConsoleSmsProvider } from '../../src/integrations/sms/sms-provider.js';
 import {
   MemoryObjectStorage,
@@ -34,11 +36,17 @@ export const testConfig = (overrides: Partial<AppConfig> = {}): AppConfig => ({
     cookieSecure: false,
     appPublicUrl: 'http://localhost:3000',
   },
+  emailLegalFooter: ['Restaurant DK ApS', 'CVR 12345678', 'Testvej 1, 1000 København K'],
   ...overrides,
 });
 
 export interface TestInfra {
-  deps: Omit<AppDeps, 'config'> & { sms: ConsoleSmsProvider; address: FakeAddressProvider };
+  deps: Omit<AppDeps, 'config'> & {
+    sms: ConsoleSmsProvider;
+    address: FakeAddressProvider;
+    mailer: MemoryMailer;
+    push: RecordingPushProvider;
+  };
   makeApp: (config?: Partial<AppConfig>, overrides?: Partial<Omit<AppDeps, 'config'>>) => Express;
   pgContainer: StartedPostgreSqlContainer;
   redisContainer: StartedRedisContainer;
@@ -65,6 +73,8 @@ export async function startTestInfra(): Promise<TestInfra> {
     cvr: new FakeCvrProvider(),
     storage: new MemoryObjectStorage() as ObjectStorage,
     address: new FakeAddressProvider(),
+    mailer: new MemoryMailer(),
+    push: new RecordingPushProvider(),
   };
 
   return {

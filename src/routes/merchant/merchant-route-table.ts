@@ -12,6 +12,11 @@ export interface MerchantRouteSpec {
   scope: 'restaurant' | 'merchant' | 'user';
   /** null = any active staff member of the merchant. */
   permission: MerchantPermission | null;
+  /**
+   * Kitchen screen logins (F19) may use only the rows marked `devices: true`: the kitchen display
+   * and what it needs around it. Every other row answers 403 DEVICE_NOT_ALLOWED to a device.
+   */
+  devices?: boolean;
 }
 
 /**
@@ -43,13 +48,21 @@ export const MERCHANT_ROUTES = [
     permission: null,
   },
   // --- Merchant level ---
-  { id: 'merchant.me', method: 'get', path: '/me', scope: 'merchant', permission: null },
+  {
+    id: 'merchant.me',
+    method: 'get',
+    path: '/me',
+    scope: 'merchant',
+    permission: null,
+    devices: true,
+  },
   {
     id: 'restaurant.get',
     method: 'get',
     path: '/restaurants/:restaurantId',
     scope: 'restaurant',
     permission: 'restaurant.read',
+    devices: true,
   },
   {
     id: 'restaurant.activity',
@@ -194,6 +207,7 @@ export const MERCHANT_ROUTES = [
     path: '/restaurants/:restaurantId/menu',
     scope: 'restaurant',
     permission: 'menu.read',
+    devices: true,
   },
   {
     id: 'menu.category.create',
@@ -271,6 +285,7 @@ export const MERCHANT_ROUTES = [
     path: '/restaurants/:restaurantId/menu/items/:itemId/availability',
     scope: 'restaurant',
     permission: 'menu.availability.write',
+    devices: true,
   },
   {
     id: 'menu.variant.create',
@@ -341,6 +356,7 @@ export const MERCHANT_ROUTES = [
     path: '/restaurants/:restaurantId/menu/modifier-options/:optionId/availability',
     scope: 'restaurant',
     permission: 'menu.availability.write',
+    devices: true,
   },
   {
     id: 'menu.import',
@@ -435,6 +451,63 @@ export const MERCHANT_ROUTES = [
     path: '/restaurants/:restaurantId/orders/:orderId/status',
     scope: 'restaurant',
     permission: 'order.status.write',
+  },
+  // --- Kitchen display (F19): no customer contact data in any answer ---
+  {
+    id: 'kitchen.queue',
+    method: 'get',
+    path: '/restaurants/:restaurantId/kitchen/queue',
+    scope: 'restaurant',
+    permission: 'order.read',
+    devices: true,
+  },
+  {
+    id: 'kitchen.ticket',
+    method: 'get',
+    path: '/restaurants/:restaurantId/kitchen/orders/:orderId/ticket',
+    scope: 'restaurant',
+    permission: 'order.read',
+    devices: true,
+  },
+  {
+    id: 'kitchen.accept',
+    method: 'post',
+    path: '/restaurants/:restaurantId/kitchen/orders/:orderId/accept',
+    scope: 'restaurant',
+    permission: 'order.accept',
+    devices: true,
+  },
+  {
+    id: 'kitchen.status',
+    method: 'post',
+    path: '/restaurants/:restaurantId/kitchen/orders/:orderId/status',
+    scope: 'restaurant',
+    permission: 'order.status.write',
+    devices: true,
+  },
+  {
+    id: 'kitchen.itemDone',
+    method: 'post',
+    path: '/restaurants/:restaurantId/kitchen/orders/:orderId/items/:itemId/done',
+    scope: 'restaurant',
+    permission: 'order.status.write',
+    devices: true,
+  },
+  {
+    id: 'kitchen.itemUndone',
+    method: 'delete',
+    path: '/restaurants/:restaurantId/kitchen/orders/:orderId/items/:itemId/done',
+    scope: 'restaurant',
+    permission: 'order.status.write',
+    devices: true,
+  },
+  {
+    id: 'kitchen.acknowledge',
+    method: 'post',
+    path: '/restaurants/:restaurantId/kitchen/orders/:orderId/acknowledge',
+    scope: 'restaurant',
+    permission: 'order.status.write',
+    devices: true,
   },
   // --- Staff (F15). Merchant-level rows: the service limits managers to their restaurants. ---
   {
@@ -599,6 +672,69 @@ export const MERCHANT_ROUTES = [
     path: '/restaurants/:restaurantId/payments/export',
     scope: 'restaurant',
     permission: 'report.read',
+  },
+  {
+    id: 'report.summary',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reports/summary',
+    scope: 'restaurant',
+    permission: 'report.read',
+  },
+  {
+    id: 'report.items',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reports/items',
+    scope: 'restaurant',
+    permission: 'report.read',
+  },
+  {
+    id: 'report.fulfilment',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reports/fulfilment',
+    scope: 'restaurant',
+    permission: 'report.read',
+  },
+  {
+    id: 'report.cancellations',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reports/cancellations',
+    scope: 'restaurant',
+    permission: 'report.read',
+  },
+  {
+    id: 'report.drivers',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reports/drivers',
+    scope: 'restaurant',
+    permission: 'report.read',
+  },
+  {
+    id: 'report.ordersCsv',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reports/orders.csv',
+    scope: 'restaurant',
+    permission: 'report.export',
+  },
+  {
+    id: 'report.statements',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reports/statements',
+    scope: 'restaurant',
+    permission: 'report.export',
+  },
+  {
+    id: 'report.statementPdf',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reports/statements/:period.pdf',
+    scope: 'restaurant',
+    permission: 'report.export',
+  },
+  {
+    id: 'report.statement',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reports/statements/:period',
+    scope: 'restaurant',
+    permission: 'report.export',
   },
 ] as const satisfies readonly MerchantRouteSpec[];
 

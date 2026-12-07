@@ -1,11 +1,12 @@
 import { and, asc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
+import { getSetting } from './settings.service.js';
+import { serviceAreaFor } from './admin-catalog.service.js';
 import {
   DELIVERY_SPEED_KMH,
   DISCOVERY_PAGE_SIZE,
   ETA_RANGE_MIN,
   ETA_STEP_MIN,
-  PICKUP_BROWSE_RADIUS_M,
   SEARCH_DISHES_PER_RESTAURANT,
   SEARCH_LIMIT,
   SEARCH_SIMILARITY,
@@ -125,6 +126,7 @@ async function deliveryCandidates(db: Db, point: GeoPoint, at: Date): Promise<Ca
 
 /** Restaurants with pickup within the browse radius. */
 async function pickupCandidates(db: Db, point: GeoPoint, at: Date): Promise<Candidate[]> {
+  const radius = await getSetting(db, 'discovery.pickup_radius_m');
   const rows = await db
     .select({ restaurant: restaurants, distanceM: distanceTo(point) })
     .from(restaurants)
@@ -133,7 +135,7 @@ async function pickupCandidates(db: Db, point: GeoPoint, at: Date): Promise<Cand
       and(
         eq(restaurants.pickupEnabled, true),
         listed(at),
-        sql`ST_DWithin(${restaurants.location}, ${pointSql(point)}, ${PICKUP_BROWSE_RADIUS_M})`,
+        sql`ST_DWithin(${restaurants.location}, ${pointSql(point)}, ${radius})`,
       ),
     );
   return rows.map((r) => ({
@@ -286,8 +288,9 @@ export function estimateEta(
   prepMinutes: number,
   distanceM: number,
   extraMinutes = 0,
+  speedKmh: number = DELIVERY_SPEED_KMH,
 ): { etaMin: number; etaMax: number } {
-  const travel = mode === 'delivery' ? distanceM / ((DELIVERY_SPEED_KMH * 1000) / 60) : 0;
+  const travel = mode === 'delivery' ? distanceM / ((speedKmh * 1000) / 60) : 0;
   const etaMin = roundUp(prepMinutes + (mode === 'delivery' ? extraMinutes : 0) + travel);
   return { etaMin, etaMax: etaMin + ETA_RANGE_MIN };
 }
@@ -342,7 +345,11 @@ export function createDiscoveryService({ db }: { db: Db }) {
     modes: { deliveryIds: Set<string>; pickupIds: Set<string> },
   ): Promise<DiscoveryCard[]> {
     const ids = list.map((c) => c.restaurant.id);
-    const [hours, tags] = await Promise.all([hoursFor(db, ids, at), cuisinesFor(db, ids)]);
+    const [hours, tags, speed] = await Promise.all([
+      hoursFor(db, ids, at),
+      cuisinesFor(db, ids),
+      getSetting(db, 'discovery.delivery_speed_kmh'),
+    ]);
     return list.map((c) => {
       const r = c.restaurant;
       const h = hours.get(r.id)!;
@@ -364,7 +371,7 @@ export function createDiscoveryService({ db }: { db: Db }) {
         zone: c.zone,
         service: status[mode],
         status,
-        ...estimateEta(mode, r.currentPrepMinutes, c.distanceM, c.zone?.extraMinutes),
+        ...estimateEta(mode, r.currentPrepMinutes, c.distanceM, c.zone?.extraMinutes, speed),
         modes: { delivery: modes.deliveryIds.has(r.id), pickup: modes.pickupIds.has(r.id) },
         cuisines: tags.get(r.id) ?? [],
         logo: null,
@@ -408,6 +415,10 @@ export function createDiscoveryService({ db }: { db: Db }) {
 
   return {
     async list(query: DiscoveryQuery, at = new Date()) {
+      const serviceArea = query.postcode ? await serviceAreaFor(db, query.postcode) : null;
+      if (serviceArea && !serviceArea.available) {
+        return { items: [], total: 0, nextOffset: null, suggestPickup: false, serviceArea };
+      }
       const point = { lat: query.lat, lng: query.lng };
       const { base, deliveryIds, pickupIds } = await candidates(point, query.mode, at);
       let list = base;
@@ -442,11 +453,14 @@ export function createDiscoveryService({ db }: { db: Db }) {
         nextOffset: nextOffset < all.length ? nextOffset : null,
         // Nothing delivers here, but there is pickup nearby (F11 §9).
         suggestPickup: query.mode === 'delivery' && base.length === 0 && pickupIds.size > 0,
+        serviceArea,
       };
     },
 
     /** Restaurants matching by name, cuisine or dish, with up to 3 matching dishes each. */
     async search(query: SearchQuery, at = new Date()) {
+      const serviceArea = query.postcode ? await serviceAreaFor(db, query.postcode) : null;
+      if (serviceArea && !serviceArea.available) return { items: [], total: 0, serviceArea };
       const point = { lat: query.lat, lng: query.lng };
       const { base, deliveryIds, pickupIds } = await candidates(point, query.mode, at);
       const { relevance, dishes, matchedOn } = await textMatches(
@@ -480,6 +494,7 @@ export function createDiscoveryService({ db }: { db: Db }) {
           };
         }),
         total: list.length,
+        serviceArea,
       };
     },
 
@@ -489,6 +504,7 @@ export function createDiscoveryService({ db }: { db: Db }) {
         ? Math.round(distanceMeters(restaurant.location, point))
         : null;
       const zone = restaurant.deliveryEnabled ? await matchZone(db, restaurant.id, point) : null;
+      const speed = await getSetting(db, 'discovery.delivery_speed_kmh');
       return {
         delivery: {
           ok: zone !== null,
@@ -504,6 +520,7 @@ export function createDiscoveryService({ db }: { db: Db }) {
                 restaurant.currentPrepMinutes,
                 distanceM ?? 0,
                 zone.extraMinutes,
+                speed,
               )
             : { etaMin: null, etaMax: null }),
         },

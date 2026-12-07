@@ -17,6 +17,10 @@ export interface AppConfig {
   apiDocsEnabled: boolean;
   rateLimit: { points: number; durationSeconds: number };
   auth: AuthConfig;
+  /** Company name, CVR and address lines for the email footer (F18). */
+  emailLegalFooter: string[];
+  /** IPs or IPv4 CIDRs allowed on the admin API (F21 §8); empty or missing = any. */
+  adminIpAllowlist?: string[];
 }
 
 export function authConfigFromEnv(env: Env): AuthConfig {
@@ -37,5 +41,7 @@ export function appConfigFromEnv(env: Env): AppConfig {
     apiDocsEnabled: env.API_DOCS_ENABLED,
     rateLimit: { points: env.RATE_LIMIT_POINTS, durationSeconds: env.RATE_LIMIT_DURATION_SECONDS },
     auth: authConfigFromEnv(env),
+    emailLegalFooter: env.EMAIL_LEGAL_FOOTER.split('|'),
+    adminIpAllowlist: env.ADMIN_IP_ALLOWLIST,
   };
 }

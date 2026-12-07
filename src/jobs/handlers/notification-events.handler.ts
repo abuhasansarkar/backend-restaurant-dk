@@ -32,6 +32,9 @@ import { formatOre } from '../../utils/money.js';
 import { toCopenhagenParts } from '../../utils/time.js';
 import { reasonText, type TemplateKey } from '../../views/notifications/templates.js';
 import type { DomainEventJob } from '../queues.js';
+import { SUPPORT_SESSION_STARTED } from '../../config/admin.js';
+
+export { SUPPORT_SESSION_STARTED };
 
 /*
  * Notifications (F18 §3): domain event → who gets which template on which channels. The routing
@@ -39,7 +42,7 @@ import type { DomainEventJob } from '../queues.js';
  * Auth, onboarding and staff-invite messages keep their own handlers (F02, F03, F05).
  */
 
-export type Audience = 'customer' | 'staff' | 'managers' | 'escalation' | 'driver';
+export type Audience = 'customer' | 'staff' | 'managers' | 'escalation' | 'driver' | 'owners';
 
 export interface Route {
   templateKey: TemplateKey;
@@ -59,6 +62,7 @@ export const NOTIFICATION_EVENT_TYPES = new Set<string>([
   DELIVERY_EVENTS.failed,
   PAYMENT_EVENTS.paid,
   PAYMENT_EVENTS.refundRecorded,
+  SUPPORT_SESSION_STARTED,
 ]);
 
 const customer = (templateKey: TemplateKey, channels: NotificationChannel[]): Route => ({
@@ -103,7 +107,11 @@ export function routeEvent(eventType: string, p: Record<string, unknown>): Route
       }
     case DELIVERY_EVENTS.assigned:
       return [
-        { templateKey: 'driver.delivery_assigned', audience: 'driver', channels: ['push', 'in_app'] },
+        {
+          templateKey: 'driver.delivery_assigned',
+          audience: 'driver',
+          channels: ['push', 'in_app'],
+        },
       ];
     case DELIVERY_EVENTS.failed:
       return [
@@ -114,6 +122,14 @@ export function routeEvent(eventType: string, p: Record<string, unknown>): Route
       return [customer('order.receipt', ['email', 'in_app'])];
     case PAYMENT_EVENTS.refundRecorded:
       return [customer('refund.recorded', ['email', 'in_app'])];
+    case SUPPORT_SESSION_STARTED:
+      return [
+        {
+          templateKey: 'merchant.support_session',
+          audience: 'owners',
+          channels: ['email', 'in_app'],
+        },
+      ];
     default:
       return [];
   }
@@ -281,7 +297,11 @@ async function loadCheckout(db: Db, id: string) {
 
 async function loadOrder(db: Db, id: unknown) {
   if (typeof id !== 'string') return null;
-  const [row] = await db.select().from(restaurantOrders).where(eq(restaurantOrders.id, id)).limit(1);
+  const [row] = await db
+    .select()
+    .from(restaurantOrders)
+    .where(eq(restaurantOrders.id, id))
+    .limit(1);
   return row ?? null;
 }
 
@@ -403,6 +423,68 @@ function staffUrl(event: DomainEventJob, audience: Audience) {
   return `/merchant/orders/${orderId}`;
 }
 
+/** Active owners of a merchant, with verified emails. */
+async function ownersOf(db: Db, merchantId: string): Promise<Person[]> {
+  const rows = await db
+    .select()
+    .from(merchantMemberships)
+    .innerJoin(users, eq(users.id, merchantMemberships.userId))
+    .where(
+      and(
+        eq(merchantMemberships.merchantId, merchantId),
+        eq(merchantMemberships.isOwner, true),
+        eq(merchantMemberships.status, 'active'),
+        eq(users.status, 'active'),
+      ),
+    )
+    .orderBy(asc(users.id));
+  return rows.map(({ users: u }) => ({
+    userId: u.id,
+    locale: u.locale,
+    name: u.firstName ?? '',
+    email: u.emailVerifiedAt ? u.email : null,
+    phone: null,
+    pushKey: pushKeyForUser(u.id),
+  }));
+}
+
+/** F21: the owners hear that support opened their restaurant. */
+async function planSupportSession(db: Db, event: DomainEventJob): Promise<PlannedNotification[]> {
+  const p = event.payload;
+  if (typeof p.merchantId !== 'string' || typeof p.restaurantId !== 'string') return [];
+  const [restaurant] = await db
+    .select({ name: restaurants.name })
+    .from(restaurants)
+    .where(eq(restaurants.id, p.restaurantId))
+    .limit(1);
+  if (!restaurant) return [];
+  const until = clock(typeof p.expiresAt === 'string' ? new Date(p.expiresAt) : null);
+  const planned: PlannedNotification[] = [];
+  for (const person of await ownersOf(db, p.merchantId)) {
+    const payload = {
+      name: person.name,
+      restaurant: restaurant.name,
+      reason: String(p.reason ?? ''),
+      until,
+      url: '/merchant/activity',
+    };
+    for (const channel of ['email', 'in_app'] as const) {
+      const recipient =
+        channel === 'email' ? person.email : person.userId && pushKeyForUser(person.userId);
+      if (!recipient) continue;
+      planned.push({
+        channel,
+        recipient,
+        userId: person.userId,
+        templateKey: 'merchant.support_session',
+        locale: person.locale,
+        payload,
+      });
+    }
+  }
+  return planned;
+}
+
 /** Turns an event into the messages to send (no I/O besides reading recipients and values). */
 export async function planNotifications(
   db: Db,
@@ -411,6 +493,7 @@ export async function planNotifications(
 ): Promise<PlannedNotification[]> {
   const routes = routeEvent(event.eventType, event.payload);
   if (!routes.length) return [];
+  if (event.eventType === SUPPORT_SESSION_STARTED) return planSupportSession(db, event);
   const ctx = await contextFor(db, event, appPublicUrl);
   if (!ctx) return [];
   const restaurantId = ctx.order?.restaurantId ?? null;
@@ -467,10 +550,7 @@ export async function planNotifications(
 }
 
 /** Domain event → stored, deduplicated messages → delivery. Safe to run twice for one event. */
-export async function handleNotificationEvent(
-  event: DomainEventJob,
-  deps: NotificationEventDeps,
-) {
+export async function handleNotificationEvent(event: DomainEventJob, deps: NotificationEventDeps) {
   if (!deps.notifier || !NOTIFICATION_EVENT_TYPES.has(event.eventType)) return;
   const planned = await planNotifications(deps.db, event, deps.appPublicUrl);
   if (!planned.length) return;

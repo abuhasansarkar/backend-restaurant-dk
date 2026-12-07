@@ -23,13 +23,17 @@ export const RT_PATH = '/socket.io';
 
 export const ROOMS = {
   restaurant: (id: string) => `restaurant:${id}`,
+  /** The kitchen display (F19): ticket changes only, no customer data. Devices join only this. */
+  kitchen: (id: string) => `kitchen:${id}`,
   checkout: (id: string) => `checkout:${id}`,
   /** Joined automatically by signed-in sockets; never joinable by request. Used to kick (F15). */
   user: (id: string) => `user:${id}`,
 };
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const ROOM_PATTERN = new RegExp(`^(restaurant|checkout):(${UUID})$`, 'i');
+const ROOM_PATTERN = new RegExp(`^(restaurant|kitchen|checkout):(${UUID})$`, 'i');
+/** Rooms that need a staff role, re-checked periodically. */
+const STAFF_ROOM = /^(restaurant|kitchen):/;
 
 interface SocketData {
   auth: AccessClaims | null;
@@ -65,10 +69,12 @@ export async function canJoin(deps: RealtimeDeps, data: SocketData, room: string
   const m = ROOM_PATTERN.exec(room);
   if (!m) return false;
   const [, kind, id] = m as unknown as [string, string, string];
-  if (kind === 'restaurant') {
+  if (kind === 'restaurant' || kind === 'kitchen') {
     if (!data.auth) return false;
     const acc = await deps.access.get(data.auth.userId);
-    const r = acc?.restaurants.find((x) => x.id === id);
+    // Kitchen screens see tickets, not the restaurant room (delivery and order details, F19).
+    if (!acc || (kind === 'restaurant' && acc.isDevice)) return false;
+    const r = acc.restaurants.find((x) => x.id === id);
     return !!r && r.roles.some((role) => roleHasPermission(role, 'order.read'));
   }
   const [checkout] = await deps.db
@@ -144,7 +150,7 @@ export function attachRealtime(server: HttpServer, deps: RealtimeDeps): Server {
     // Staff removed or demoted (F03): leave restaurant rooms within a minute.
     const timer = setInterval(() => {
       for (const room of socket.rooms) {
-        if (!room.startsWith('restaurant:')) continue;
+        if (!STAFF_ROOM.test(room)) continue;
         canJoin(deps, data, room)
           .then(async (ok) => {
             if (!ok) {

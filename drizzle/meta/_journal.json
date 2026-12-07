@@ -113,6 +113,34 @@
       "when": 1796566861917,
       "tag": "0015_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796578670000,
+      "tag": "0016_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796582545372,
+      "tag": "0017_kitchen",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796584609789,
+      "tag": "0018_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796586128330,
+      "tag": "0019_admin",
+      "breakpoints": true
     }
   ]
 }

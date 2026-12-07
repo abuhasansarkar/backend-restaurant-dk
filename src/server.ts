@@ -10,7 +10,9 @@ import {
   createBreachChecker,
   createAddressProvider,
   createCvrProvider,
+  createMailer,
   createObjectStorage,
+  createPushProvider,
   createSmsProvider,
 } from './config/providers.js';
 import { createRedis } from './config/redis.js';
@@ -35,6 +37,8 @@ const app = createApp({
   cvr: createCvrProvider(env),
   storage: createObjectStorage(env),
   address: createAddressProvider(env),
+  mailer: createMailer(env),
+  push: createPushProvider(env),
 });
 const server = createServer(app);
 server.keepAliveTimeout = 65_000; // longer than typical load balancer idle timeout

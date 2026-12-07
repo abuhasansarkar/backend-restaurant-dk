@@ -95,7 +95,8 @@ export function validateTemplateText(
     if (text.subject) errors.push('SMS has no subject');
     const { chars, unicode } = smsLength(renderText(text.body, def.sample));
     const segment = unicode ? 70 : SMS_MAX_CHARS;
-    if (unicode) warnings.push('Characters outside GSM-7: the SMS is sent as Unicode (70 per part)');
+    if (unicode)
+      warnings.push('Characters outside GSM-7: the SMS is sent as Unicode (70 per part)');
     if (chars > segment * 3) errors.push(`Too long: ${chars} characters with the sample values`);
     else if (chars > segment) warnings.push(`${chars} characters: sent as more than one SMS`);
   }

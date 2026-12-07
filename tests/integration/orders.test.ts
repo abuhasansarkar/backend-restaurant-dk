@@ -6,7 +6,9 @@ import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
 import request from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { handleNotificationEvent } from '../../src/jobs/handlers/notification-events.handler.js';
 import { handleOrderEvent } from '../../src/jobs/handlers/order-events.handler.js';
+import { createNotifier } from '../../src/services/notification.service.js';
 import { auditLogs } from '../../src/models/audit.js';
 import { orderStatusHistory } from '../../src/models/orders.js';
 import { outbox } from '../../src/models/platform.js';
@@ -412,7 +414,7 @@ describe('orders · notifications and real-time', () => {
         payload: updated!.payload,
         occurredAt: updated!.createdAt.toISOString(),
       },
-      { db: infra.deps.db, sms, realtime },
+      { realtime },
     );
     expect(emitted.map((e) => [e.room, e.event])).toEqual([
       [ROOMS.restaurant(s.id), 'order.updated'],
@@ -426,23 +428,32 @@ describe('orders · notifications and real-time', () => {
       version: 2,
     });
 
-    // Escalation: owner + manager (verified phones), not cashier/kitchen/driver.
-    await handleOrderEvent(
-      {
-        outboxId: 0,
-        aggregate: 'restaurant_order',
-        aggregateId: o.id,
-        eventType: 'order.escalated',
-        payload: { restaurantId: s.id, orderId: o.id, orderNumber: 'X-1' },
-        occurredAt: new Date().toISOString(),
-      },
-      { db: infra.deps.db, sms, realtime: null },
-    );
+    // Escalation (sent by the notification engine, F18): owner + manager (verified phones),
+    // not cashier/kitchen/driver.
+    const notifier = createNotifier({
+      db: infra.deps.db,
+      mailer: infra.deps.mailer,
+      sms,
+      push: infra.deps.push,
+      realtime: null,
+      legalFooter: ['Test'],
+    });
+    const escalated = {
+      outboxId: 0,
+      aggregate: 'restaurant_order',
+      aggregateId: o.id,
+      eventType: 'order.escalated',
+      payload: { restaurantId: s.id, orderId: o.id, orderNumber: 'X-1' },
+      occurredAt: new Date().toISOString(),
+    };
+    const deps = { db: infra.deps.db, notifier, appPublicUrl: 'http://localhost:3000' };
+    await handleNotificationEvent(escalated, deps);
+    await handleNotificationEvent(escalated, deps); // a retry sends nothing twice
     const texts = sms.sent.slice(before);
     expect(texts.map((m) => m.to).sort()).toEqual(
       [s.staff.owner.phone, s.staff.manager.phone].sort(),
     );
-    expect(texts[0]!.text).toContain('X-1');
+    expect(texts[0]!.text).toContain('ikke accepteret efter 3 min');
   });
 
   describe('Socket.IO rooms', () => {

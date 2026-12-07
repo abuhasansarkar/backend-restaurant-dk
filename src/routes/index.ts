@@ -38,6 +38,12 @@ import { CHECKOUT_RATE_LIMIT } from '../config/checkout.js';
 import { createOrderController } from '../controllers/order.controller.js';
 import { createOrderService } from '../services/order.service.js';
 import * as ov from '../validators/order.validators.js';
+import * as kv from '../validators/kitchen.validators.js';
+import { createKitchenController } from '../controllers/kitchen.controller.js';
+import { createKitchenService } from '../services/kitchen.service.js';
+import * as rv from '../validators/report.validators.js';
+import { createReportController } from '../controllers/report.controller.js';
+import { createReportService } from '../services/report.service.js';
 import { createDiscoveryService } from '../services/discovery.service.js';
 import { createOnboardingService } from '../services/onboarding.service.js';
 import { createOtpService } from '../services/otp.service.js';
@@ -64,6 +70,16 @@ import {
 } from '../validators/restaurant.validators.js';
 import { addressRoutes, savedAddressRoutes } from './address.routes.js';
 import { adminRoutes } from './admin.routes.js';
+import { createAdminOpsController } from '../controllers/admin-ops.controller.js';
+import { adminIpAllowlist } from '../middlewares/adminAccess.js';
+import { ADMIN_RATE_LIMIT } from '../config/admin.js';
+import { createAdminCatalogService } from '../services/admin-catalog.service.js';
+import { createAdminOpsService } from '../services/admin-ops.service.js';
+import { createAdminUsersService } from '../services/admin-users.service.js';
+import { createComplaintService } from '../services/complaint.service.js';
+import { createSettingsAdminService } from '../services/settings.service.js';
+import { createSupportSessionService } from '../services/support-session.service.js';
+import * as adminV from '../validators/admin.validators.js';
 import { authRoutes, meRoutes, staffAuthRoutes } from './auth.routes.js';
 import { deliveryRoutes } from './delivery.routes.js';
 import { createDeliveryController } from '../controllers/delivery.controller.js';
@@ -76,6 +92,13 @@ import { createStaffController } from '../controllers/staff.controller.js';
 import { createStaffService } from '../services/staff.service.js';
 import { INVITE_RATE_LIMIT } from '../config/staff.js';
 import * as sv from '../validators/staff.validators.js';
+import { createNotificationController } from '../controllers/notification.controller.js';
+import {
+  createNotificationService,
+  createNotifier,
+  createTemplateAdminService,
+} from '../services/notification.service.js';
+import { meNotificationRoutes } from './notification.routes.js';
 import { docsRoutes } from './docs.routes.js';
 import { merchantRoutes } from './merchant/merchant.routes.js';
 import { publicRoutes } from './public.routes.js';
@@ -108,6 +131,25 @@ export function apiRoutes(deps: AppDeps): Router {
     access,
   });
   const merchantController = createMerchantController();
+  // Notifications (F18). Events are sent by the worker; the API only sends admin test messages,
+  // inline (no queue) and without sockets.
+  const notificationController = createNotificationController({
+    db: deps.db,
+    notifications: createNotificationService({ db: deps.db }),
+    templates: createTemplateAdminService({
+      db: deps.db,
+      notifier: createNotifier({
+        db: deps.db,
+        mailer: deps.mailer,
+        sms: deps.sms,
+        push: deps.push,
+        realtime: null,
+        legalFooter: config.emailLegalFooter,
+      }),
+    }),
+    vapidPublicKey: deps.push.publicKey,
+    legalFooter: config.emailLegalFooter,
+  });
   const auditController = createAuditController({ db: deps.db });
   const memberships = createMembershipService({ db: deps.db, access });
   const onboarding = createOnboardingService({
@@ -132,6 +174,15 @@ export function apiRoutes(deps: AppDeps): Router {
     db: deps.db,
     onboarding,
     restaurantSetup,
+  });
+  const adminOpsController = createAdminOpsController({
+    db: deps.db,
+    ops: createAdminOpsService({ db: deps.db }),
+    complaints: createComplaintService({ db: deps.db }),
+    catalog: createAdminCatalogService({ db: deps.db }),
+    settings: createSettingsAdminService({ db: deps.db }),
+    adminUsers: createAdminUsersService({ db: deps.db }),
+    support: createSupportSessionService({ db: deps.db }),
   });
   const adminMerchantsController = createAdminMerchantsController({
     db: deps.db,
@@ -168,6 +219,12 @@ export function apiRoutes(deps: AppDeps): Router {
   });
   const orderService = createOrderService({ db: deps.db });
   const orderController = createOrderController({ orders: orderService, idempotency });
+  const kitchenController = createKitchenController({
+    kitchen: createKitchenService({ db: deps.db, orders: orderService }),
+  });
+  const reportController = createReportController({
+    reports: createReportService({ db: deps.db }),
+  });
   const paymentController = createPaymentController({
     payments: createPaymentService({ db: deps.db }),
     orders: orderService,
@@ -238,6 +295,8 @@ export function apiRoutes(deps: AppDeps): Router {
   router.use('/auth', staffAuthRoutes(deps, staffController));
   router.use('/me', meRoutes(authController));
   router.use('/me/addresses', savedAddressRoutes(addressController));
+  router.use('/me', meNotificationRoutes(notificationController));
+  router.get('/push/public-key', notificationController.publicKey);
   router.use(addressRoutes(addressController, deps.redis));
   router.use('/cart', cartRoutes(cartController));
   router.use('/delivery', deliveryRoutes(access, deliveryController));
@@ -373,6 +432,26 @@ export function apiRoutes(deps: AppDeps): Router {
         validate({ params: ov.merchantOrderParams, body: ov.orderStatusBody }),
         orderController.status,
       ],
+      // Kitchen display (F19)
+      'kitchen.queue': [validate({ params: ov.restaurantOrdersParams }), kitchenController.queue],
+      'kitchen.ticket': [validate({ params: kv.kitchenOrderParams }), kitchenController.ticket],
+      'kitchen.accept': [
+        validate({ params: kv.kitchenOrderParams, body: ov.acceptOrderBody }),
+        kitchenController.accept,
+      ],
+      'kitchen.status': [
+        validate({ params: kv.kitchenOrderParams, body: kv.kitchenStatusBody }),
+        kitchenController.status,
+      ],
+      'kitchen.itemDone': [validate({ params: kv.kitchenItemParams }), kitchenController.itemDone],
+      'kitchen.itemUndone': [
+        validate({ params: kv.kitchenItemParams }),
+        kitchenController.itemUndone,
+      ],
+      'kitchen.acknowledge': [
+        validate({ params: kv.kitchenOrderParams }),
+        kitchenController.acknowledge,
+      ],
       'staff.list': [validate({ params: sv.restaurantStaffParams }), staffController.list],
       'staff.invite': [inviteLimit, validate({ body: sv.inviteBody }), staffController.invite],
       'staff.inviteResend': [
@@ -439,6 +518,39 @@ export function apiRoutes(deps: AppDeps): Router {
         validate({ params: ov.restaurantOrdersParams, query: pv.exportQuery }),
         paymentController.exportCsv,
       ],
+      'report.summary': [
+        validate({ params: ov.restaurantOrdersParams, query: rv.reportSummaryQuery }),
+        reportController.summary,
+      ],
+      'report.items': [
+        validate({ params: ov.restaurantOrdersParams, query: rv.reportItemsQuery }),
+        reportController.items,
+      ],
+      'report.fulfilment': [
+        validate({ params: ov.restaurantOrdersParams, query: rv.reportRangeQuery }),
+        reportController.fulfilment,
+      ],
+      'report.cancellations': [
+        validate({ params: ov.restaurantOrdersParams, query: rv.reportRangeQuery }),
+        reportController.cancellations,
+      ],
+      'report.drivers': [
+        validate({ params: ov.restaurantOrdersParams, query: rv.reportRangeQuery }),
+        reportController.drivers,
+      ],
+      'report.ordersCsv': [
+        validate({ params: ov.restaurantOrdersParams, query: rv.reportCsvQuery }),
+        reportController.ordersCsv,
+      ],
+      'report.statements': [
+        validate({ params: ov.restaurantOrdersParams }),
+        reportController.statements,
+      ],
+      'report.statementPdf': [
+        validate({ params: rv.statementParams, query: rv.statementPdfQuery }),
+        reportController.statementPdf,
+      ],
+      'report.statement': [validate({ params: rv.statementParams }), reportController.statement],
       'restaurant.activity': [
         validate({ query: merchantActivityQuery }),
         auditController.restaurantActivity,
@@ -458,13 +570,32 @@ export function apiRoutes(deps: AppDeps): Router {
       deps.redis,
     ),
   );
+  // Public (F21): banners for discovery, and whether the marketplace is open at a postcode.
+  router.get(
+    '/banners',
+    validate({ query: adminV.bannersQuery }),
+    adminOpsController.publicBanners,
+  );
+  router.get(
+    '/service-areas/check',
+    validate({ query: adminV.serviceAreaCheckQuery }),
+    adminOpsController.serviceAreaCheck,
+  );
   router.use(
     '/admin',
+    adminIpAllowlist(config.adminIpAllowlist),
+    rateLimit(deps.redis, {
+      keyPrefix: 'admin',
+      ...ADMIN_RATE_LIMIT,
+      key: (req) => req.auth?.userId ?? req.ip ?? 'unknown',
+    }),
     adminRoutes({
       audit: auditController,
       merchants: adminMerchantsController,
       menu: menuController,
       orders: orderController,
+      notifications: notificationController,
+      ops: adminOpsController,
     }),
   );
 

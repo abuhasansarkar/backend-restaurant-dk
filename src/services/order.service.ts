@@ -1,10 +1,8 @@
+import { getSetting, loadSettings } from './settings.service.js';
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
-import { DELIVERY_SPEED_KMH } from '../config/discovery.js';
 import {
-  ACK_ESCALATION_MINUTES,
   ACTIVE_ORDERS_LIMIT,
-  AUTO_EXPIRE_MINUTES,
   ORDER_HISTORY_PAGE_SIZE,
   SCHEDULED_ALARM_LEAD_MINUTES,
 } from '../config/orders.js';
@@ -102,7 +100,8 @@ async function travelMinutes(tx: DbOrTx, order: RestaurantOrder) {
     .where(eq(restaurants.id, order.restaurantId))
     .limit(1);
   const distance = row?.location ? distanceMeters(row.location, order.addressPoint) : 0;
-  return Math.ceil(distance / ((DELIVERY_SPEED_KMH * 1000) / 60)) + (row?.extra ?? 0);
+  const speed = await getSetting(tx, 'discovery.delivery_speed_kmh');
+  return Math.ceil(distance / ((speed * 1000) / 60)) + (row?.extra ?? 0);
 }
 
 /**
@@ -537,6 +536,8 @@ export type OrderService = ReturnType<typeof createOrderService>;
  */
 export async function runOrderLifecycle(db: Db, now = new Date()) {
   const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000);
+  // Escalation and expiry times are platform settings (F21).
+  const settings = await loadSettings(db);
 
   const released = await db.transaction(async (tx) => {
     const rows = await tx
@@ -569,7 +570,7 @@ export async function runOrderLifecycle(db: Db, now = new Date()) {
         and(
           eq(restaurantOrders.status, 'placed'),
           isNull(restaurantOrders.escalatedAt),
-          lte(restaurantOrders.releasedAt, minutesAgo(ACK_ESCALATION_MINUTES)),
+          lte(restaurantOrders.releasedAt, minutesAgo(settings['orders.ack_escalation_minutes'])),
         ),
       )
       .returning();
@@ -590,7 +591,7 @@ export async function runOrderLifecycle(db: Db, now = new Date()) {
     .where(
       and(
         eq(restaurantOrders.status, 'placed'),
-        lte(restaurantOrders.releasedAt, minutesAgo(AUTO_EXPIRE_MINUTES)),
+        lte(restaurantOrders.releasedAt, minutesAgo(settings['orders.auto_expire_minutes'])),
       ),
     )
     .limit(500);

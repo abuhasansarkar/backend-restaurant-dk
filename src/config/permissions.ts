@@ -35,12 +35,14 @@ export const MERCHANT_PERMISSIONS = [
   'staff.read',
   'staff.write', // invite, change roles, remove (never owners, F15)
   'report.read',
+  'report.export', // owner only: the orders CSV with customer names, monthly statements (F20)
   'activity.read', // audit trail of one restaurant (F04)
   'merchant.activity.read', // owner only: audit trail of the whole merchant, incl. staff changes
   'merchant.settings.write', // owner only: company, billing, owners
 ] as const;
 
 export const ADMIN_PERMISSIONS = [
+  'admin.dashboard.read', // live metrics and the cross-entity search (F21)
   'admin.merchant.read',
   'admin.merchant.review', // applications, POS verification, restaurant activation
   'admin.merchant.suspend',
@@ -53,6 +55,7 @@ export const ADMIN_PERMISSIONS = [
   'admin.settings.write', // feature flags, app settings
   'admin.user.manage', // admin accounts
   'admin.audit.read',
+  'admin.support.session', // "act as support" in one restaurant's merchant screens (F21)
 ] as const;
 
 export type MerchantPermission = (typeof MERCHANT_PERMISSIONS)[number];
@@ -89,12 +92,14 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'staff.read': ['manager'],
   'staff.write': ['manager'],
   'report.read': ['manager'],
+  'report.export': [],
   'activity.read': ['manager'],
   'merchant.activity.read': [],
   'merchant.settings.write': [],
 };
 
 const ADMIN_GRANTS: Record<AdminPermission, readonly AdminRole[]> = {
+  'admin.dashboard.read': ['super', 'support', 'sales'],
   'admin.merchant.read': ['super', 'support', 'sales'],
   'admin.merchant.review': ['super', 'sales'],
   'admin.merchant.suspend': ['super'],
@@ -107,7 +112,28 @@ const ADMIN_GRANTS: Record<AdminPermission, readonly AdminRole[]> = {
   'admin.settings.write': ['super'],
   'admin.user.manage': ['super'],
   'admin.audit.read': ['super', 'support'],
+  'admin.support.session': ['super', 'support'],
 };
+
+/**
+ * What an admin may do in a restaurant during a support session (F21 §3): the profile, hours,
+ * menu and prices, zones, and reading orders and reports. Never staff, money or order actions
+ * (support cancels orders through the admin API).
+ */
+export const SUPPORT_SESSION_PERMISSIONS: ReadonlySet<MerchantPermission> = new Set([
+  'restaurant.read',
+  'restaurant.write',
+  'restaurant.hours.write',
+  'restaurant.pause',
+  'media.upload',
+  'zone.write',
+  'zone.toggle',
+  'menu.read',
+  'menu.write',
+  'menu.availability.write',
+  'order.read',
+  'report.read',
+]);
 
 /**
  * What staff of a suspended merchant may still do (F03 §9): read their history and reports.
@@ -117,6 +143,7 @@ export const ALLOWED_WHEN_SUSPENDED: ReadonlySet<MerchantPermission> = new Set([
   'restaurant.read',
   'order.read',
   'report.read',
+  'report.export',
   'staff.read',
   'activity.read',
   'merchant.activity.read',

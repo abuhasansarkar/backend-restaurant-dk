@@ -20,7 +20,8 @@ import { orderView } from '../views/checkout.view.js';
 import { merchantOrderDetailView, merchantOrderView } from '../views/order.view.js';
 import { actorOf } from './checkout.controller.js';
 
-function staffContext(req: Request): StaffContext {
+/** The signed-in staff member acting in the route's restaurant (shared with the kitchen, F19). */
+export function staffContext(req: Request): StaffContext {
   const tenant = req.tenant as RestaurantTenantContext;
   return {
     restaurantId: tenant.restaurantId,

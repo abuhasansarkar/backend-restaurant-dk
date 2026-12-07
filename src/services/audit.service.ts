@@ -14,6 +14,8 @@ export interface AuditContext {
   ip?: string | null;
   userAgent?: string | null;
   requestId?: string | null;
+  /** The admin's support session (F21): added to every entry's metadata. */
+  supportSessionId?: string | null;
 }
 
 export interface AuditEntry {
@@ -82,7 +84,13 @@ export async function recordAudit(tx: DbOrTx, ctx: AuditContext, entry: AuditEnt
     before: changes.before,
     after: changes.after,
     reason: entry.reason ?? null,
-    metadata: entry.metadata ? (redact(entry.metadata) as Record<string, unknown>) : null,
+    metadata:
+      entry.metadata || ctx.supportSessionId
+        ? (redact({
+            ...entry.metadata,
+            ...(ctx.supportSessionId ? { supportSessionId: ctx.supportSessionId } : {}),
+          }) as Record<string, unknown>)
+        : null,
     ip: ctx.ip ?? null,
     userAgent: ctx.userAgent?.slice(0, 300) ?? null,
     requestId: ctx.requestId ?? null,
@@ -110,6 +118,7 @@ export function auditContextFromRequest(req: Request): AuditContext {
     ip: req.ip ?? null,
     userAgent: req.get('user-agent') ?? null,
     requestId: req.requestId,
+    ...(req.tenant?.supportSessionId ? { supportSessionId: req.tenant.supportSessionId } : {}),
   };
 }
 

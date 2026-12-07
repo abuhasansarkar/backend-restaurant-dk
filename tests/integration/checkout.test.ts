@@ -29,6 +29,7 @@ import {
 import { appSettings, idempotencyKeys, outbox } from '../../src/models/platform.js';
 import { users } from '../../src/models/users.js';
 import { SYSTEM_ACTOR } from '../../src/services/audit.service.js';
+import { clearSettingsCache } from '../../src/services/settings.service.js';
 import { createTokenService } from '../../src/services/token.service.js';
 import { createZoneService } from '../../src/services/zone.service.js';
 import { getPgErrorCode } from '../../src/utils/errors.js';
@@ -613,10 +614,12 @@ describe('checkout · who may order', () => {
       .insert(appSettings)
       .values({ key: 'checkout.first_order_max_ore', value: 200000 })
       .onConflictDoUpdate({ target: appSettings.key, set: { value: 200000 } });
+    clearSettingsCache();
     expect((await place(big, { groups: [pickup(s)] })).status).toBe(201);
     await infra.deps.db
       .delete(appSettings)
       .where(eq(appSettings.key, 'checkout.first_order_max_ore'));
+    clearSettingsCache();
   });
 
   it('a blocked phone or account cannot order', async () => {

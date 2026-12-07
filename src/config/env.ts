@@ -61,6 +61,16 @@ const envSchema = z.object({
   SMS_SENDER: z.string().max(11).default('Restaurant'),
   /** Legal footer of every email (company name, CVR, address); lines separated by "|". */
   EMAIL_LEGAL_FOOTER: z.string().default('Restaurant DK|CVR 00000000|Danmark'),
+  /** F21: comma-separated IPs or IPv4 CIDRs allowed to call /api/v1/admin; empty = any. */
+  ADMIN_IP_ALLOWLIST: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((ip) => ip.trim())
+        .filter(Boolean),
+    ),
   /** Web push (F18). Generate with `npx web-push generate-vapid-keys`; unset = push off. */
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),

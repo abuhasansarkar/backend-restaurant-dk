@@ -184,6 +184,7 @@ export const refunds = pgTable(
   (t) => [
     check('refunds_amount', sql`${t.amountOre} > 0`),
     index('refunds_payment_idx').on(t.paymentId),
+    index('refunds_restaurant_created_idx').on(t.restaurantId, t.createdAt),
   ],
 );
 

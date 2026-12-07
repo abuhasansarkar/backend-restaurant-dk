@@ -22,6 +22,7 @@ import { appSettings } from '../../src/models/platform.js';
 import { customers, users } from '../../src/models/users.js';
 import { SYSTEM_ACTOR } from '../../src/services/audit.service.js';
 import { cleanupExpiredCarts } from '../../src/services/cart.service.js';
+import { clearSettingsCache } from '../../src/services/settings.service.js';
 import { createTokenService } from '../../src/services/token.service.js';
 import { createZoneService } from '../../src/services/zone.service.js';
 import { toCopenhagenParts } from '../../src/utils/time.js';
@@ -376,6 +377,8 @@ describe('cart · lines and pricing', () => {
       .insert(appSettings)
       .values({ key: 'checkout.max_restaurants', value: 2 })
       .onConflictDoUpdate({ target: appSettings.key, set: { value: 2 } });
+
+    clearSettingsCache();
     try {
       const h = client();
       await h.call('post', '/cart/items', { itemId: shops[0]!.cola.id });
@@ -386,6 +389,7 @@ describe('cart · lines and pricing', () => {
       await infra.deps.db
         .delete(appSettings)
         .where(eq(appSettings.key, 'checkout.max_restaurants'));
+      clearSettingsCache();
     }
 
     const q = client();

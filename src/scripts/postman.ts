@@ -138,6 +138,7 @@ function saveIds(method: string, path: string): string[] {
   if (is('GET', '/addresses/autocomplete'))
     lines.push(...set('providerId', '(b.items || [])[0] && b.items[0].providerId'));
   if (is('POST', '/me/addresses')) lines.push(...set('savedAddressId', 'b.id'));
+  if (is('POST', '/me/push-subscriptions')) lines.push(...set('pushSubscriptionId', 'b.id'));
   if (is('POST', '/delivery-zones')) lines.push(...set('zoneId', 'b.id'));
   if (path.startsWith('/api/v1/cart') && !path.endsWith('/slots')) {
     // The newest line and its restaurant, for the line and group requests.
@@ -208,6 +209,10 @@ function saveIds(method: string, path: string): string[] {
     lines.push(...set('shiftId', '(b.items || [])[0] && b.items[0].id'));
   if (path.startsWith('/api/v1/merchant/') && path.includes('/orders/{orderId}'))
     lines.push(...set('orderVersion', 'b.version && String(b.version)'));
+  if (is('GET', '/reports/statements'))
+    lines.push(...set('statementPeriod', '(b.items || [])[0] && b.items[0].period'));
+  if (is('GET', '/kitchen/orders/{orderId}/ticket'))
+    lines.push(...set('kitchenItemId', '(b.items || [])[0] && b.items[0].id'));
   if (is('GET', '/me/addresses'))
     lines.push(...set('savedAddressId', '(b.items || [])[0] && b.items[0].id'));
   if (is('GET', '/{restaurantId}/menu')) {
@@ -224,6 +229,46 @@ function saveIds(method: string, path: string): string[] {
       "pm.collectionVariables.set('itemIds', JSON.stringify(current ? current.items.map((i) => i.id) : []));",
     );
   }
+  // Admin back office (F21).
+  if (is('GET', '/admin/restaurants'))
+    lines.push(
+      "if (!pm.collectionVariables.get('restaurantId')) { const r = (b.items || []).find((x) => x.slug === 'demo-pizzeria'); if (r) pm.collectionVariables.set('restaurantId', r.id); }",
+    );
+  if (is('GET', '/admin/customers'))
+    lines.push(
+      ...set(
+        'adminCustomerId',
+        "((b.items || []).find((c) => c.email === pm.collectionVariables.get('customerEmail')) || {}).id",
+      ),
+    );
+  if (
+    is('POST', '/admin/complaints') ||
+    (method === 'PATCH' && path.includes('/admin/complaints/'))
+  )
+    lines.push(...set('complaintId', 'b.id'), ...set('complaintVersion', 'String(b.version)'));
+  if (method === 'POST' && path.endsWith('/admin/complaints/{id}/messages'))
+    lines.push(...set('complaintVersion', 'String(b.version)'));
+  if (is('POST', '/admin/banners')) lines.push(...set('bannerId', 'b.id'));
+  if (is('POST', '/admin/service-areas')) lines.push(...set('serviceAreaId', 'b.id'));
+  if (is('GET', '/admin/settings'))
+    lines.push(
+      ...set(
+        'settingVersion',
+        "String(((b.items || []).find((x) => x.key === pm.collectionVariables.get('settingKey')) || { version: 0 }).version)",
+      ),
+    );
+  if (method === 'PUT' && path.includes('/admin/settings/'))
+    lines.push(...set('settingVersion', 'String(b.version)'));
+  // Your own admin account: the role change and revoke then answer 409 CANNOT_CHANGE_SELF, so the
+  // demo never removes a real admin. Put another admin's userId here to try them for real.
+  if (is('GET', '/admin/admin-users'))
+    lines.push(
+      ...set(
+        'adminUserId',
+        "((b.items || []).find((a) => a.email === pm.collectionVariables.get('adminEmail')) || {}).userId",
+      ),
+    );
+  if (is('POST', '/admin/support-sessions')) lines.push(...set('supportSessionId', 'b.id'));
   return lines.length
     ? [
         'if (pm.response.code < 300 && pm.response.text()) {',
@@ -269,7 +314,24 @@ const reverseInto = (from: string, to: string) => [
   `pm.collectionVariables.set('${to}', JSON.stringify(JSON.parse(pm.collectionVariables.get('${from}') || '[]').reverse()));`,
 ];
 
+const NT = '/api/v1/admin/notification-templates/{key}/{channel}/{locale}';
 const BODIES: Record<string, unknown> = {
+  // Web push (F18): a made-up subscription; real ones come from PushManager.subscribe().
+  'POST /api/v1/me/push-subscriptions': {
+    endpoint: 'https://push.example.test/send/postman-demo-browser',
+    keys: {
+      p256dh:
+        'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+      auth: 'tBHItJI5svbpez7KI4CCXg',
+    },
+  },
+  'POST /api/v1/me/notifications/read': { all: true },
+  // No {{variables}} here: Postman would replace them with collection variables.
+  [`PUT ${NT}`]: {
+    subject: 'Din kvittering fra Restaurant DK',
+    body: 'Tak for din bestilling.\n\nKvitteringen ligger også under Mine ordrer.',
+  },
+  [`POST ${NT}/preview`]: { variables: { name: 'Postman' } },
   'POST /api/v1/auth/register': {
     email: 'new.user@demo.test',
     password: '{{password}}',
@@ -409,6 +471,13 @@ const BODIES: Record<string, unknown> = {
   [`POST ${R}/orders/{orderId}/status`]: rawJson(
     '{\n  "to": "preparing",\n  "version": {{orderVersion}}\n}',
   ),
+  // Kitchen display (F19): the pickup order placed at the start of the folder.
+  [`POST ${R}/kitchen/orders/{orderId}/accept`]: rawJson(
+    '{\n  "prepMinutes": 15,\n  "version": {{orderVersion}}\n}',
+  ),
+  [`POST ${R}/kitchen/orders/{orderId}/status`]: rawJson(
+    '{\n  "to": "preparing",\n  "version": {{orderVersion}}\n}',
+  ),
   [`POST ${R}/orders/{orderId}/reject`]: rawJson(
     '{\n  "reason": "too_busy",\n  "note": "Fuld ovn",\n  "version": {{orderVersion}}\n}',
   ),
@@ -494,11 +563,64 @@ const BODIES: Record<string, unknown> = {
     'SN-DEMO-0004,INV-DEMO-0004,,2026-12-02,default',
   ].join('\n'),
   'POST /api/v1/admin/merchant-applications/{id}/approve': { note: 'CVR and invoice checked' },
+  // F21 back office.
+  'POST /api/v1/admin/customers/{id}/block': {
+    reason: 'Repeated no-shows (Postman demo)',
+    blockPhone: false,
+  },
+  'POST /api/v1/admin/customers/{id}/unblock': { reason: 'Talked to the customer (Postman demo)' },
+  'POST /api/v1/admin/complaints': {
+    category: 'late',
+    subject: 'The food came an hour late',
+    message: 'Customer called: ordered 18:00, arrived 19:05.',
+    restaurantId: '{{restaurantId}}',
+  },
+  'PATCH /api/v1/admin/complaints/{id}': rawJson(
+    '{\n  "version": {{complaintVersion}},\n  "status": "resolved",\n  "resolution": "The restaurant offered a voucher"\n}',
+  ),
+  'POST /api/v1/admin/complaints/{id}/messages': {
+    kind: 'support',
+    text: 'Called the restaurant; they confirm a driver was ill.',
+  },
+  'POST /api/v1/admin/cuisines': { code: '{{cuisineCode}}', nameDa: 'Nordisk', nameEn: 'Nordic' },
+  'PATCH /api/v1/admin/cuisines/{code}': { nameEn: 'New Nordic', sort: 90 },
+  'POST /api/v1/admin/banners': {
+    titleDa: 'Gratis levering i december',
+    titleEn: 'Free delivery in December',
+    imageUrl: 'https://images.example.dk/banners/december.jpg',
+    linkUrl: '/restauranter',
+    startsAt: '2026-12-01T00:00:00+01:00',
+    endsAt: '2027-01-01T00:00:00+01:00',
+    cities: [],
+  },
+  'PATCH /api/v1/admin/banners/{id}': { active: false },
+  // Inactive, so the demo does not close discovery elsewhere; deleted at the end.
+  'POST /api/v1/admin/service-areas': {
+    name: 'Postman demo area',
+    postcodes: ['1620', '1650', '1700'],
+    active: false,
+  },
+  'PATCH /api/v1/admin/service-areas/{id}': { postcodes: ['1620', '1650', '1700', '1800'] },
+  'PUT /api/v1/admin/settings/{key}': rawJson(
+    '{\n  "value": null,\n  "version": {{settingVersion}},\n  "reason": "Back to the default (Postman demo)"\n}',
+  ),
+  'PATCH /api/v1/admin/admin-users/{userId}': {
+    role: 'support',
+    reason: 'Moved to the support team (Postman demo)',
+  },
+  'POST /api/v1/admin/admin-users/{userId}/revoke': { reason: 'Left the company (Postman demo)' },
+  'POST /api/v1/admin/support-sessions': {
+    restaurantId: '{{restaurantId}}',
+    reason: 'The owner asked for help with the menu (Postman demo)',
+  },
   'POST /api/v1/admin/merchant-applications/{id}/reject': { reason: 'The invoice does not match' },
 };
 
 /** Query parameter examples ("METHOD path name"). */
 const QUERY_EXAMPLES: Record<string, string> = {
+  'GET /api/v1/admin/search q': 'demo',
+  'GET /api/v1/service-areas/check postcode': '1620',
+  'GET /api/v1/banners city': 'København',
   'GET /api/v1/addresses/autocomplete q': 'Søndergade 1',
   'GET /api/v1/addresses/autocomplete postcode': '8000',
   // ~20 m from Søndergade 1, Aarhus (a fake-provider sample address)
@@ -540,6 +662,25 @@ const HEADERS: Record<string, { key: string; value: string }[]> = {
 
 /** Extra notes shown in Postman's request docs. */
 const NOTES: Record<string, string> = {
+  [`GET ${R}/kitchen/queue`]:
+    'Real-time: join the socket room `kitchen:{{restaurantId}}` and refetch this queue on every (re)connect. A kitchen screen login (paired device, see "4c") can use only the kitchen routes, the menu and its restaurant.',
+  [`POST ${R}/kitchen/orders/{orderId}/acknowledge`]:
+    'For tickets cancelled after acceptance. Here it answers 409 `KITCHEN_NOT_CANCELLED`: this order was not cancelled.',
+  'POST /api/v1/me/push-subscriptions':
+    'In the app the body is `PushSubscription.toJSON()` from the browser. This demo endpoint does not exist, so a real send would remove it (404/410 → deleted).',
+  'GET /api/v1/me/notifications':
+    'The bell list. Messages are made by the worker (`npm run dev:worker`) from order events; place and accept an order to see some.',
+  [`POST ${NT}/test`]:
+    "Sends the current text with sample values to the admin's own verified email (Mailpit: http://localhost:8025).",
+  [`PUT ${NT}`]:
+    'Template variables are written `{{orderNumber}}` etc. Postman replaces `{{…}}` in a body with its own variables, so save texts with variables from the docs UI (or another HTTP client); this example has none.',
+  [`DELETE ${NT}`]: 'Back to the built-in text (also ends the folder clean).',
+  [`GET ${R}/reports/orders.csv`]:
+    'Every order in the range as a CSV file (Danish Excel format, customer names but no phones). In Postman use **Send and Download**; `lang=en` for English headers.',
+  [`GET ${R}/reports/statements/{period}.pdf`]:
+    'The statement as PDF: use **Send and Download** (or the preview). The demo restaurants joined three months ago, so the months show zero sales unless you place orders and wait for the month to close.',
+  [`GET ${R}/reports/summary`]:
+    'Default: the last 7 business days (04:00–04:00 Copenhagen time). Enable `from`/`to` and `groupBy=week|month` for longer views (at most 366 days).',
   [`GET ${R}/payments/export`]:
     'A CSV download for the accountant (Danish Excel format). In Postman use **Send and Download** to save the file; `lang=en` for English headers.',
   [`POST ${R}/orders/{orderId}/mark-paid`]:
@@ -586,9 +727,22 @@ function pathVar(path: string, name: string): string {
   if (name === 'membershipId') return 'staffMembershipId';
   if (name === 'lineId') return 'cartLineId';
   if (name === 'restaurantId' && path.startsWith('/api/v1/cart/')) return 'cartRestaurantId';
+  if (name === 'itemId' && path.includes('/kitchen/')) return 'kitchenItemId';
+  if (name === 'period') return 'statementPeriod';
+  // F21 back office (`key` and `code` are taken by the template and postcode requests).
+  if (name === 'key' && path.includes('/admin/settings/')) return 'settingKey';
+  if (name === 'code' && path.includes('/admin/cuisines/')) return 'cuisineCode';
+  if (name === 'userId' && path.includes('/admin/admin-users/')) return 'adminUserId';
   if (name !== 'id') return IDS[name] ?? name;
   if (path.includes('/merchant-applications/')) return 'applicationId';
+  if (path.includes('/push-subscriptions/')) return 'pushSubscriptionId';
   if (path.includes('/pos-devices/')) return 'posDeviceId';
+  if (path.includes('/admin/checkouts/')) return 'checkoutId';
+  if (path.includes('/admin/customers/')) return 'adminCustomerId';
+  if (path.includes('/admin/complaints/')) return 'complaintId';
+  if (path.includes('/admin/banners/')) return 'bannerId';
+  if (path.includes('/admin/service-areas/')) return 'serviceAreaId';
+  if (path.includes('/admin/support-sessions/')) return 'supportSessionId';
   if (path.includes('/merchants/')) return 'merchantId';
   if (path.includes('/restaurants/')) return 'restaurantId';
   return 'id';
@@ -642,6 +796,8 @@ const doc = buildOpenApiDocument() as unknown as {
 
 function folderOf(path: string, op: Operation): string {
   const tag = op.tags?.[0] ?? 'Other';
+  // Reports first (`/reports/drivers` is not the delivery folder).
+  if (path.includes('/reports/')) return '4e · Merchant · Payments, cash & reports';
   if (
     path.startsWith('/api/v1/delivery/') ||
     /\/drivers$|\/orders\/\{orderId\}\/(assign|unassign|delivery-retry|delivery-close)$/.test(path)
@@ -652,8 +808,10 @@ function folderOf(path: string, op: Operation): string {
       path,
     )
   )
-    return '4e · Merchant · Payments & cash';
+    return '4e · Merchant · Payments, cash & reports';
+  if (path.includes('/kitchen/')) return '4f · Kitchen display (KDS)';
   if (/\/staff|\/devices|\/device\//.test(path)) return '4c · Merchant · Staff';
+  if (tag === 'Notifications') return '2e · Notifications (customer)';
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
   if (tag === 'Addresses') return '2b · Addresses (customer)';
   if (tag === 'Cart') return '2c · Cart (customer)';
@@ -674,7 +832,8 @@ function request(method: string, path: string, op: Operation) {
   const segments = path
     .split('/')
     .filter(Boolean)
-    .map((s) => (s.startsWith('{') ? `{{${pathVar(path, s.slice(1, -1))}}}` : s));
+    // `{period}.pdf` too: every `{name}` in a segment becomes a variable.
+    .map((s) => s.replace(/\{(\w+)\}/g, (_, name: string) => `{{${pathVar(path, name)}}}`));
   const query = (op.parameters ?? [])
     .filter((p) => p.in === 'query')
     .map((p) => {
@@ -1253,7 +1412,8 @@ for (const [folder, list] of entries) {
   } else if (folder.startsWith('4e ')) {
     // The owner counts the cash of the shift that ended in "4d" (0 difference; managers may do
     // this too), records an offline refund on the delivered order, checks the summary and adjusts
-    // the reconciled shift (owner only). One sign-in: the owner is near the login rate limit.
+    // the reconciled shift (owner only), then reads the reports (F20). One sign-in: the owner is
+    // at the login rate limit.
     const by = (key: string) => {
       const found = sorted.find((e) => e.key === key);
       if (!found) throw new Error(`Postman: no endpoint ${key}`);
@@ -1284,11 +1444,114 @@ for (const [folder, list] of entries) {
       by(`GET ${R}/payments/summary`),
       by(`GET ${R}/payments/export`),
       by(`POST ${S}/{shiftId}/adjustments`),
+      // Reports (F20): managers read the first five; the CSV and statements are the owner's.
+      by(`GET ${R}/reports/summary`),
+      by(`GET ${R}/reports/items`),
+      by(`GET ${R}/reports/fulfilment`),
+      by(`GET ${R}/reports/cancellations`),
+      by(`GET ${R}/reports/drivers`),
+      by(`GET ${R}/reports/orders.csv`),
+      by(`GET ${R}/reports/statements`),
+      by(`GET ${R}/reports/statements/{period}`),
+      by(`GET ${R}/reports/statements/{period}.pdf`),
     ];
     const used = new Set<Item>([...flow, list]);
     const missing = sorted.filter((e) => !used.has(e.item)).map((e) => e.key);
     if (missing.length) throw new Error(`Postman: 4e leaves out ${missing.join(', ')}`);
     folders.set(folder, flow);
+  } else if (folder.startsWith('4f ')) {
+    // The customer places a fresh pickup order; the kitchen (staff login) cooks it.
+    const by = (key: string) => {
+      const found = sorted.find((e) => e.key === key);
+      if (!found) throw new Error(`Postman: no endpoint ${key}`);
+      return found.item as ReturnType<typeof request>;
+    };
+    const place = [...entries.entries()]
+      .find(([name]) => name.startsWith('2d '))![1]
+      .find((e) => e.key === 'POST /api/v1/checkouts')!.item as ReturnType<typeof request>;
+    const K = `${R}/kitchen/orders/{orderId}`;
+    const status = by(`POST ${K}/status`);
+    folders.set(folder, [
+      loginRequest('customer', 'customerEmail'),
+      pickCartItem,
+      {
+        name: 'Add the item to the cart',
+        event: [
+          {
+            listen: 'test',
+            script: {
+              type: 'text/javascript',
+              exec: saveIds('POST', '/api/v1/cart/items'),
+            },
+          },
+        ],
+        request: {
+          method: 'POST',
+          header: [],
+          body: {
+            mode: 'raw',
+            raw: '{\n  "itemId": "{{cartItemId}}",\n  "optionIds": {{cartOptionIds}},\n  "qty": 1\n}',
+            options: { raw: { language: 'json' } },
+          },
+          url: {
+            raw: '{{baseUrl}}/api/v1/cart/items',
+            host: ['{{baseUrl}}'],
+            path: ['api', 'v1', 'cart', 'items'],
+          },
+        },
+      },
+      {
+        ...place,
+        name: 'Place a pickup order for the kitchen',
+        request: {
+          ...place.request,
+          body: {
+            mode: 'raw',
+            raw: JSON.stringify(
+              {
+                groups: [
+                  {
+                    restaurantId: '{{cartRestaurantId}}',
+                    fulfilment: 'pickup',
+                    paymentMethod: 'pay_at_pickup',
+                  },
+                ],
+              },
+              null,
+              2,
+            ),
+            options: { raw: { language: 'json' } },
+          },
+        },
+      },
+      loginRequest('kitchen', 'kitchenEmail'),
+      by(`GET ${R}/kitchen/queue`),
+      by(`GET ${K}/ticket`),
+      by(`POST ${K}/accept`),
+      by(`POST ${K}/items/{itemId}/done`),
+      by(`DELETE ${K}/items/{itemId}/done`),
+      status,
+      {
+        ...status,
+        name: 'Bump to ready',
+        request: {
+          ...status.request,
+          body: {
+            mode: 'raw',
+            raw: '{\n  "to": "ready",\n  "version": {{orderVersion}}\n}',
+            options: { raw: { language: 'json' } },
+          },
+        },
+      },
+      by(`POST ${K}/acknowledge`),
+    ]);
+  } else if (folder.startsWith('2e ')) {
+    // The VAPID key is public; the rest belongs to the signed-in customer.
+    folders.set(folder, [
+      ...pick((k) => k.endsWith('/push/public-key')),
+      loginRequest('customer', 'customerEmail'),
+      ...pick((k) => !k.endsWith('/push/public-key')),
+    ]);
   } else if (folder.startsWith('3 ')) {
     folders.set(folder, [
       loginRequest('customer', 'customerEmail'),
@@ -1299,7 +1562,40 @@ for (const [folder, list] of entries) {
   } else if (folder.includes('Merchant')) {
     folders.set(folder, [loginRequest('owner', 'ownerEmail'), ...pick(() => true)]);
   } else if (folder.includes('Admin')) {
-    folders.set(folder, [adminStep1!, adminStep2!, ...pick(() => true)]);
+    // F21: right after starting a support session, use it on the restaurant's merchant routes.
+    const items = pick(() => true);
+    const start = sorted.find((e) => e.key === 'POST /api/v1/admin/support-sessions')?.item;
+    const actAsSupport = {
+      name: 'Act as support: read the menu (X-Support-Session)',
+      event: [
+        {
+          listen: 'test',
+          script: {
+            type: 'text/javascript',
+            exec: ["pm.test('support session works', () => pm.response.to.have.status(200));"],
+          },
+        },
+      ],
+      request: {
+        method: 'GET',
+        header: [{ key: 'X-Support-Session', value: '{{supportSessionId}}' }],
+        url: {
+          raw: '{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/menu',
+          host: ['{{baseUrl}}'],
+          path: ['api', 'v1', 'merchant', 'restaurants', '{{restaurantId}}', 'menu'],
+        },
+        description:
+          'The admin token plus `X-Support-Session` opens this restaurant’s merchant routes for 30 minutes: profile, hours, pause, uploads, zones, menu and prices, reading orders and reports. Staff, money and order actions answer 403. Every change is tagged with the session in the activity log, and the owners get an email.',
+      },
+    };
+    const at = start ? items.indexOf(start) + 1 : items.length;
+    folders.set(folder, [
+      adminStep1!,
+      adminStep2!,
+      ...items.slice(0, at),
+      actAsSupport,
+      ...items.slice(at),
+    ]);
   } else {
     folders.set(
       folder,
@@ -1357,6 +1653,22 @@ const variables: Record<string, string> = {
   taskAmountDue: '0',
   shiftId: '',
   shiftExpectedCash: '0',
+  pushSubscriptionId: '',
+  kitchenItemId: '',
+  statementPeriod: '',
+  adminCustomerId: '',
+  complaintId: '',
+  complaintVersion: '1',
+  cuisineCode: 'nordic-demo',
+  bannerId: '',
+  serviceAreaId: '',
+  settingKey: 'checkout.max_restaurants',
+  settingVersion: '0',
+  adminUserId: '',
+  supportSessionId: '',
+  key: 'order.receipt',
+  channel: 'email',
+  locale: 'da',
   challengeToken: '',
   totpCode: '',
   csrfToken: '',

@@ -219,12 +219,7 @@ export function createNotifier(deps: NotifierDeps) {
     if (!n) throw Errors.notFound('Notification');
     if (n.status === 'sent' || n.status === 'skipped' || n.status === 'delivered') return n;
     try {
-      const template = await resolveTemplate(
-        db,
-        n.templateKey as TemplateKey,
-        n.channel,
-        n.locale,
-      );
+      const template = await resolveTemplate(db, n.templateKey as TemplateKey, n.channel, n.locale);
       if (!template) return await markSent(n, 'skipped');
       const { subject, body } = renderTemplate(template.text, n.payload);
       switch (n.channel) {
@@ -351,7 +346,8 @@ export function createNotificationService({ db }: { db: Db }) {
         .where(ownerWhere(owner))
         .orderBy(desc(pushSubscriptions.createdAt));
       const extra = mine.slice(PUSH_SUBSCRIPTIONS_PER_OWNER).map((r) => r.id);
-      if (extra.length) await db.delete(pushSubscriptions).where(inArray(pushSubscriptions.id, extra));
+      if (extra.length)
+        await db.delete(pushSubscriptions).where(inArray(pushSubscriptions.id, extra));
       return sub!;
     },
 
@@ -384,9 +380,7 @@ export function createNotificationService({ db }: { db: Db }) {
         .orderBy(desc(notifications.createdAt), desc(notifications.id))
         .limit(IN_APP_PAGE_SIZE + 1);
       const page = rows.slice(0, IN_APP_PAGE_SIZE);
-      const items = await Promise.all(
-        page.map(async (n) => ({ row: n, ...(await inAppText(n)) })),
-      );
+      const items = await Promise.all(page.map(async (n) => ({ row: n, ...(await inAppText(n)) })));
       return {
         items,
         unread: await unreadCount(userId),
@@ -394,7 +388,10 @@ export function createNotificationService({ db }: { db: Db }) {
       };
     },
 
-    async markRead(userId: string, input: { ids?: string[] | undefined; all?: boolean | undefined }) {
+    async markRead(
+      userId: string,
+      input: { ids?: string[] | undefined; all?: boolean | undefined },
+    ) {
       const rows = await db
         .update(notifications)
         .set({ readAt: new Date() })
@@ -541,7 +538,9 @@ export function createTemplateAdminService({ db, notifier }: { db: Db; notifier:
           action: 'notification_template.saved',
           entity: 'notification_template',
           entityId: `${key}/${channel}/${locale}`,
-          before: before ? { subject: before.subject, body: before.body, active: before.active } : null,
+          before: before
+            ? { subject: before.subject, body: before.body, active: before.active }
+            : null,
           after: { subject: input.subject ?? null, body: input.body, active: input.active ?? true },
         });
       });

@@ -1,0 +1,649 @@
+import { z } from 'zod';
+import { SUPPORT_SESSION_MINUTES } from '../../config/admin.js';
+import { SETTING_KEYS } from '../../config/settings.js';
+import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES } from '../../models/admin.js';
+import * as av from '../../validators/admin.validators.js';
+import { problemResponse, registry } from '../registry.js';
+
+// ---------- Schemas (F21) ----------
+
+const json = (schema: z.ZodType) => ({ content: { 'application/json': { schema } } });
+const list = (schema: z.ZodType) => json(z.object({ items: z.array(schema) }));
+const loose = (name: string, description: string) =>
+  z.record(z.string(), z.unknown()).openapi(name, { description });
+
+const MetricsSchema = registry.register(
+  'AdminLiveMetrics',
+  z.object({
+    businessDate: z.iso.date(),
+    generatedAt: z.iso.datetime(),
+    ordersToday: z.number().int(),
+    completedToday: z.number().int(),
+    gmvTodayOre: z.number().int().openapi({ description: 'Informational: not lost orders' }),
+    rejectedToday: z.number().int(),
+    expiredToday: z.number().int(),
+    rejectionRate: z.number().nullable(),
+    averageAcceptanceSeconds: z.number().int().nullable(),
+    unacceptedNow: z.number().int(),
+    escalatedNow: z.number().int(),
+    oldestUnacceptedAt: z.iso.datetime().nullable(),
+    liveRestaurants: z.number().int(),
+    pausedRestaurants: z.number().int(),
+    failedDeliveriesToday: z.number().int(),
+    openComplaints: z.number().int(),
+    pendingApplications: z.number().int(),
+  }),
+);
+
+const ComplaintSchema = registry.register(
+  'Complaint',
+  z.object({
+    id: z.uuid(),
+    category: z.enum(COMPLAINT_CATEGORIES),
+    status: z.enum(COMPLAINT_STATUSES),
+    subject: z.string(),
+    restaurantOrderId: z.uuid().nullable(),
+    checkoutId: z.uuid().nullable(),
+    customerUserId: z.uuid().nullable(),
+    restaurantId: z.uuid().nullable(),
+    assignedTo: z.uuid().nullable(),
+    messages: z.array(
+      z.object({
+        at: z.iso.datetime(),
+        authorUserId: z.uuid().nullable(),
+        kind: z.enum(['customer', 'support']),
+        text: z.string(),
+      }),
+    ),
+    resolution: z.string().nullable(),
+    resolvedAt: z.iso.datetime().nullable(),
+    createdBy: z.uuid().nullable(),
+    version: z.number().int(),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime(),
+  }),
+);
+
+const BannerSchema = registry.register(
+  'Banner',
+  z.object({
+    id: z.uuid(),
+    titleDa: z.string(),
+    titleEn: z.string().nullable(),
+    imageUrl: z.string(),
+    linkUrl: z.string().nullable(),
+    startsAt: z.iso.datetime(),
+    endsAt: z.iso.datetime().nullable(),
+    cities: z.array(z.string()),
+    active: z.boolean(),
+    sort: z.number().int(),
+  }),
+);
+
+const ServiceAreaSchema = registry.register(
+  'ServiceArea',
+  z.object({
+    id: z.uuid(),
+    name: z.string(),
+    postcodes: z.array(z.string()),
+    active: z.boolean(),
+    updatedAt: z.iso.datetime(),
+  }),
+);
+
+const CuisineSchema = z.object({
+  code: z.string(),
+  nameDa: z.string(),
+  nameEn: z.string(),
+  sort: z.number().int(),
+  restaurants: z.number().int().optional(),
+});
+
+const SettingSchema = registry.register(
+  'AppSetting',
+  z.object({
+    key: z.enum(SETTING_KEYS as [string, ...string[]]),
+    value: z.number().int(),
+    default: z.number().int(),
+    min: z.number().int(),
+    max: z.number().int(),
+    unit: z.string(),
+    description: z.string(),
+    overridden: z.boolean(),
+    version: z.number().int().openapi({ description: 'Send it back when saving; 0 = default' }),
+    updatedAt: z.iso.datetime().nullable(),
+    updatedBy: z.string().nullable(),
+  }),
+);
+
+const AdminUserSchema = z.object({
+  userId: z.uuid(),
+  name: z.string().nullable(),
+  email: z.string().nullable(),
+  status: z.string(),
+  role: z.enum(['super', 'support', 'sales']),
+  lastLoginAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+});
+
+const SupportSessionSchema = registry.register(
+  'SupportSession',
+  z.object({
+    id: z.uuid(),
+    adminUserId: z.uuid(),
+    restaurantId: z.uuid(),
+    merchantId: z.uuid(),
+    reason: z.string(),
+    startedAt: z.iso.datetime(),
+    expiresAt: z.iso.datetime(),
+    endedAt: z.iso.datetime().nullable(),
+    active: z.boolean(),
+    restaurantName: z.string().optional(),
+    adminEmail: z.string().nullable().optional(),
+    header: z.object({ name: z.literal('X-Support-Session'), value: z.uuid() }),
+  }),
+);
+
+// ---------- Paths ----------
+
+const errors = {
+  400: problemResponse('VALIDATION_FAILED'),
+  401: problemResponse('UNAUTHORIZED'),
+  403: problemResponse('FORBIDDEN, ADMIN_IP_NOT_ALLOWED'),
+};
+const notFound = { 404: problemResponse('NOT_FOUND') };
+const conflict = (codes: string) => ({ 409: problemResponse(codes) });
+const idParam = av.adminIdParams;
+const reasonNote = 'Reason 10–500 characters; audited.';
+
+function path(
+  method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+  url: string,
+  permission: string,
+  summary: string,
+  request: Record<string, unknown>,
+  responses: Record<number, unknown>,
+  description?: string,
+) {
+  registry.registerPath({
+    method,
+    path: `/api/v1/admin${url}`,
+    tags: ['Admin'],
+    summary,
+    ...(description ? { description } : {}),
+    'x-permissions': [permission],
+    request,
+    responses: { ...responses, ...errors },
+  } as Parameters<typeof registry.registerPath>[0]);
+}
+const body = (schema: z.ZodType) => ({ body: json(schema) });
+
+path(
+  'get',
+  '/metrics/live',
+  'admin.dashboard.read',
+  'Live dashboard',
+  {},
+  { 200: { description: 'Metrics', ...json(MetricsSchema) } },
+  'Today = the business day (04:00 cut-off, Copenhagen). Unaccepted = placed and released, right now.',
+);
+path(
+  'get',
+  '/search',
+  'admin.dashboard.read',
+  'Search orders, customers and restaurants',
+  { query: av.searchQuery },
+  {
+    200: {
+      description: 'Up to 10 per section; a section is null without the permission for it',
+      ...json(
+        z.object({
+          q: z.string(),
+          orders: z.array(z.record(z.string(), z.unknown())).nullable(),
+          customers: z.array(z.record(z.string(), z.unknown())).nullable(),
+          restaurants: z.array(z.record(z.string(), z.unknown())).nullable(),
+        }),
+      ),
+    },
+  },
+  'Order number, phone (any Danish spelling: 61234567, +45 61 23 45 67), email, name, CVR, slug or an id. Orders and customers need `admin.order.read` / `admin.customer.read` (super, support); restaurants `admin.merchant.read`.',
+);
+
+path(
+  'get',
+  '/merchants',
+  'admin.merchant.read',
+  'Merchants',
+  { query: av.merchantListQuery },
+  {
+    200: { description: 'Newest first, 50 per page', ...list(loose('AdminMerchant', 'Merchant')) },
+  },
+);
+path(
+  'get',
+  '/merchants/{id}',
+  'admin.merchant.read',
+  'A merchant with restaurants, members (with roles) and terminals',
+  { params: idParam },
+  {
+    200: { description: 'Merchant', ...json(loose('AdminMerchantDetail', 'Merchant')) },
+    ...notFound,
+  },
+);
+path(
+  'get',
+  '/restaurants',
+  'admin.merchant.read',
+  'Restaurants',
+  { query: av.restaurantListQuery },
+  {
+    200: {
+      description: 'Newest first, 50 per page',
+      ...list(loose('AdminRestaurant', 'Restaurant')),
+    },
+  },
+);
+path(
+  'get',
+  '/restaurants/{id}',
+  'admin.merchant.read',
+  'A restaurant with order counts, menu and zones, complaints and running support sessions',
+  { params: idParam },
+  {
+    200: { description: 'Restaurant', ...json(loose('AdminRestaurantDetail', 'Restaurant')) },
+    ...notFound,
+  },
+);
+
+path(
+  'get',
+  '/checkouts',
+  'admin.order.read',
+  'Checkouts (search by order number, phone, email or id)',
+  { query: av.pagedSearchQuery },
+  { 200: { description: 'Newest first', ...list(loose('AdminCheckoutListItem', 'Checkout')) } },
+);
+path(
+  'get',
+  '/checkouts/{id}',
+  'admin.order.read',
+  'The whole checkout and its timeline',
+  { params: idParam },
+  {
+    200: {
+      description: 'Checkout',
+      ...json(
+        z.object({
+          id: z.uuid(),
+          createdAt: z.iso.datetime(),
+          totalOre: z.number().int(),
+          contact: z.object({ name: z.string(), phone: z.string() }),
+          locale: z.string(),
+          customer: z.record(z.string(), z.unknown()).nullable(),
+          orders: z.array(z.record(z.string(), z.unknown())),
+          timeline: z.array(
+            z
+              .object({
+                at: z.iso.datetime(),
+                kind: z.enum([
+                  'order_status',
+                  'delivery_status',
+                  'payment',
+                  'notification',
+                  'audit',
+                  'complaint',
+                ]),
+                orderId: z.uuid().nullable(),
+              })
+              .catchall(z.unknown()),
+          ),
+        }),
+      ),
+    },
+    ...notFound,
+  },
+  'Orders with lines, payment, every delivery assignment, collections and refunds. The timeline merges status changes, deliveries, money, messages sent (with failures), audit entries and complaints, oldest first. Support cancels with `POST /admin/orders/{orderId}/cancel`.',
+);
+
+path(
+  'get',
+  '/customers',
+  'admin.customer.read',
+  'Customers (search by name, email, phone or id)',
+  { query: av.pagedSearchQuery },
+  { 200: { description: 'Newest first', ...list(loose('AdminCustomerListItem', 'Customer')) } },
+);
+path(
+  'get',
+  '/customers/{id}',
+  'admin.customer.read',
+  'A customer with order counts, recent checkouts and complaints',
+  { params: idParam },
+  { 200: { description: 'Customer', ...json(loose('AdminCustomer', 'Customer')) }, ...notFound },
+);
+path(
+  'post',
+  '/customers/{id}/block',
+  'admin.customer.block',
+  'Block a customer (login and ordering)',
+  { params: idParam, ...body(av.blockBody) },
+  {
+    200: { description: 'The customer', ...json(loose('AdminCustomerBlocked', 'Customer')) },
+    ...notFound,
+    ...conflict('ALREADY_BLOCKED, NOT_A_CUSTOMER (admins and deleted accounts)'),
+  },
+  `Ends every session. \`blockPhone\` also refuses guest checkouts with the phone number. ${reasonNote}`,
+);
+path(
+  'post',
+  '/customers/{id}/unblock',
+  'admin.customer.block',
+  'Unblock a customer (and the phone number)',
+  { params: idParam, ...body(av.adminReasonBody) },
+  {
+    200: { description: 'The customer', ...json(loose('AdminCustomerUnblocked', 'Customer')) },
+    ...notFound,
+    ...conflict('NOT_BLOCKED'),
+  },
+  reasonNote,
+);
+
+path(
+  'get',
+  '/complaints',
+  'admin.complaint.manage',
+  'Complaints',
+  { query: av.complaintListQuery },
+  { 200: { description: 'Newest first', ...list(ComplaintSchema) } },
+);
+path(
+  'post',
+  '/complaints',
+  'admin.complaint.manage',
+  'Open a complaint',
+  { ...body(av.createComplaintBody) },
+  {
+    201: { description: 'Opened', ...json(ComplaintSchema) },
+    ...notFound,
+  },
+  'Link at least one of order, checkout, customer, restaurant (`COMPLAINT_LINK_REQUIRED`); an order fills in the others. Assigned = `in_progress`. `ASSIGNEE_NOT_SUPPORT` for non-support admins.',
+);
+path(
+  'get',
+  '/complaints/{id}',
+  'admin.complaint.manage',
+  'One complaint',
+  { params: idParam },
+  { 200: { description: 'Complaint', ...json(ComplaintSchema) }, ...notFound },
+);
+path(
+  'patch',
+  '/complaints/{id}',
+  'admin.complaint.manage',
+  'Change status, category or assignee',
+  { params: idParam, ...body(av.updateComplaintBody) },
+  {
+    200: { description: 'Updated', ...json(ComplaintSchema) },
+    ...notFound,
+    ...conflict('COMPLAINT_VERSION_CONFLICT'),
+  },
+  '`resolved` needs a `resolution` (`RESOLUTION_REQUIRED`); another status reopens it. Send the `version` you read. Audited.',
+);
+path(
+  'post',
+  '/complaints/{id}/messages',
+  'admin.complaint.manage',
+  'Add a note',
+  { params: idParam, ...body(av.complaintMessageBody) },
+  { 201: { description: 'The complaint', ...json(ComplaintSchema) }, ...notFound },
+  '`customer`: what the customer said; `support`: an internal note. Notes are never edited.',
+);
+
+path(
+  'get',
+  '/cuisines',
+  'admin.settings.write',
+  'Cuisine tags (with usage)',
+  {},
+  {
+    200: { description: 'Cuisines', ...list(CuisineSchema) },
+  },
+);
+path(
+  'post',
+  '/cuisines',
+  'admin.settings.write',
+  'Add a cuisine tag',
+  { ...body(av.createCuisineBody) },
+  { 201: { description: 'Added', ...json(CuisineSchema) }, ...conflict('CUISINE_EXISTS') },
+);
+path(
+  'patch',
+  '/cuisines/{code}',
+  'admin.settings.write',
+  'Rename or re-sort a cuisine tag',
+  { params: av.cuisineParams, ...body(av.updateCuisineBody) },
+  { 200: { description: 'Updated', ...json(CuisineSchema) }, ...notFound },
+);
+path(
+  'delete',
+  '/cuisines/{code}',
+  'admin.settings.write',
+  'Delete an unused cuisine tag',
+  { params: av.cuisineParams },
+  { 204: { description: 'Deleted' }, ...notFound, ...conflict('CUISINE_IN_USE') },
+);
+
+path(
+  'get',
+  '/banners',
+  'admin.settings.write',
+  'Banners',
+  {},
+  {
+    200: { description: 'Banners', ...list(BannerSchema) },
+  },
+);
+path(
+  'post',
+  '/banners',
+  'admin.settings.write',
+  'Add a banner',
+  { ...body(av.createBannerBody) },
+  { 201: { description: 'Added', ...json(BannerSchema) } },
+  'https images and links (or an app path). `cities` are service area names; empty = everywhere.',
+);
+path(
+  'patch',
+  '/banners/{id}',
+  'admin.settings.write',
+  'Change a banner',
+  { params: idParam, ...body(av.updateBannerBody) },
+  { 200: { description: 'Updated', ...json(BannerSchema) }, ...notFound },
+);
+path(
+  'delete',
+  '/banners/{id}',
+  'admin.settings.write',
+  'Delete a banner',
+  { params: idParam },
+  { 204: { description: 'Deleted' }, ...notFound },
+);
+
+path(
+  'get',
+  '/service-areas',
+  'admin.settings.write',
+  'Service areas',
+  {},
+  {
+    200: { description: 'Areas', ...list(ServiceAreaSchema) },
+  },
+);
+path(
+  'post',
+  '/service-areas',
+  'admin.settings.write',
+  'Open a city (postcodes)',
+  { ...body(av.createAreaBody) },
+  {
+    201: { description: 'Added', ...json(ServiceAreaSchema) },
+    ...conflict('SERVICE_AREA_EXISTS, POSTCODE_IN_OTHER_AREA'),
+  },
+  'Once any area is active, discovery with a `postcode` outside every active area returns no restaurants and `serviceArea.available: false` ("Not available in your area yet"). With none, everywhere is open.',
+);
+path(
+  'patch',
+  '/service-areas/{id}',
+  'admin.settings.write',
+  'Change an area',
+  { params: idParam, ...body(av.updateAreaBody) },
+  {
+    200: { description: 'Updated', ...json(ServiceAreaSchema) },
+    ...notFound,
+    ...conflict('SERVICE_AREA_EXISTS, POSTCODE_IN_OTHER_AREA'),
+  },
+);
+path(
+  'delete',
+  '/service-areas/{id}',
+  'admin.settings.write',
+  'Delete an area',
+  { params: idParam },
+  { 204: { description: 'Deleted' }, ...notFound },
+);
+
+path(
+  'get',
+  '/settings',
+  'admin.settings.write',
+  'Platform settings',
+  {},
+  {
+    200: { description: 'Every setting with its bounds and default', ...list(SettingSchema) },
+  },
+);
+path(
+  'put',
+  '/settings/{key}',
+  'admin.settings.write',
+  'Change a platform setting',
+  { params: av.settingParams, ...body(av.saveSettingBody) },
+  {
+    200: { description: 'Saved', ...json(SettingSchema) },
+    ...conflict('SETTINGS_VERSION_CONFLICT'),
+  },
+  `\`value: null\` = back to the default. Out of bounds or expiry ≤ escalation → 400. Applies within 15 s in every process. ${reasonNote}`,
+);
+
+path(
+  'get',
+  '/admin-users',
+  'admin.user.manage',
+  'Admin accounts',
+  {},
+  {
+    200: { description: 'Admins', ...list(AdminUserSchema) },
+  },
+);
+path(
+  'patch',
+  '/admin-users/{userId}',
+  'admin.user.manage',
+  "Change an admin's role",
+  { params: av.adminUserParams, ...body(av.setRoleBody) },
+  {
+    200: { description: 'Admins', ...list(AdminUserSchema) },
+    ...notFound,
+    ...conflict('CANNOT_CHANGE_SELF, LAST_SUPER_ADMIN, ROLE_UNCHANGED'),
+  },
+  `Their sessions end; the new role applies at the next sign-in. New admins are created with \`npm run admin:create\` (it prints the TOTP secret). ${reasonNote}`,
+);
+path(
+  'post',
+  '/admin-users/{userId}/revoke',
+  'admin.user.manage',
+  'Remove admin access',
+  { params: av.adminUserParams, ...body(av.adminReasonBody) },
+  {
+    204: { description: 'Removed' },
+    ...notFound,
+    ...conflict('CANNOT_CHANGE_SELF, LAST_SUPER_ADMIN'),
+  },
+  `The account stays; its sessions end. ${reasonNote}`,
+);
+
+path(
+  'get',
+  '/support-sessions',
+  'admin.support.session',
+  'Support sessions',
+  { query: av.supportSessionListQuery },
+  { 200: { description: 'Newest first', ...list(SupportSessionSchema) } },
+  'Your own, running ones by default. `all=true` shows everyone’s (super admins).',
+);
+path(
+  'post',
+  '/support-sessions',
+  'admin.support.session',
+  'Act as support in a restaurant',
+  { ...body(av.startSupportSessionBody) },
+  { 201: { description: 'Started', ...json(SupportSessionSchema) }, ...notFound },
+  `For ${SUPPORT_SESSION_MINUTES} minutes, send \`X-Support-Session: {id}\` on that restaurant's merchant routes (\`/api/v1/merchant/restaurants/{restaurantId}/…\`). Allowed there: profile, hours, pause, uploads, zones, menu and prices, reading orders and reports; not staff, money or order actions. Every change is tagged with the session in the audit log, and the owners get an email and an in-app message. After the end: 403 \`SUPPORT_SESSION_EXPIRED\`. ${reasonNote}`,
+);
+path(
+  'delete',
+  '/support-sessions/{id}',
+  'admin.support.session',
+  'End a support session',
+  { params: idParam },
+  { 200: { description: 'Ended', ...json(SupportSessionSchema) }, ...notFound },
+  'Your own (super admins: anyone’s). Ending twice is fine.',
+);
+
+// ---------- Public ----------
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/banners',
+  tags: ['Public'],
+  summary: 'Banners to show now',
+  description: 'Active, started and not ended; for a city also its own. Cached 60 s.',
+  request: { query: av.bannersQuery },
+  responses: {
+    200: {
+      description: 'Banners',
+      ...list(
+        z.object({
+          id: z.uuid(),
+          title: z.string(),
+          titleEn: z.string().nullable(),
+          imageUrl: z.string(),
+          linkUrl: z.string().nullable(),
+        }),
+      ),
+    },
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/service-areas/check',
+  tags: ['Public'],
+  summary: 'Is the marketplace open at a postcode?',
+  description: 'With no active service area at all, every postcode is open (`configured: false`).',
+  request: { query: av.serviceAreaCheckQuery },
+  responses: {
+    200: {
+      description: 'Answer',
+      ...json(
+        z.object({
+          postcode: z.string(),
+          available: z.boolean(),
+          area: z.string().nullable(),
+          configured: z.boolean(),
+        }),
+      ),
+    },
+    400: problemResponse('VALIDATION_FAILED'),
+  },
+});

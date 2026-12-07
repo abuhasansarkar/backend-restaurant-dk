@@ -3,10 +3,12 @@
 exports[`admin permission table > matches the reviewed admin matrix 1`] = `
 {
   "sales": [
+    "admin.dashboard.read",
     "admin.merchant.read",
     "admin.merchant.review",
   ],
   "super": [
+    "admin.dashboard.read",
     "admin.merchant.read",
     "admin.merchant.review",
     "admin.merchant.suspend",
@@ -19,8 +21,10 @@ exports[`admin permission table > matches the reviewed admin matrix 1`] = `
     "admin.settings.write",
     "admin.user.manage",
     "admin.audit.read",
+    "admin.support.session",
   ],
   "support": [
+    "admin.dashboard.read",
     "admin.merchant.read",
     "admin.order.read",
     "admin.order.cancel",
@@ -28,6 +32,7 @@ exports[`admin permission table > matches the reviewed admin matrix 1`] = `
     "admin.customer.block",
     "admin.complaint.manage",
     "admin.audit.read",
+    "admin.support.session",
   ],
 }
 `;
@@ -114,6 +119,7 @@ exports[`merchant permission table > matches the reviewed role × permission mat
     "staff.read",
     "staff.write",
     "report.read",
+    "report.export",
     "activity.read",
     "merchant.activity.read",
     "merchant.settings.write",

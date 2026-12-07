@@ -37,6 +37,7 @@ import { cleanupExpiredCarts } from './services/cart.service.js';
 import { cleanupIdempotencyKeys } from './services/idempotency.service.js';
 import { runOrderLifecycle } from './services/order.service.js';
 import { runShiftAutoEnd } from './services/payment.service.js';
+import { createReportService } from './services/report.service.js';
 import { createRealtimeEmitter } from './realtime/emitter.js';
 import { LIFECYCLE_SWEEP_MS } from './config/orders.js';
 import { MENU_REVALIDATE_DEBOUNCE_MS } from './config/menu.js';
@@ -218,6 +219,7 @@ const otpService = createOtpService({
   config: authConfig,
 });
 const access = createAccessService({ db, redis: queueConnection });
+const reports = createReportService({ db });
 function housekeeping() {
   Promise.all([authService.cleanupExpired(), otpService.cleanupExpired()]).catch((err: unknown) =>
     logger.error({ err }, 'Auth cleanup failed'),
@@ -276,6 +278,13 @@ function housekeeping() {
   checkNotificationHealth(db).catch((err: unknown) =>
     logger.error({ err }, 'Notification health check failed'),
   );
+  // F20: last month's statements, once the month is over (only restaurants that had orders).
+  reports
+    .generateDue()
+    .then((r) => {
+      if (r.generated) logger.info(r, 'Monthly statements generated');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Statement generation failed'));
 }
 housekeeping();
 const cleanupTimer = setInterval(housekeeping, CLEANUP_INTERVAL_MS);

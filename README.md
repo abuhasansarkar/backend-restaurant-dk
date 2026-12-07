@@ -142,7 +142,7 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Merchant: `GET /api/v1/merchant/restaurants/:restaurantId/orders?status=active|scheduled|completed`, `GET …/orders/:orderId` (with history), `POST …/orders/:orderId/accept` (`prepMinutes` 5–120), `POST …/reject` (reason), `POST …/status` (`preparing`, `ready`, `picked_up`, `cancelled_by_restaurant` with a reason). Every write sends the order's `version`; a stale one gets 409 `ORDER_STATE_CONFLICT` with the current state. `Idempotency-Key` is optional.
 - Customer or guest: `POST /api/v1/orders/:orderId/cancel` until the restaurant accepts. Admin: `POST /api/v1/admin/orders/:orderId/cancel` (audited).
 - Permissions: kitchen accepts and cooks; picking up needs `order.handover` (manager, cashier); cancelling an accepted order needs `order.cancel` (manager, owner).
-- The worker sweeps every 15 s: scheduled orders appear at `scheduled_for − prep − 10 min`, unaccepted orders are escalated after 3 min (SMS to owner and managers) and expire after 8 min. Settings in `src/config/orders.ts`.
+- The worker sweeps every 15 s: scheduled orders appear at `scheduled_for − prep − 10 min`, unaccepted orders are escalated after 3 min (SMS to owner and managers, sent by F18) and expire after 8 min. Settings in `src/config/orders.ts`.
 - Real-time: Socket.IO namespace `/rt`, path `/socket.io`, authenticated by the session cookie (or `auth.token`; guests by `rdk_guest`). `emit('join', { room: 'restaurant:{id}' | 'checkout:{id}' }, ack)`. Events: `order.placed`, `order.updated`, `order.escalated`, `restaurant.paused`, … each with `version`. Refetch over REST on every (re)connect.
 
 ## Staff (F15)
@@ -152,7 +152,7 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - `GET /api/v1/merchant/restaurants/:restaurantId/staff`: members (including deactivated ones), pending invites and kitchen screens. `PATCH /merchant/staff/:membershipId/roles`, `POST …/deactivate`, `POST …/reactivate`.
 - Managers invite and manage only cashiers, kitchen staff and drivers of their own restaurants. Only owners grant `manager`. Nobody deactivates themselves, and the last owner stays.
 - Deactivation keeps the roles and revokes every session. The next request is refused, and the worker closes the person's sockets (room `user:{id}`).
-- Kitchen screens: `POST /merchant/restaurants/:restaurantId/devices` (`name`) returns a one-time pairing code (8 characters, 10 minutes). The tablet calls `POST /api/v1/auth/device/pair` (`code`) and stays signed in, 90 days after its last use. `POST …/devices/:deviceId/pairing-code` issues a new code; `DELETE …/devices/:deviceId` removes the screen. Device accounts (`user.kind = device`) have no personal data and only the kitchen role.
+- Kitchen screens: `POST /merchant/restaurants/:restaurantId/devices` (`name`) returns a one-time pairing code (8 characters, 10 minutes). The tablet calls `POST /api/v1/auth/device/pair` (`code`) and stays signed in, 90 days after its last use. `POST …/devices/:deviceId/pairing-code` issues a new code; `DELETE …/devices/:deviceId` removes the screen. Device accounts (`user.kind = device`) have no personal data and only the kitchen role. Since F19 they use only the kitchen display routes.
 
 ## Delivery (F16)
 
@@ -182,6 +182,60 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - `GET …/payments/export?from&to&lang=da|en` (`report.read`): a CSV with one row per order for the accountant (Danish Excel format).
 - Restaurant guide (Danish): `../docs/guides/kasseafstemning-restauranter.md`.
 - No customer or unauthenticated request can mark a payment paid.
+
+## Notifications (F18)
+
+- Every customer, staff and driver message comes from one handler (`src/jobs/handlers/notification-events.handler.ts`). It routes domain events to templates and channels:
+
+  | Event                                                 | Who                              | Channels                                    |
+  | ----------------------------------------------------- | -------------------------------- | ------------------------------------------- |
+  | `checkout.placed`                                     | customer                         | email + in-app                              |
+  | `order.placed` (ASAP) / `order.released` (scheduled)  | owner, manager, cashier, kitchen | push                                        |
+  | `order.escalated`                                     | owner, managers (verified phone) | SMS                                         |
+  | accepted                                              | customer                         | push + in-app, SMS if no browser subscribed |
+  | rejected / expired / cancelled by restaurant or admin | customer                         | SMS + email + in-app                        |
+  | ready (pickup) · out for delivery                     | customer                         | SMS + push + in-app                         |
+  | `delivery.assigned`                                   | driver                           | push + in-app                               |
+  | `delivery.failed`                                     | customer · managers              | SMS · push                                  |
+  | `payment.paid`                                        | customer                         | email receipt + in-app                      |
+  | `refund.recorded`                                     | customer                         | email + in-app                              |
+
+- Each message is stored once in `notifications` (unique `event_key, channel, recipient`) and then sent by the `notifications` queue (5 attempts, backoff, SMS first). A retried event or job never sends twice.
+- Language: the user's `locale`; guests use the checkout's `locale` (`POST /checkouts` accepts `locale: da | en`). Email is sent only to verified addresses and carries the legal footer (`EMAIL_LEGAL_FOOTER`).
+- Templates live in `src/views/notifications/templates.ts` (Danish and English; SMS within 160 GSM characters). Admins override them with `GET|PUT|DELETE /api/v1/admin/notification-templates/:key/:channel/:locale`, plus `/preview` and `/test` (`admin.settings.write`, audited). Only declared `{{variables}}` are accepted.
+- Web push: `GET /api/v1/push/public-key` (null = off; set `VAPID_*`). `POST /api/v1/me/push-subscriptions` and `DELETE …/:id` work for signed-in users and for guests (who are stored by phone hash). Dead subscriptions (404/410) are deleted.
+- In-app: `GET /api/v1/me/notifications?cursor=` (with `unread`) and `POST /api/v1/me/notifications/read` (`{ids}` or `{all: true}`). Live as socket event `notification.created` in `user:{id}`.
+- The worker logs an error when more than 5 % of the last hour's messages failed (at least 20).
+
+## Kitchen display (F19)
+
+- `GET /api/v1/merchant/restaurants/:restaurantId/kitchen/queue` (`order.read`) returns `{serverTime, tickets}`. The queue holds released orders that are placed, accepted or preparing, ready orders for 10 minutes, and orders cancelled after acceptance until acknowledged (shown first). Then it is sorted by `dueAt`; screens turn amber at `warnAt` (80 % of prep time) and red after `dueAt`.
+- `GET …/kitchen/orders/:orderId/ticket` is the print payload (reprints of any order). Tickets have lines with variants, modifiers, notes, allergens and `doneAt`, and **no customer contact data or prices**.
+- `POST …/kitchen/orders/:orderId/accept` (`prepMinutes`) and `POST …/status` (`preparing | ready`) follow the F14 rules and answer with the ticket. `POST|DELETE …/items/:itemId/done` ticks lines. `POST …/acknowledge` clears a cancelled ticket on every screen.
+- Socket room `kitchen:{restaurantId}`: `order.placed`, `order.accepted` (`autoPrint`), `order.updated`, `order.cancelled` (`ackRequired`), `kitchen.item_done | item_undone | acknowledged`. Refetch the queue on every (re)connect.
+- Kitchen screen logins (devices) may use only the kitchen routes, the menu (read, sold out) and their restaurant: other routes answer 403 `DEVICE_NOT_ALLOWED`, and devices join only the kitchen room.
+
+## Reports (F20)
+
+- `GET /api/v1/merchant/restaurants/:restaurantId/reports/summary|items|fulfilment|cancellations|drivers?from&to` (`report.read`: manager, owner). Business days run 04:00–04:00 Copenhagen time; the default is the last 7 days, at most 366. Sales count completed orders (gross incl. VAT); refunds count on the day they were recorded; commission and processing fees are 0. `summary` has `groupBy=day|week|month` with every bucket filled.
+- `GET …/reports/orders.csv?from&to&lang` (`report.export`, owner only): every order, streamed, Danish Excel format, customer names but no phones. Above 50,000 orders: 422 `EXPORT_TOO_LARGE`.
+- `GET …/reports/statements`, `…/statements/:period` and `…/statements/:period.pdf` (owner): monthly statements (`YYYY-MM`). A closed month is made on first view or by the worker's hourly housekeeping, then frozen. The current month answers 409 `STATEMENT_PERIOD_OPEN`. The PDF comes from a small built-in writer (`src/utils/pdf.ts`).
+
+## Admin back-office (F21)
+
+- Everything under `/api/v1/admin` needs an admin sign-in with TOTP. Roles: `super`, `support`, `sales`; the role table is in `src/config/permissions.ts`. There is a separate rate limit (300 requests per minute) and an optional IP allow-list (`ADMIN_IP_ALLOWLIST`: IPs and IPv4 CIDRs, comma-separated, empty = off) → 403 `ADMIN_IP_NOT_ALLOWED`. Write actions take a `reason` (10–500 characters) and are audited.
+- `GET /metrics/live`: the dashboard, per business day: orders, GMV, rejection rate, average acceptance time, unaccepted and escalated now, live and paused restaurants, failed deliveries, open complaints. `GET /search?q=`: order number, phone (any Danish spelling), email, name, CVR, slug or id. Sections the role does not cover are `null`.
+- `GET /merchants`, `/restaurants`, `/checkouts`, `/customers` (paged) and their `/:id` detail. `GET /checkouts/:id` has every order, assignment, collection and refund, plus a merged **timeline** (status changes, deliveries, payments, messages sent, audit entries, complaints).
+- `POST /customers/:id/block {reason, blockPhone}` and `…/unblock`: no login, refresh or ordering; `blockPhone` also refuses guest checkouts with the number.
+- `/complaints` (support): open from an order, checkout, customer or restaurant; assign; add notes; resolve with a resolution. Uses an optimistic `version`.
+- Super admins:
+  - `/cuisines`; `/banners` (public `GET /api/v1/banners?city=`); `/service-areas` (public `GET /api/v1/service-areas/check?postcode=`). Once an area is active, discovery with `postcode` outside every area returns `serviceArea.available: false` and no restaurants.
+  - `GET /settings` and `PUT /settings/:key {value | null, version, reason}`: the typed platform settings (`src/config/settings.ts`), which apply everywhere within 15 s.
+  - `/admin-users`: change a role or revoke access; never yourself or the last super admin. New admins: `npm run admin:create`.
+- **Act as support:**
+  - `POST /support-sessions {restaurantId, reason}` (super, support) returns a 30-minute session. Send `X-Support-Session: <id>` on that restaurant's merchant routes to edit the profile, hours, pause, zones and menu, and to read orders and reports. Staff, money and order actions answer 403.
+  - Each change is tagged with the session in the activity log, and the owners get an email and an in-app message.
+  - Afterwards the routes answer 403 `SUPPORT_SESSION_EXPIRED`. End a session early with `DELETE /support-sessions/:id`.
 
 ## Structure (MVC)
 
@@ -236,4 +290,8 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F15 Staff management                        | ✅ done |
 | F16 Delivery operations                     | ✅ done |
 | F17 Payments (cash on delivery)             | ✅ done |
-| F18 Notifications                           | next    |
+| F18 Notifications                           | ✅ done |
+| F19 Kitchen (KDS) endpoints                 | ✅ done |
+| F20 Merchant reports                        | ✅ done |
+| F21 Admin back-office                       | ✅ done |
+| F22 Privacy & GDPR                          | next    |
