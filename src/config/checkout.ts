@@ -14,9 +14,13 @@ export const DELIVERY_FEE_VAT_BP = 2500;
 /** Order numbers start here per restaurant (`P-1001`). */
 export const ORDER_NUMBER_START = 1001;
 
-/** Idempotency keys are remembered this long; an unfinished one is abandoned after the timeout. */
+/** Idempotency keys are remembered this long. */
 export const IDEMPOTENCY_TTL_HOURS = 24;
-export const IDEMPOTENCY_STALE_SECONDS = 120;
+/**
+ * An unfinished request whose work never committed is taken over after this lease (F30 B: was a
+ * 120 s "stale" timeout). One whose work committed is recovered at once instead.
+ */
+export const IDEMPOTENCY_LEASE_SECONDS = 60;
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.:-]{8,100}$/;
 
 /** §8: 10 checkout attempts per 10 minutes per customer / phone / IP. */

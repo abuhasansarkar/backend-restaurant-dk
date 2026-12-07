@@ -195,6 +195,49 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
   - Coupons count the combo price.
 - VAT: a combo line's total is split across its parts' VAT rates in proportion to their own prices, by largest remainder (D18, ⚖️). The order's `vatBreakdown` shows the split.
 
+## DAC7 yearly export (F29)
+
+- `GET /api/v1/admin/exports/dac7?year=YYYY` (super only, permission `admin.export.dac7`) streams the DAC7 working file for a calendar year (Copenhagen time).
+  - Format: CSV with BOM, `;` separator, decimal comma.
+  - One row per seller (merchant) with a completed order or a refund in the year:
+    - identity: legal name, CVR, address, bank details decrypted, restaurants;
+    - gross, refunds, net, activities and fees (always 0), for the year and Q1–Q4;
+    - the split by `cod_cash`, `cod_terminal` and `online`;
+    - `missingFields`.
+- **Step-up:** the request needs a fresh authenticator code in `x-totp-code`, accepted once. The code used to sign in does not work again.
+  - No code → 401 `TOTP_REQUIRED`; a wrong or reused code → 401 `TOTP_INVALID`.
+- **Year rule:** the current year → 422 `DAC7_PERIOD_INCOMPLETE`, unless `override=true&reason=…` (10+ characters, audited). A future year is always refused.
+- **Settings:** the open legal choices ⚖️ are the app settings `dac7.consideration_basis`, `dac7.period_date` and `dac7.exclusions`. They are printed in the file's header block.
+- **Audit:** every download is audited (`dac7.exported`: year, seller count, override), without CVRs, bank numbers or amounts. ⚠️ The file holds bank details: never e-mail it.
+
+## Production hardening (F30)
+
+- **Outbox:**
+  - Events are claimed for 30 s, published outside the transaction with a 5 s timeout, then marked.
+  - Order is kept per aggregate, so one stuck event no longer blocks the others.
+  - A failure waits `2^attempts s` (at most 15 min, ± 20 %). After 10 failures the event is `dead`, its aggregate waits, and an `outbox_dead` alert is logged.
+  - Super admins list events and replay dead ones (permission `admin.outbox.replay`):
+    - `GET /api/v1/admin/outbox?status=dead|pending|published`;
+    - `POST /api/v1/admin/outbox/:id/replay {reason}`, audited.
+  - `GET /admin/metrics/live` shows `outbox.oldestPendingAgeS`, `deadCount` and `publishFailures1m`.
+  - The worker logs these every minute, with alerts at > 60 s pending or any dead event.
+- **Idempotency:**
+  - The business transaction stamps the idempotency record through its outbox write.
+  - After a crash between the commit and storing the response, the retry rebuilds the answer from the data (`Idempotent-Replayed: true`) instead of answering 409 until the key expires or running the work twice. This covers checkout, order actions, mark-paid and refunds, and delivery steps.
+  - Unfinished records that never committed are taken over after 60 s.
+- **Audit and logs:**
+  - The terminal manual match and its audit entry commit together.
+  - Request logs drop the query string on `/api/v1/admin/*`, and blank `q, email, phone, name, token, code` elsewhere.
+  - Rows that land in `audit_logs_default` are moved to monthly partitions by the hourly maintenance, with an `audit_default_rows` alert if any remain.
+- **Database roles:** `scripts/db-roles.sql` (run by ops, safe to run again) creates three roles:
+  - `rdk_migrator` (owner, migrations);
+  - `rdk_app` (API: data, and only `INSERT/SELECT` on `audit_logs`);
+  - `rdk_maintenance` (worker: the app's rights plus the `SECURITY DEFINER` partition functions).
+
+  Give them passwords from the secret store and point each process's `DATABASE_URL` at its role.
+
+- **Providers:** real SMS, POS vendor, PSP, email, geocoding and CVR providers still wait for the product owner's decisions (F30 §D).
+
 ## Cart (F12)
 
 - `GET /api/v1/cart`, `POST /cart/items`, `PATCH|DELETE /cart/items/:lineId`, `DELETE /cart/restaurants/:restaurantId`, `PUT /cart/restaurants/:restaurantId/prefs` (delivery/pickup, ASAP or a 15-minute slot, note), `GET /cart/restaurants/:restaurantId/slots`, `PUT /cart/address`, `POST /cart/merge`.
@@ -393,33 +436,35 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 
 ## Feature status
 
-| Feature                                     | Status  |
-| ------------------------------------------- | ------- |
-| F01 Foundation                              | ✅ done |
-| F02 Authentication                          | ✅ done |
-| F03 Authorization (RBAC) & tenant isolation | ✅ done |
-| F04 Audit log                               | ✅ done |
-| F05 Merchant onboarding                     | ✅ done |
-| F06 Restaurant profile, hours & status      | ✅ done |
-| F07 Uploads (logo, cover, images)           | ✅ done |
-| F08 Menu management                         | ✅ done |
-| F09 Addresses & geocoding                   | ✅ done |
-| F10 Delivery zones                          | ✅ done |
-| F11 Discovery                               | ✅ done |
-| F12 Cart                                    | ✅ done |
-| F13 Checkout                                | ✅ done |
-| F14 Order lifecycle & real-time             | ✅ done |
-| F15 Staff management                        | ✅ done |
-| F16 Delivery operations                     | ✅ done |
-| F17 Payments (cash on delivery)             | ✅ done |
-| F18 Notifications                           | ✅ done |
-| F19 Kitchen (KDS) endpoints                 | ✅ done |
-| F20 Merchant reports                        | ✅ done |
-| F21 Admin back-office                       | ✅ done |
-| F22 Privacy & GDPR                          | ✅ done |
-| F23 Reviews & favourites                    | ✅ done |
-| F24 POS integration                         | ✅ done |
-| F25 Online payments                         | ✅ done |
-| F26 Menu filters, price & rating            | ✅ done |
-| F27 Restaurant coupons                      | ✅ done |
-| F28 Combos / meal deals                     | ✅ done |
+| Feature                                     | Status                          |
+| ------------------------------------------- | ------------------------------- |
+| F01 Foundation                              | ✅ done                         |
+| F02 Authentication                          | ✅ done                         |
+| F03 Authorization (RBAC) & tenant isolation | ✅ done                         |
+| F04 Audit log                               | ✅ done                         |
+| F05 Merchant onboarding                     | ✅ done                         |
+| F06 Restaurant profile, hours & status      | ✅ done                         |
+| F07 Uploads (logo, cover, images)           | ✅ done                         |
+| F08 Menu management                         | ✅ done                         |
+| F09 Addresses & geocoding                   | ✅ done                         |
+| F10 Delivery zones                          | ✅ done                         |
+| F11 Discovery                               | ✅ done                         |
+| F12 Cart                                    | ✅ done                         |
+| F13 Checkout                                | ✅ done                         |
+| F14 Order lifecycle & real-time             | ✅ done                         |
+| F15 Staff management                        | ✅ done                         |
+| F16 Delivery operations                     | ✅ done                         |
+| F17 Payments (cash on delivery)             | ✅ done                         |
+| F18 Notifications                           | ✅ done                         |
+| F19 Kitchen (KDS) endpoints                 | ✅ done                         |
+| F20 Merchant reports                        | ✅ done                         |
+| F21 Admin back-office                       | ✅ done                         |
+| F22 Privacy & GDPR                          | ✅ done                         |
+| F23 Reviews & favourites                    | ✅ done                         |
+| F24 POS integration                         | ✅ done                         |
+| F25 Online payments                         | ✅ done                         |
+| F26 Menu filters, price & rating            | ✅ done                         |
+| F27 Restaurant coupons                      | ✅ done                         |
+| F28 Combos / meal deals                     | ✅ done                         |
+| F29 DAC7 yearly export                      | ✅ done                         |
+| F30 Production hardening (A–C)              | ✅ done (D: provider decisions) |

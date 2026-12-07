@@ -92,6 +92,11 @@ import {
 } from '../validators/restaurant.validators.js';
 import { addressRoutes, savedAddressRoutes } from './address.routes.js';
 import { adminRoutes } from './admin.routes.js';
+import { createDac7Controller } from '../controllers/dac7.controller.js';
+import { createOutboxController } from '../controllers/outbox.controller.js';
+import { createOutboxAdminService } from '../services/outbox.service.js';
+import { createDac7Service } from '../services/dac7.service.js';
+import { createStepUpService } from '../services/step-up.service.js';
 import { createAdminOpsController } from '../controllers/admin-ops.controller.js';
 import { adminIpAllowlist } from '../middlewares/adminAccess.js';
 import { ADMIN_RATE_LIMIT } from '../config/admin.js';
@@ -253,7 +258,7 @@ export function apiRoutes(deps: AppDeps): Router {
     carts: cartService,
     publicUrl,
   });
-  const idempotency = createIdempotencyService({ db: deps.db });
+  const idempotency = createIdempotencyService({ db: deps.db, faults: deps.faults });
   const checkoutService = createCheckoutService({ db: deps.db, paymentProviders: deps.payments });
   const onlinePayments = createOnlinePaymentService({
     db: deps.db,
@@ -735,6 +740,11 @@ export function apiRoutes(deps: AppDeps): Router {
       ops: adminOpsController,
       reviews: reviewController,
       onlinePayments: onlinePaymentController,
+      dac7: createDac7Controller({
+        dac7: createDac7Service({ db: deps.db, encryptionKey: config.auth.encryptionKey }),
+        stepUp: createStepUpService({ db: deps.db, encryptionKey: config.auth.encryptionKey }),
+      }),
+      outbox: createOutboxController({ outbox: createOutboxAdminService({ db: deps.db }) }),
     }),
   );
 

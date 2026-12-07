@@ -179,7 +179,8 @@ describe('append-only storage', () => {
     await infra.deps.pool.query(
       `create table audit_logs_2019_01 partition of audit_logs for values from ('2019-01-01 00:00Z') to ('2019-02-01 00:00Z')`,
     );
-    const dropped = await maintainAuditPartitions(infra.deps.db, 6, '5 years');
+    // F30 C: the result now also reports the default partition's rows.
+    const { dropped } = await maintainAuditPartitions(infra.deps.db, 6, '5 years');
     expect(dropped).toBe(1);
     const parts = await infra.deps.pool.query<{ relname: string }>(
       `select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid join pg_class p on p.oid = i.inhparent where p.relname = 'audit_logs' order by 1`,
@@ -190,6 +191,44 @@ describe('append-only storage', () => {
     expect(names.filter((n) => /^audit_logs_\d{4}_\d{2}$/.test(n)).length).toBeGreaterThanOrEqual(
       7,
     );
+  });
+
+  it('F30: rows outside every partition move to their month; expired ones go', async () => {
+    const { pool, db } = infra.deps;
+    const insert = (id: string, at: string) =>
+      pool.query(
+        `insert into audit_logs (id, created_at, actor_role, action, entity) values ($1, $2, 'system', 'test.default', 'test')`,
+        [id, at],
+      );
+    const future = uuidv7();
+    const old = uuidv7();
+    await insert(future, '2041-07-15T12:00:00Z'); // no partition that far ahead
+    await insert(old, '2001-03-05T12:00:00Z'); // past the 5-year retention
+    const inDefault = async () =>
+      (await pool.query<{ n: number }>('select count(*)::int as n from audit_logs_default'))
+        .rows[0]!.n;
+    expect(await inDefault()).toBe(2);
+
+    const r = await maintainAuditPartitions(db, 3, '5 years');
+    expect(r).toMatchObject({ moved: 1, expired: 1, remaining: 0 });
+    expect(await inDefault()).toBe(0);
+    const moved = await pool.query<{ part: string }>(
+      `select tableoid::regclass::text as part from audit_logs where id = $1`,
+      [future],
+    );
+    expect(moved.rows[0]!.part).toBe('audit_logs_2041_07');
+    expect((await pool.query('select 1 from audit_logs where id = $1', [old])).rowCount).toBe(0);
+    // The new partition is append-only like the others.
+    await expect(pool.query('truncate audit_logs_2041_07')).rejects.toThrow(/append-only/);
+    await expect(pool.query(`delete from audit_logs where id = $1`, [future])).rejects.toThrow(
+      /append-only/,
+    );
+    // Nothing to do the second time.
+    expect(await maintainAuditPartitions(db, 3, '5 years')).toMatchObject({
+      moved: 0,
+      expired: 0,
+      remaining: 0,
+    });
   });
 });
 

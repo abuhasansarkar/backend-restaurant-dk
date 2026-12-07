@@ -307,6 +307,9 @@ function saveIds(method: string, path: string): string[] {
       ),
     );
   if (is('POST', '/admin/support-sessions')) lines.push(...set('supportSessionId', 'b.id'));
+  // F30: the newest event of the list (dead by default) for the replay request.
+  if (method === 'GET' && path.endsWith('/admin/outbox'))
+    lines.push(...set('outboxEventId', '(b.items && b.items[0] && String(b.items[0].id))'));
   return lines.length
     ? [
         'if (pm.response.code < 300 && pm.response.text()) {',
@@ -738,6 +741,8 @@ const BODIES: Record<string, unknown> = {
 
 /** Query parameter examples ("METHOD path name"). */
 const QUERY_EXAMPLES: Record<string, string> = {
+  // F29: last year (complete); the current year needs override=true and a reason.
+  'GET /api/v1/admin/exports/dac7 year': String(new Date().getUTCFullYear() - 1),
   'GET /api/v1/admin/search q': 'demo',
   'GET /api/v1/service-areas/check postcode': '1620',
   'GET /api/v1/banners city': 'København',
@@ -769,6 +774,8 @@ const PRE: Record<string, string[]> = {
   [`PUT ${M}/categories/order`]: reverseInto('categoryIds', 'categoryOrder'),
   [`PUT ${M}/categories/{categoryId}/items/order`]: reverseInto('itemIds', 'itemOrder'),
   'POST /api/v1/auth/admin/totp/verify': TOTP_PRE,
+  // F29: the export wants a fresh code (step-up), never the one used to sign in.
+  'GET /api/v1/admin/exports/dac7': TOTP_PRE,
   // A new key per attempt; "Repeat the same request" below reuses it (stored response).
   'POST /api/v1/checkouts': [
     "pm.collectionVariables.set('idempotencyKey', 'pm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));",
@@ -800,6 +807,7 @@ const PRE: Record<string, string[]> = {
 /** Extra request headers per endpoint. */
 const HEADERS: Record<string, { key: string; value: string }[]> = {
   'POST /api/v1/checkouts': [{ key: 'Idempotency-Key', value: '{{idempotencyKey}}' }],
+  'GET /api/v1/admin/exports/dac7': [{ key: 'x-totp-code', value: '{{totpCode}}' }],
 };
 
 /** Extra notes shown in Postman's request docs. */
@@ -847,6 +855,12 @@ const NOTES: Record<string, string> = {
   [`PUT ${NT}`]:
     'Template variables are written `{{orderNumber}}` etc. Postman replaces `{{…}}` in a body with its own variables, so save texts with variables from the docs UI (or another HTTP client); this example has none.',
   [`DELETE ${NT}`]: 'Back to the built-in text (also ends the folder clean).',
+  'GET /api/v1/admin/outbox':
+    'Super admin only. Dead events (10 failed publishes) by default; `status=pending` shows the backlog (everything waits there while the worker is not running). Saves the first id as `outboxEventId`.',
+  'POST /api/v1/admin/outbox/{id}/replay':
+    'Puts a dead event back in line (attempts 0), with a reason (audited). The demo has no dead events, so this answers 409 `OUTBOX_NOT_DEAD` (or 404 for an id that is gone).',
+  'GET /api/v1/admin/exports/dac7':
+    'Super admin only. The DAC7 working file for last year (contains bank details: **Send and Download**, keep it out of e-mail). The pre-request script puts a fresh authenticator code in `x-totp-code` (it may wait up to 30 s: a code is accepted once). The current year answers 422 unless you enable `override=true` and `reason`.',
   [`GET ${R}/reports/orders.csv`]:
     'Every order in the range as a CSV file (Danish Excel format, customer names but no phones). In Postman use **Send and Download**; `lang=en` for English headers.',
   [`GET ${R}/reports/statements/{period}.pdf`]:
@@ -914,6 +928,7 @@ function pathVar(path: string, name: string): string {
     return 'onlineOrderId';
   if (name === 'provider' && path.includes('/webhooks/')) return 'posProvider';
   if (name === 'id' && path.endsWith('/report')) return 'publicReviewId';
+  if (name === 'id' && path.includes('/admin/outbox/')) return 'outboxEventId';
   if (name === 'id' && path.includes('/reviews/')) return 'reviewId';
   if (name !== 'id') return IDS[name] ?? name;
   if (path.includes('/merchant-applications/')) return 'applicationId';
@@ -2107,6 +2122,7 @@ const variables: Record<string, string> = {
   totpCode: '',
   csrfToken: '',
   totpStep: '',
+  outboxEventId: '1',
   categoryIds: '[]',
   itemIds: '[]',
   categoryOrder: '[]',

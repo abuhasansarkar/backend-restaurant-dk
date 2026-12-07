@@ -18,7 +18,8 @@ import {
 import { CHANNEL_PRIORITY } from './config/notifications.js';
 import { createRedis } from './config/redis.js';
 import { handleDomainEvent } from './jobs/domain-events.js';
-import { relayOutboxBatch } from './jobs/outbox-relay.job.js';
+import { relayOutboxBatch, type PublishFn } from './jobs/outbox-relay.job.js';
+import { outboxAlerts, outboxMetrics } from './services/outbox.service.js';
 import {
   QUEUES,
   createDomainEventsQueue,
@@ -62,6 +63,8 @@ import { and, eq } from 'drizzle-orm';
 import { onShutdown } from './utils/shutdown.js';
 
 const RELAY_INTERVAL_MS = 500;
+/** Batches per tick while there is work (each keeps per-aggregate order). */
+const RELAY_ROUNDS_PER_TICK = 10;
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
 const env = loadEnv();
@@ -102,33 +105,51 @@ const notifier = createNotifier({
 });
 
 // Outbox relay: DB → BullMQ. jobId = outbox id, so a re-published event is deduplicated by BullMQ.
+// F30 A: claim, publish outside the transaction with a timeout, mark; drain a few rounds per tick.
 let relayRunning = false;
 let stopped = false;
+const publishEvent: PublishFn = async (event) => {
+  await domainEvents.add(
+    event.eventType,
+    {
+      outboxId: event.id,
+      aggregate: event.aggregate,
+      aggregateId: event.aggregateId,
+      eventType: event.eventType,
+      payload: event.payload,
+      occurredAt: event.createdAt.toISOString(),
+    },
+    { jobId: `outbox-${event.id}` },
+  );
+};
 const relayTimer = setInterval(() => {
   if (relayRunning || stopped) return;
   relayRunning = true;
-  relayOutboxBatch(db, async (event) => {
-    await domainEvents.add(
-      event.eventType,
-      {
-        outboxId: event.id,
-        aggregate: event.aggregate,
-        aggregateId: event.aggregateId,
-        eventType: event.eventType,
-        payload: event.payload,
-        occurredAt: event.createdAt.toISOString(),
-      },
-      { jobId: `outbox-${event.id}` },
-    );
-  })
-    .then((count) => {
-      if (count > 0) logger.debug({ count }, 'Outbox events published');
-    })
+  (async () => {
+    for (let round = 0; round < RELAY_ROUNDS_PER_TICK && !stopped; round++) {
+      const r = await relayOutboxBatch(db, publishEvent);
+      if (r.published > 0) logger.debug({ ...r }, 'Outbox events published');
+      if (r.failed > 0) logger.warn({ ...r }, 'Outbox publish failures');
+      // Nothing more to do, or the queue is failing: wait for the next tick (backoff applies).
+      if (r.claimed === 0 || r.failed > 0) break;
+    }
+  })()
     .catch((err: unknown) => logger.error({ err }, 'Outbox relay failed'))
     .finally(() => {
       relayRunning = false;
     });
 }, RELAY_INTERVAL_MS);
+
+// F30 A: outbox health once a minute (structured log; alerts on backlog and dead events).
+const outboxMetricsTimer = setInterval(() => {
+  outboxMetrics(db)
+    .then((m) => {
+      const alerts = outboxAlerts(m);
+      if (alerts.length > 0) logger.error({ outbox: m, alerts }, 'Outbox needs attention');
+      else logger.info({ outbox: m }, 'Outbox metrics');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Outbox metrics failed'));
+}, 60_000);
 
 // F25: online payment providers (refunds, expiry, reconciliation).
 const paymentProviders = createPaymentProviders(env);
@@ -239,8 +260,15 @@ function housekeeping() {
   );
   // Audit log (F04): create upcoming monthly partitions, drop partitions past retention.
   maintainAuditPartitions(db, AUDIT_PARTITION_MONTHS_AHEAD, AUDIT_RETENTION)
-    .then((dropped) => {
-      if (dropped > 0) logger.info({ dropped }, 'Expired audit partitions dropped');
+    .then((r) => {
+      if (r.dropped > 0) logger.info({ dropped: r.dropped }, 'Expired audit partitions dropped');
+      // F30 C: rows in the default partition mean a month had no partition (missed maintenance).
+      if (r.moved > 0 || r.expired > 0) {
+        logger.warn({ ...r }, 'Audit rows moved out of the default partition');
+      }
+      if (r.remaining > 0) {
+        logger.error({ alert: 'audit_default_rows', ...r }, 'Audit rows left in default partition');
+      }
     })
     .catch((err: unknown) => logger.error({ err }, 'Audit partition maintenance failed'));
   // Uploads (F07): orphans after 24 h, originals after 7 days.
@@ -379,6 +407,7 @@ logger.info('Worker started');
 onShutdown(async () => {
   stopped = true;
   clearInterval(relayTimer);
+  clearInterval(outboxMetricsTimer);
   clearInterval(cleanupTimer);
   clearInterval(autoResumeTimer);
   clearInterval(lifecycleTimer);

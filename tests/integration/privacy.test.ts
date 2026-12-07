@@ -448,6 +448,7 @@ describe('privacy · retention sweep', () => {
         aggregateId: 'x',
         eventType: 'test.old',
         payload: {},
+        status: 'published', // F30: a published event carries its status too
         publishedAt: longAgo,
       })
       .returning();

@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { ADMIN_REASON, COMPLAINT_MESSAGE_MAX, COMPLAINT_SUBJECT_MAX } from '../config/admin.js';
+import { DAC7_FIRST_YEAR, DAC7_OVERRIDE_REASON_MIN } from '../config/dac7.js';
 import { SETTING_KEYS } from '../config/settings.js';
 import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES } from '../models/admin.js';
+import { OUTBOX_STATUSES } from '../models/platform.js';
 import { MERCHANT_STATUSES, RESTAURANT_STATUSES } from '../models/merchants.js';
 import { ADMIN_ROLES } from '../models/users.js';
 
@@ -172,3 +174,29 @@ export const supportSessionListQuery = z.object({
 
 export type CreateComplaintBody = z.infer<typeof createComplaintBody>;
 export type UpdateComplaintBody = z.infer<typeof updateComplaintBody>;
+
+/** F29: GET /admin/exports/dac7. The current year needs override=true and a reason (audited). */
+export const dac7ExportQuery = z
+  .object({
+    year: z.coerce.number().int().min(DAC7_FIRST_YEAR).max(9999),
+    override: z.stringbool().default(false),
+    reason: z.string().trim().min(DAC7_OVERRIDE_REASON_MIN).max(500).optional(),
+  })
+  .strict()
+  .refine((q) => !q.override || q.reason !== undefined, {
+    path: ['reason'],
+    message: `An override needs a reason of at least ${DAC7_OVERRIDE_REASON_MIN} characters`,
+  });
+export type Dac7ExportQuery = z.infer<typeof dac7ExportQuery>;
+
+/** F30 A: GET /admin/outbox. Newest first; `before` = the previous page's `nextBefore`. */
+export const outboxListQuery = z
+  .object({
+    status: z.enum(OUTBOX_STATUSES).default('dead'),
+    before: z.coerce.number().int().positive().optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict();
+export type OutboxListQuery = z.infer<typeof outboxListQuery>;
+
+export const outboxParams = z.object({ id: z.coerce.number().int().positive() });

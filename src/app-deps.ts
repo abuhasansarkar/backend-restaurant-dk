@@ -11,6 +11,7 @@ import type { PushProvider } from './integrations/push/push-provider.js';
 import type { SmsProvider } from './integrations/sms/sms-provider.js';
 import type { TerminalProviders } from './integrations/pos/terminal-provider.js';
 import type { ObjectStorage } from './integrations/storage/object-storage.js';
+import type { IdempotencyFaults } from './services/idempotency.service.js';
 
 /** Everything the HTTP app needs, injected so tests can pass real containers or fakes. */
 export interface AppDeps {
@@ -30,4 +31,6 @@ export interface AppDeps {
   pos: TerminalProviders;
   /** F25: online payment providers (empty = online payments off; sandbox in development). */
   payments: PaymentProviders;
+  /** Test-only fault points (F30 B crash tests); never set in production. */
+  faults?: IdempotencyFaults;
 }

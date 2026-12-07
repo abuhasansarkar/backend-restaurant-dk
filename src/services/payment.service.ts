@@ -408,6 +408,32 @@ export function createPaymentService({
     // ---------- driver cash (shifts) ----------
 
     /** Shifts of a day (default today), or every open / to-reconcile shift. */
+    /**
+     * F30 B: the refund this staff member recorded on the order since `since` (the idempotency
+     * record's time), to rebuild a lost response after a crash.
+     */
+    async refundRecordedSince(
+      restaurantId: string,
+      orderId: string,
+      userId: string,
+      since: Date,
+    ): Promise<Refund | null> {
+      const [row] = await db
+        .select()
+        .from(refunds)
+        .where(
+          and(
+            eq(refunds.restaurantId, restaurantId),
+            eq(refunds.restaurantOrderId, orderId),
+            eq(refunds.recordedBy, userId),
+            gte(refunds.createdAt, new Date(since.getTime() - 1000)),
+          ),
+        )
+        .orderBy(desc(refunds.createdAt))
+        .limit(1);
+      return row ?? null;
+    },
+
     async listShifts(restaurantId: string, query: ShiftsQuery, now = new Date()) {
       const date = query.date ?? today(now);
       const day = and(

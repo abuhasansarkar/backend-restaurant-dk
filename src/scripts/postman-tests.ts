@@ -23,7 +23,7 @@ const DROP = new Set(['example', 'examples', 'externalDocs', 'xml', 'discriminat
  * Steps of the flows that are meant to fail (the collection shows the error on purpose): the
  * planned status and error code. Keyed by request name; anything else must succeed.
  */
-export const EXPECTED_ERRORS: Record<string, { status: number; code: string[] }> = {
+export const EXPECTED_ERRORS: Record<string, { status: number | number[]; code: string[] }> = {
   'Confirm an email address with the emailed token': { status: 400, code: ['TOKEN_INVALID'] },
   'Set a new password with the emailed token (logs out all sessions)': {
     status: 400,
@@ -53,6 +53,11 @@ export const EXPECTED_ERRORS: Record<string, { status: number; code: string[] }>
   'The file is uploaded: start processing (idempotent)': { status: 409, code: ['UPLOAD_MISSING'] },
   "Change an admin's role": { status: 409, code: ['CANNOT_CHANGE_SELF'] },
   'Remove admin access': { status: 409, code: ['CANNOT_CHANGE_SELF'] },
+  // F30: the demo has no dead event. 409 for a live event, 404 once retention removed the id.
+  'Replay a dead outbox event (super)': {
+    status: [409, 404],
+    code: ['OUTBOX_NOT_DEAD', 'NOT_FOUND'],
+  },
 };
 
 /** Checks every response gets: time, request id, security headers, problem documents. */
@@ -149,9 +154,10 @@ export function findOperation(
 export function requestTests(name: string, op: DocOperation, doc: OpenApiDoc): string[] {
   const expected = EXPECTED_ERRORS[name];
   if (expected) {
+    const statuses = ([] as number[]).concat(expected.status);
     return [
-      `pm.test('planned error ${expected.status} ${expected.code.join('|')}', () => {`,
-      `  pm.response.to.have.status(${expected.status});`,
+      `pm.test('planned error ${statuses.join('|')} ${expected.code.join('|')}', () => {`,
+      `  pm.expect(${JSON.stringify(statuses)}).to.include(pm.response.code);`,
       `  pm.expect(${JSON.stringify(expected.code)}).to.include(pm.response.json().code);`,
       '});',
     ];

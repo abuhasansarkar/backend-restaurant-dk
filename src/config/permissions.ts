@@ -63,6 +63,8 @@ export const ADMIN_PERMISSIONS = [
   'admin.support.session', // "act as support" in one restaurant's merchant screens (F21)
   'admin.review.moderate', // publish or hide reviews, with a reason (F23)
   'admin.payment.refund', // refund an online-paid order through the PSP, with a reason (F25)
+  'admin.export.dac7', // the yearly DAC7 seller file, with bank details (F29)
+  'admin.outbox.replay', // list stuck or dead outbox events and replay them, with a reason (F30)
 ] as const;
 
 export type MerchantPermission = (typeof MERCHANT_PERMISSIONS)[number];
@@ -127,6 +129,8 @@ const ADMIN_GRANTS: Record<AdminPermission, readonly AdminRole[]> = {
   'admin.support.session': ['super', 'support'],
   'admin.review.moderate': ['super', 'support'],
   'admin.payment.refund': ['super', 'support'],
+  'admin.export.dac7': ['super'],
+  'admin.outbox.replay': ['super'],
 };
 
 /**

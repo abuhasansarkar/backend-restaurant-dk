@@ -32,6 +32,16 @@ const MetricsSchema = registry.register(
     failedDeliveriesToday: z.number().int(),
     openComplaints: z.number().int(),
     pendingApplications: z.number().int(),
+    outbox: z
+      .object({
+        oldestPendingAgeS: z.number().int(),
+        deadCount: z.number().int(),
+        publishFailures1m: z.number().int(),
+      })
+      .openapi({
+        description:
+          'F30: the event pipeline. Alert when the oldest pending event is older than 60 s or any event is dead.',
+      }),
   }),
 );
 
@@ -647,3 +657,90 @@ registry.registerPath({
     400: problemResponse('VALIDATION_FAILED'),
   },
 });
+
+// ---------- DAC7 (F29) ----------
+
+path(
+  'get',
+  '/exports/dac7',
+  'admin.export.dac7',
+  'DAC7 yearly seller file (CSV, super)',
+  {
+    query: av.dac7ExportQuery,
+    headers: z.object({
+      'x-totp-code': z
+        .string()
+        .regex(/^\d{6}$/)
+        .openapi({
+          description:
+            'A fresh authenticator code (step-up), accepted once: not the code used to sign in.',
+        }),
+    }),
+  },
+  {
+    200: {
+      description: 'CSV file, streamed (`dac7-YYYY.csv`)',
+      content: { 'text/csv': { schema: z.string().openapi({ format: 'binary' }) } },
+    },
+    401: problemResponse('UNAUTHORIZED, TOTP_REQUIRED, TOTP_INVALID'),
+    422: problemResponse('DAC7_PERIOD_INCOMPLETE'),
+  },
+  [
+    '⚠️ **The file contains bank account numbers and CVRs.** Store it only where the DAC7 filing is prepared; never e-mail it, never attach it to a ticket. Responses are `no-store` and not logged; every download is audited (`dac7.exported`: year, seller count, override; no CVRs, bank numbers or amounts).',
+    '',
+    'One row per seller (merchant) with completed orders or refunds in the Copenhagen calendar year: identity (legal name, CVR as TIN and registration number, address, bank details, restaurants as `id:name`), gross, refunds, net, activities (completed orders) and fees (always 0: no commission) for the year and Q1–Q4, the split by `cod_cash`, `cod_terminal` and `online`, `missingFields` (identity gaps) and `excludedReason` (empty unless `dac7.exclusions` flags small sellers).',
+    '',
+    'The header block prints the open ⚖️ choices (`dac7.consideration_basis`, `dac7.period_date`, `dac7.exclusions`), which are app settings (`PUT /admin/settings/{key}`). The current year is refused (422) unless `override=true` with a `reason` (10+ characters, audited); a future year is always refused. Danish spreadsheet format: `;`, decimal comma, UTF-8 BOM.',
+  ].join('\n'),
+);
+
+// ---------- Outbox (F30) ----------
+
+const OutboxEventSchema = registry.register(
+  'OutboxEvent',
+  z.object({
+    id: z.number().int(),
+    aggregate: z.string(),
+    aggregateId: z.string(),
+    eventType: z.string(),
+    status: z.enum(['pending', 'published', 'dead']),
+    attempts: z.number().int(),
+    lastError: z.string().nullable(),
+    payload: z.record(z.string(), z.unknown()),
+    createdAt: z.iso.datetime(),
+    nextAttemptAt: z.iso.datetime(),
+    lastFailedAt: z.iso.datetime().nullable(),
+    publishedAt: z.iso.datetime().nullable(),
+    deadAt: z.iso.datetime().nullable(),
+  }),
+);
+
+path(
+  'get',
+  '/outbox',
+  'admin.outbox.replay',
+  'Outbox events by status (super)',
+  { query: av.outboxListQuery },
+  {
+    200: {
+      description: 'Newest first',
+      ...json(
+        z.object({ items: z.array(OutboxEventSchema), nextBefore: z.number().int().nullable() }),
+      ),
+    },
+  },
+  'Domain events are published at least once, in order per aggregate. A failed publish waits (2^attempts s, at most 15 min, ± 20 %); after 10 attempts the event is `dead` and the later events of its aggregate wait behind it. `status=pending` shows the backlog.',
+);
+path(
+  'post',
+  '/outbox/{id}/replay',
+  'admin.outbox.replay',
+  'Replay a dead outbox event (super)',
+  { params: av.outboxParams, ...body(av.adminReasonBody) },
+  {
+    200: { description: 'Pending again, attempts 0', ...json(OutboxEventSchema) },
+    ...notFound,
+    ...conflict('OUTBOX_NOT_DEAD'),
+  },
+  `Fix the cause first (the event's \`lastError\`). Consumers are idempotent by outbox id, so a replay is safe. ${reasonNote}`,
+);

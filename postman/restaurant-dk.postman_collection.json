@@ -396,6 +396,10 @@
       "value": ""
     },
     {
+      "key": "outboxEventId",
+      "value": "1"
+    },
+    {
       "key": "categoryIds",
       "value": "[]"
     },
@@ -1104,7 +1108,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 400 TOKEN_INVALID', () => {",
-                  "  pm.response.to.have.status(400);",
+                  "  pm.expect([400]).to.include(pm.response.code);",
                   "  pm.expect([\"TOKEN_INVALID\"]).to.include(pm.response.json().code);",
                   "});"
                 ]
@@ -1189,7 +1193,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 400 TOKEN_INVALID', () => {",
-                  "  pm.response.to.have.status(400);",
+                  "  pm.expect([400]).to.include(pm.response.code);",
                   "  pm.expect([\"TOKEN_INVALID\"]).to.include(pm.response.json().code);",
                   "});"
                 ]
@@ -1275,7 +1279,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 400 OTP_INVALID', () => {",
-                  "  pm.response.to.have.status(400);",
+                  "  pm.expect([400]).to.include(pm.response.code);",
                   "  pm.expect([\"OTP_INVALID\"]).to.include(pm.response.json().code);",
                   "});"
                 ]
@@ -1530,7 +1534,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 409 EXPORT_NOT_READY', () => {",
-                  "  pm.response.to.have.status(409);",
+                  "  pm.expect([409]).to.include(pm.response.code);",
                   "  pm.expect([\"EXPORT_NOT_READY\"]).to.include(pm.response.json().code);",
                   "});"
                 ]
@@ -1572,7 +1576,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 403 REAUTH_FAILED', () => {",
-                  "  pm.response.to.have.status(403);",
+                  "  pm.expect([403]).to.include(pm.response.code);",
                   "  pm.expect([\"REAUTH_FAILED\"]).to.include(pm.response.json().code);",
                   "});"
                 ]
@@ -5150,13 +5154,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T10:42:58.589Z",
+                  "value": "2026-12-07T11:36:42.823Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T10:42:58.589Z",
+                  "value": "2026-12-07T11:36:42.823Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -5453,13 +5457,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T10:42:58.589Z",
+                  "value": "2026-12-07T11:36:42.823Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T10:42:58.589Z",
+                  "value": "2026-12-07T11:36:42.823Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -6035,13 +6039,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-07T10:42:58.591Z",
+                  "value": "2026-12-07T11:36:42.824Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T10:42:58.591Z",
+                  "value": "2026-12-07T11:36:42.824Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -6255,7 +6259,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 409 ORDER_TRANSITION_NOT_ALLOWED', () => {",
-                  "  pm.response.to.have.status(409);",
+                  "  pm.expect([409]).to.include(pm.response.code);",
                   "  pm.expect([\"ORDER_TRANSITION_NOT_ALLOWED\"]).to.include(pm.response.json().code);",
                   "});",
                   "if (pm.response.code < 300 && pm.response.text()) {",
@@ -6508,7 +6512,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 400 TOKEN_INVALID', () => {",
-                  "  pm.response.to.have.status(400);",
+                  "  pm.expect([400]).to.include(pm.response.code);",
                   "  pm.expect([\"TOKEN_INVALID\"]).to.include(pm.response.json().code);",
                   "});"
                 ]
@@ -7254,7 +7258,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-07T10:42:58.591Z",
+                  "value": "2026-12-07T11:36:42.825Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -7988,7 +7992,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 409 ORDER_NOT_FAILED', () => {",
-                  "  pm.response.to.have.status(409);",
+                  "  pm.expect([409]).to.include(pm.response.code);",
                   "  pm.expect([\"ORDER_NOT_FAILED\"]).to.include(pm.response.json().code);",
                   "});",
                   "if (pm.response.code < 300 && pm.response.text()) {",
@@ -8224,7 +8228,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 409 PAYMENT_STATE_CONFLICT', () => {",
-                  "  pm.response.to.have.status(409);",
+                  "  pm.expect([409]).to.include(pm.response.code);",
                   "  pm.expect([\"PAYMENT_STATE_CONFLICT\"]).to.include(pm.response.json().code);",
                   "});",
                   "if (pm.response.code < 300 && pm.response.text()) {",
@@ -9688,7 +9692,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 409 KITCHEN_NOT_CANCELLED', () => {",
-                  "  pm.response.to.have.status(409);",
+                  "  pm.expect([409]).to.include(pm.response.code);",
                   "  pm.expect([\"KITCHEN_NOT_CANCELLED\"]).to.include(pm.response.json().code);",
                   "});",
                   "if (pm.response.code < 300 && pm.response.text()) {",
@@ -10104,7 +10108,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 409 UPLOAD_MISSING', () => {",
-                  "  pm.response.to.have.status(409);",
+                  "  pm.expect([409]).to.include(pm.response.code);",
                   "  pm.expect([\"UPLOAD_MISSING\"]).to.include(pm.response.json().code);",
                   "});"
                 ]
@@ -12588,7 +12592,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
-                  "if (pm.response.code === 200) pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"$ref\":\"#/definitions/AdminLiveMetrics\",\"definitions\":{\"AdminLiveMetrics\":{\"type\":\"object\",\"properties\":{\"businessDate\":{\"type\":\"string\",\"format\":\"date\"},\"generatedAt\":{\"type\":\"string\",\"format\":\"date-time\"},\"ordersToday\":{\"type\":\"integer\"},\"completedToday\":{\"type\":\"integer\"},\"gmvTodayOre\":{\"type\":\"integer\",\"description\":\"Informational: not lost orders\"},\"rejectedToday\":{\"type\":\"integer\"},\"expiredToday\":{\"type\":\"integer\"},\"rejectionRate\":{\"type\":[\"number\",\"null\"]},\"averageAcceptanceSeconds\":{\"type\":[\"integer\",\"null\"]},\"unacceptedNow\":{\"type\":\"integer\"},\"escalatedNow\":{\"type\":\"integer\"},\"oldestUnacceptedAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"},\"liveRestaurants\":{\"type\":\"integer\"},\"pausedRestaurants\":{\"type\":\"integer\"},\"failedDeliveriesToday\":{\"type\":\"integer\"},\"openComplaints\":{\"type\":\"integer\"},\"pendingApplications\":{\"type\":\"integer\"}},\"required\":[\"businessDate\",\"generatedAt\",\"ordersToday\",\"completedToday\",\"gmvTodayOre\",\"rejectedToday\",\"expiredToday\",\"rejectionRate\",\"averageAcceptanceSeconds\",\"unacceptedNow\",\"escalatedNow\",\"oldestUnacceptedAt\",\"liveRestaurants\",\"pausedRestaurants\",\"failedDeliveriesToday\",\"openComplaints\",\"pendingApplications\"]}}}));"
+                  "if (pm.response.code === 200) pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"$ref\":\"#/definitions/AdminLiveMetrics\",\"definitions\":{\"AdminLiveMetrics\":{\"type\":\"object\",\"properties\":{\"businessDate\":{\"type\":\"string\",\"format\":\"date\"},\"generatedAt\":{\"type\":\"string\",\"format\":\"date-time\"},\"ordersToday\":{\"type\":\"integer\"},\"completedToday\":{\"type\":\"integer\"},\"gmvTodayOre\":{\"type\":\"integer\",\"description\":\"Informational: not lost orders\"},\"rejectedToday\":{\"type\":\"integer\"},\"expiredToday\":{\"type\":\"integer\"},\"rejectionRate\":{\"type\":[\"number\",\"null\"]},\"averageAcceptanceSeconds\":{\"type\":[\"integer\",\"null\"]},\"unacceptedNow\":{\"type\":\"integer\"},\"escalatedNow\":{\"type\":\"integer\"},\"oldestUnacceptedAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"},\"liveRestaurants\":{\"type\":\"integer\"},\"pausedRestaurants\":{\"type\":\"integer\"},\"failedDeliveriesToday\":{\"type\":\"integer\"},\"openComplaints\":{\"type\":\"integer\"},\"pendingApplications\":{\"type\":\"integer\"},\"outbox\":{\"type\":\"object\",\"properties\":{\"oldestPendingAgeS\":{\"type\":\"integer\"},\"deadCount\":{\"type\":\"integer\"},\"publishFailures1m\":{\"type\":\"integer\"}},\"required\":[\"oldestPendingAgeS\",\"deadCount\",\"publishFailures1m\"],\"description\":\"F30: the event pipeline. Alert when the oldest pending event is older than 60 s or any event is dead.\"}},\"required\":[\"businessDate\",\"generatedAt\",\"ordersToday\",\"completedToday\",\"gmvTodayOre\",\"rejectedToday\",\"expiredToday\",\"rejectionRate\",\"averageAcceptanceSeconds\",\"unacceptedNow\",\"escalatedNow\",\"oldestUnacceptedAt\",\"liveRestaurants\",\"pausedRestaurants\",\"failedDeliveriesToday\",\"openComplaints\",\"pendingApplications\",\"outbox\"]}}}));"
                 ]
               }
             }
@@ -13655,7 +13659,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
-                  "if (pm.response.code === 200) pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/AppSetting\"}}},\"required\":[\"items\"],\"definitions\":{\"AppSetting\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"enum\":[\"checkout.max_restaurants\",\"checkout.cod_max_open_checkouts\",\"checkout.first_order_max_ore\",\"orders.ack_escalation_minutes\",\"orders.auto_expire_minutes\",\"discovery.pickup_radius_m\",\"discovery.delivery_speed_kmh\",\"payments.online_enabled\"]},\"value\":{\"type\":\"integer\"},\"default\":{\"type\":\"integer\"},\"min\":{\"type\":\"integer\"},\"max\":{\"type\":\"integer\"},\"unit\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"overridden\":{\"type\":\"boolean\"},\"version\":{\"type\":\"integer\",\"description\":\"Send it back when saving; 0 = default\"},\"updatedAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"},\"updatedBy\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"key\",\"value\",\"default\",\"min\",\"max\",\"unit\",\"description\",\"overridden\",\"version\",\"updatedAt\",\"updatedBy\"]}}}));",
+                  "if (pm.response.code === 200) pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/AppSetting\"}}},\"required\":[\"items\"],\"definitions\":{\"AppSetting\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"enum\":[\"checkout.max_restaurants\",\"checkout.cod_max_open_checkouts\",\"checkout.first_order_max_ore\",\"orders.ack_escalation_minutes\",\"orders.auto_expire_minutes\",\"discovery.pickup_radius_m\",\"discovery.delivery_speed_kmh\",\"payments.online_enabled\",\"dac7.consideration_basis\",\"dac7.period_date\",\"dac7.exclusions\"]},\"value\":{\"type\":\"integer\"},\"default\":{\"type\":\"integer\"},\"min\":{\"type\":\"integer\"},\"max\":{\"type\":\"integer\"},\"unit\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"overridden\":{\"type\":\"boolean\"},\"version\":{\"type\":\"integer\",\"description\":\"Send it back when saving; 0 = default\"},\"updatedAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"},\"updatedBy\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"key\",\"value\",\"default\",\"min\",\"max\",\"unit\",\"description\",\"overridden\",\"version\",\"updatedAt\",\"updatedBy\"]}}}));",
                   "if (pm.response.code < 300 && pm.response.text()) {",
                   "  const b = pm.response.json();",
                   "  { const v = String(((b.items || []).find((x) => x.key === pm.collectionVariables.get('settingKey')) || { version: 0 }).version); if (v) pm.collectionVariables.set('settingVersion', v); }",
@@ -13691,7 +13695,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
-                  "if (pm.response.code === 200) pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"$ref\":\"#/definitions/AppSetting\",\"definitions\":{\"AppSetting\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"enum\":[\"checkout.max_restaurants\",\"checkout.cod_max_open_checkouts\",\"checkout.first_order_max_ore\",\"orders.ack_escalation_minutes\",\"orders.auto_expire_minutes\",\"discovery.pickup_radius_m\",\"discovery.delivery_speed_kmh\",\"payments.online_enabled\"]},\"value\":{\"type\":\"integer\"},\"default\":{\"type\":\"integer\"},\"min\":{\"type\":\"integer\"},\"max\":{\"type\":\"integer\"},\"unit\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"overridden\":{\"type\":\"boolean\"},\"version\":{\"type\":\"integer\",\"description\":\"Send it back when saving; 0 = default\"},\"updatedAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"},\"updatedBy\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"key\",\"value\",\"default\",\"min\",\"max\",\"unit\",\"description\",\"overridden\",\"version\",\"updatedAt\",\"updatedBy\"]}}}));",
+                  "if (pm.response.code === 200) pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"$ref\":\"#/definitions/AppSetting\",\"definitions\":{\"AppSetting\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"enum\":[\"checkout.max_restaurants\",\"checkout.cod_max_open_checkouts\",\"checkout.first_order_max_ore\",\"orders.ack_escalation_minutes\",\"orders.auto_expire_minutes\",\"discovery.pickup_radius_m\",\"discovery.delivery_speed_kmh\",\"payments.online_enabled\",\"dac7.consideration_basis\",\"dac7.period_date\",\"dac7.exclusions\"]},\"value\":{\"type\":\"integer\"},\"default\":{\"type\":\"integer\"},\"min\":{\"type\":\"integer\"},\"max\":{\"type\":\"integer\"},\"unit\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"overridden\":{\"type\":\"boolean\"},\"version\":{\"type\":\"integer\",\"description\":\"Send it back when saving; 0 = default\"},\"updatedAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"},\"updatedBy\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"key\",\"value\",\"default\",\"min\",\"max\",\"unit\",\"description\",\"overridden\",\"version\",\"updatedAt\",\"updatedBy\"]}}}));",
                   "if (pm.response.code < 300 && pm.response.text()) {",
                   "  const b = pm.response.json();",
                   "  { const v = String(b.version); if (v) pm.collectionVariables.set('settingVersion', v); }",
@@ -13800,7 +13804,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 409 CANNOT_CHANGE_SELF', () => {",
-                  "  pm.response.to.have.status(409);",
+                  "  pm.expect([409]).to.include(pm.response.code);",
                   "  pm.expect([\"CANNOT_CHANGE_SELF\"]).to.include(pm.response.json().code);",
                   "});"
                 ]
@@ -13845,7 +13849,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 409 CANNOT_CHANGE_SELF', () => {",
-                  "  pm.response.to.have.status(409);",
+                  "  pm.expect([409]).to.include(pm.response.code);",
                   "  pm.expect([\"CANNOT_CHANGE_SELF\"]).to.include(pm.response.json().code);",
                   "});"
                 ]
@@ -13989,6 +13993,196 @@
             },
             "description": "The admin token plus `X-Support-Session` opens this restaurant’s merchant routes for 30 minutes: profile, hours, pause, uploads, zones, menu and prices, reading orders and reports. Staff, money and order actions answer 403. Every change is tagged with the session in the activity log, and the owners get an email."
           }
+        },
+        {
+          "name": "DAC7 yearly seller file (CSV, super)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Computes the TOTP code from the demo secret (RFC 6238, SHA-1, 30 s, 6 digits).",
+                  "// A code is accepted once, so after a recent admin sign-in this waits for the next one.",
+                  "const secret = pm.variables.get('adminTotpSecret');",
+                  "const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';",
+                  "let bits = '';",
+                  "for (const c of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');",
+                  "let keyHex = '';",
+                  "for (let i = 0; i + 8 <= bits.length; i += 8) keyHex += parseInt(bits.slice(i, i + 8), 2).toString(16).padStart(2, '0');",
+                  "function useCode() {",
+                  "  const step = Math.floor(Date.now() / 30000);",
+                  "  const counter = step.toString(16).padStart(16, '0');",
+                  "  const mac = CryptoJS.HmacSHA1(CryptoJS.enc.Hex.parse(counter), CryptoJS.enc.Hex.parse(keyHex)).toString();",
+                  "  const offset = parseInt(mac.slice(-1), 16);",
+                  "  const code = ((parseInt(mac.slice(offset * 2, offset * 2 + 8), 16) & 0x7fffffff) % 1000000).toString().padStart(6, '0');",
+                  "  pm.collectionVariables.set('totpCode', code);",
+                  "  pm.collectionVariables.set('totpStep', String(step));",
+                  "}",
+                  "const lastStep = Number(pm.collectionVariables.get('totpStep') || 0);",
+                  "const waitMs = (lastStep + 1) * 30000 - Date.now();",
+                  "if (waitMs > 0) {",
+                  "  console.log('Waiting ' + Math.ceil(waitMs / 1000) + ' s for a fresh TOTP code');",
+                  "  setTimeout(useCode, waitMs + 300);",
+                  "} else useCode();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) pm.test('content type text/csv', () => pm.expect(pm.response.headers.get('content-type')).to.include('text/csv'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-totp-code",
+                "value": "{{totpCode}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/exports/dac7?year=2025",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "exports",
+                "dac7"
+              ],
+              "query": [
+                {
+                  "key": "year",
+                  "value": "2025",
+                  "disabled": false,
+                  "description": "required"
+                },
+                {
+                  "key": "override",
+                  "value": "false",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "reason",
+                  "value": "Testing from Postman",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "⚠️ **The file contains bank account numbers and CVRs.** Store it only where the DAC7 filing is prepared; never e-mail it, never attach it to a ticket. Responses are `no-store` and not logged; every download is audited (`dac7.exported`: year, seller count, override; no CVRs, bank numbers or amounts).\n\nOne row per seller (merchant) with completed orders or refunds in the Copenhagen calendar year: identity (legal name, CVR as TIN and registration number, address, bank details, restaurants as `id:name`), gross, refunds, net, activities (completed orders) and fees (always 0: no commission) for the year and Q1–Q4, the split by `cod_cash`, `cod_terminal` and `online`, `missingFields` (identity gaps) and `excludedReason` (empty unless `dac7.exclusions` flags small sellers).\n\nThe header block prints the open ⚖️ choices (`dac7.consideration_basis`, `dac7.period_date`, `dac7.exclusions`), which are app settings (`PUT /admin/settings/{key}`). The current year is refused (422) unless `override=true` with a `reason` (10+ characters, audited); a future year is always refused. Danish spreadsheet format: `;`, decimal comma, UTF-8 BOM.\n\n**Permissions:** `admin.export.dac7`\n\nSuper admin only. The DAC7 working file for last year (contains bank details: **Send and Download**, keep it out of e-mail). The pre-request script puts a fresh authenticator code in `x-totp-code` (it may wait up to 30 s: a code is accepted once). The current year answers 422 unless you enable `override=true` and `reason`."
+          }
+        },
+        {
+          "name": "Outbox events by status (super)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/OutboxEvent\"}},\"nextBefore\":{\"type\":[\"integer\",\"null\"]}},\"required\":[\"items\",\"nextBefore\"],\"definitions\":{\"OutboxEvent\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"aggregate\":{\"type\":\"string\"},\"aggregateId\":{\"type\":\"string\"},\"eventType\":{\"type\":\"string\"},\"status\":{\"type\":\"string\",\"enum\":[\"pending\",\"published\",\"dead\"]},\"attempts\":{\"type\":\"integer\"},\"lastError\":{\"type\":[\"string\",\"null\"]},\"payload\":{\"type\":\"object\",\"additionalProperties\":{}},\"createdAt\":{\"type\":\"string\",\"format\":\"date-time\"},\"nextAttemptAt\":{\"type\":\"string\",\"format\":\"date-time\"},\"lastFailedAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"},\"publishedAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"},\"deadAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"}},\"required\":[\"id\",\"aggregate\",\"aggregateId\",\"eventType\",\"status\",\"attempts\",\"lastError\",\"payload\",\"createdAt\",\"nextAttemptAt\",\"lastFailedAt\",\"publishedAt\",\"deadAt\"]}}}));",
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items && b.items[0] && String(b.items[0].id)); if (v) pm.collectionVariables.set('outboxEventId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/outbox?",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "outbox"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "dead",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "before",
+                  "value": "1",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Domain events are published at least once, in order per aggregate. A failed publish waits (2^attempts s, at most 15 min, ± 20 %); after 10 attempts the event is `dead` and the later events of its aggregate wait behind it. `status=pending` shows the backlog.\n\n**Permissions:** `admin.outbox.replay`\n\nSuper admin only. Dead events (10 failed publishes) by default; `status=pending` shows the backlog (everything waits there while the worker is not running). Saves the first id as `outboxEventId`."
+          }
+        },
+        {
+          "name": "Replay a dead outbox event (super)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Testing from Postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/outbox/{{outboxEventId}}/replay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "outbox",
+                "{{outboxEventId}}",
+                "replay"
+              ]
+            },
+            "description": "Fix the cause first (the event's `lastError`). Consumers are idempotent by outbox id, so a replay is safe. Reason 10–500 characters; audited.\n\n**Permissions:** `admin.outbox.replay`\n\nPuts a dead event back in line (attempts 0), with a reason (audited). The demo has no dead events, so this answers 409 `OUTBOX_NOT_DEAD` (or 404 for an id that is gone)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('planned error 409|404 OUTBOX_NOT_DEAD|NOT_FOUND', () => {",
+                  "  pm.expect([409,404]).to.include(pm.response.code);",
+                  "  pm.expect([\"OUTBOX_NOT_DEAD\",\"NOT_FOUND\"]).to.include(pm.response.json().code);",
+                  "});"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Reviews for moderation",
@@ -14223,13 +14417,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T10:42:58.593Z",
+                  "value": "2026-12-07T11:36:42.826Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T10:42:58.593Z",
+                  "value": "2026-12-07T11:36:42.826Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -14467,7 +14661,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('planned error 409 APPLICATION_NOT_PENDING', () => {",
-                  "  pm.response.to.have.status(409);",
+                  "  pm.expect([409]).to.include(pm.response.code);",
                   "  pm.expect([\"APPLICATION_NOT_PENDING\"]).to.include(pm.response.json().code);",
                   "});"
                 ]

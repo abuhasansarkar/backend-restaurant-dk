@@ -350,7 +350,15 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
   feature_flags: { personal: {} },
   // Businesses and their menus (company data, not personal).
   merchants: {
-    personal: {},
+    // A sole trader's bank account identifies a person. F29: the DAC7 export decrypts it.
+    personal: {
+      bank_account_enc: {
+        onAccountDeletion: 'keep',
+        retention:
+          '⚖️ while the merchant has a contract, then as long as DAC7 records must be kept',
+        why: 'DAC7 (Directive 2021/514): reported to Skattestyrelsen in the yearly seller file (F29), a legal obligation (GDPR art. 6(1)(c)); AES-GCM encrypted, super admins only',
+      },
+    },
     notPersonal: [
       'legal_name',
       'address_street',

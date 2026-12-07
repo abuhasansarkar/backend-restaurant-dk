@@ -2,7 +2,7 @@ import type { Request, RequestHandler, Response } from 'express';
 import { IDEMPOTENCY_KEY_PATTERN } from '../config/checkout.js';
 import { hasPermission, type RestaurantTenantContext } from '../middlewares/tenant.js';
 import { auditContextFromRequest } from '../services/audit.service.js';
-import type { IdempotencyService } from '../services/idempotency.service.js';
+import type { CommittedRecord, IdempotencyService } from '../services/idempotency.service.js';
 import type { OrderService, StaffContext } from '../services/order.service.js';
 import type { PaymentService } from '../services/payment.service.js';
 import { sha256 } from '../utils/crypto.js';
@@ -53,6 +53,7 @@ export function createPaymentController({
     res: Response,
     route: string,
     run: () => Promise<{ status: number; body: unknown }>,
+    recover: (record: CommittedRecord) => Promise<{ status: number; body: unknown } | null>,
   ) {
     res.set('Cache-Control', 'private, no-store');
     const key = req.get('idempotency-key');
@@ -72,6 +73,8 @@ export function createPaymentController({
         requestHash: sha256(stableStringify(req.valid.body ?? {})),
       },
       run,
+      // F30 B: the action committed before a crash: rebuild its answer from the records.
+      { recover },
     );
     if (result.replayed) res.set('Idempotent-Replayed', 'true');
     res.status(result.status).json(result.body);
@@ -81,31 +84,57 @@ export function createPaymentController({
     merchantOrderDetailView(await orders.get(ctx.restaurantId, id));
 
   const markPaid: RequestHandler = (req, res) =>
-    idempotent(req, res, 'payment.markPaid', async () => {
-      const ctx = staffContext(req);
-      await payments.markPaid(
-        ctx,
-        orderId(req),
-        req.valid.body as MarkPaidBody,
-        auditContextFromRequest(req),
-      );
-      return { status: 200, body: await orderDetail(ctx, orderId(req)) };
-    });
+    idempotent(
+      req,
+      res,
+      'payment.markPaid',
+      async () => {
+        const ctx = staffContext(req);
+        await payments.markPaid(
+          ctx,
+          orderId(req),
+          req.valid.body as MarkPaidBody,
+          auditContextFromRequest(req),
+        );
+        return { status: 200, body: await orderDetail(ctx, orderId(req)) };
+      },
+      async () => ({ status: 200, body: await orderDetail(staffContext(req), orderId(req)) }),
+    );
 
   const refund: RequestHandler = (req, res) =>
-    idempotent(req, res, 'payment.refund', async () => {
-      const ctx = staffContext(req);
-      const r = await payments.refund(
-        ctx,
-        orderId(req),
-        req.valid.body as RefundBody,
-        auditContextFromRequest(req),
-      );
-      return {
-        status: 201,
-        body: { refund: refundView(r), order: await orderDetail(ctx, orderId(req)) },
-      };
-    });
+    idempotent(
+      req,
+      res,
+      'payment.refund',
+      async () => {
+        const ctx = staffContext(req);
+        const r = await payments.refund(
+          ctx,
+          orderId(req),
+          req.valid.body as RefundBody,
+          auditContextFromRequest(req),
+        );
+        return {
+          status: 201,
+          body: { refund: refundView(r), order: await orderDetail(ctx, orderId(req)) },
+        };
+      },
+      async (record) => {
+        const ctx = staffContext(req);
+        const r = await payments.refundRecordedSince(
+          ctx.restaurantId,
+          orderId(req),
+          ctx.userId,
+          record.createdAt,
+        );
+        return r
+          ? {
+              status: 201,
+              body: { refund: refundView(r), order: await orderDetail(ctx, orderId(req)) },
+            }
+          : null;
+      },
+    );
 
   const listShifts: RequestHandler = async (req, res) => {
     const ctx = staffContext(req);

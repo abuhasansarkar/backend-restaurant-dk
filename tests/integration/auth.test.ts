@@ -90,7 +90,7 @@ async function deliverEmails() {
     );
     await infra.deps.db
       .update(outbox)
-      .set({ publishedAt: new Date() })
+      .set({ status: 'published', publishedAt: new Date() }) // as the relay marks it (F30)
       .where(eq(outbox.id, row.id));
   }
 }

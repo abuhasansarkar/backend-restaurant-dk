@@ -64,6 +64,16 @@ export function createOrderController({
         requestHash: sha256(stableStringify(req.valid.body ?? {})),
       },
       async () => ({ status: 200, body: await run() }),
+      {
+        // F30 B: the action committed before a crash: answer with the order as it is now.
+        recover: async () => {
+          const { restaurantId, orderId } = params(req);
+          return {
+            status: 200,
+            body: merchantOrderDetailView(await orders.get(restaurantId, orderId)),
+          };
+        },
+      },
     );
     if (result.replayed) res.set('Idempotent-Replayed', 'true');
     res.status(result.status).json(result.body);

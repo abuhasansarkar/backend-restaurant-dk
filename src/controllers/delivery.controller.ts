@@ -69,6 +69,13 @@ export function createDeliveryController({
         requestHash: sha256(stableStringify(req.valid.body ?? {})),
       },
       async () => ({ status: 200, body: await exec() }),
+      {
+        // F30 B: the step committed before a crash: answer with the task as it is now.
+        recover: async () => ({
+          status: 200,
+          body: taskView(await delivery.getTask(driver(req), taskId(req))),
+        }),
+      },
     );
     if (result.replayed) res.set('Idempotent-Replayed', 'true');
     res.status(result.status).json(result.body);

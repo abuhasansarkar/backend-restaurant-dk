@@ -6,6 +6,11 @@ import {
   FIRST_ORDER_MAX_SETTING,
 } from './checkout.js';
 import { DELIVERY_SPEED_KMH, PICKUP_BROWSE_RADIUS_M } from './discovery.js';
+import {
+  DAC7_CONSIDERATION_SETTING,
+  DAC7_EXCLUSIONS_SETTING,
+  DAC7_PERIOD_SETTING,
+} from './dac7.js';
 import { ONLINE_ENABLED_SETTING } from './online-payments.js';
 import { ACK_ESCALATION_MINUTES, AUTO_EXPIRE_MINUTES } from './orders.js';
 
@@ -79,6 +84,29 @@ export const SETTINGS = {
     max: 1,
     unit: 'on/off',
     description: 'Online card and MobilePay payments at checkout (F25; needs a payment provider)',
+  },
+  // F29 ⚖️ open DAC7 choices, until legal review: each number names an option.
+  [DAC7_CONSIDERATION_SETTING]: {
+    default: 0,
+    min: 0,
+    max: 1,
+    unit: 'option',
+    description:
+      'DAC7 consideration: 0 = all methods (COD cash, COD terminal, online), 1 = online only',
+  },
+  [DAC7_PERIOD_SETTING]: {
+    default: 0,
+    min: 0,
+    max: 1,
+    unit: 'option',
+    description: 'DAC7 quarter of an order: 0 = completion time, 1 = placement time (Copenhagen)',
+  },
+  [DAC7_EXCLUSIONS_SETTING]: {
+    default: 0,
+    min: 0,
+    max: 1,
+    unit: 'option',
+    description: 'DAC7 exclusions: 0 = none, 1 = flag small sellers (< 30 orders and < EUR 2,000)',
   },
 } as const satisfies Record<string, SettingSpec>;
 

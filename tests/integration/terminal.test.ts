@@ -20,7 +20,11 @@ import {
   createMembershipService,
   type MembershipService,
 } from '../../src/services/membership.service.js';
-import { autoMatchRestaurant, runTerminalImport } from '../../src/services/terminal.service.js';
+import {
+  autoMatchRestaurant,
+  createTerminalService,
+  runTerminalImport,
+} from '../../src/services/terminal.service.js';
 import { createTokenService } from '../../src/services/token.service.js';
 import { createOrderFixtures, type Shop } from '../helpers/order-fixtures.js';
 import {
@@ -431,6 +435,41 @@ describe('POS · the manual queue', () => {
         )
       ).status,
     ).toBe(404);
+  });
+
+  it('F30: a manual match and its audit entry commit together', async () => {
+    const { s, terminalId } = await connectedShop();
+    // Ambiguous (two equal payments), so it waits in the manual queue.
+    const p1 = await paidPickup(s);
+    await paidPickup(s);
+    const t = terminalTx(terminalId);
+    expect((await webhook({ transactions: [t] })).body.matched).toBe(0);
+    const row = await txRow(t.id);
+
+    const service = createTerminalService({
+      db: infra.deps.db,
+      providers: infra.deps.pos,
+      encryptionKey: key,
+    });
+    // An actor id that is not a uuid makes the audit insert fail inside the transaction.
+    await expect(
+      service.match(
+        s.id,
+        row.id,
+        { orderId: p1.orderId },
+        { actorUserId: 'not-a-uuid', actorRole: 'manager' },
+      ),
+    ).rejects.toThrow();
+    expect(await matchOf(row.id)).toBeUndefined();
+
+    const ok = await service.match(
+      s.id,
+      row.id,
+      { orderId: p1.orderId },
+      { actorUserId: s.staff.manager.id, actorRole: 'manager' },
+    );
+    expect(ok.matchRow.paymentId).toBe(p1.paymentId);
+    expect(await matchOf(row.id)).toBeDefined();
   });
 
   it('refunds and declines', async () => {

@@ -840,6 +840,19 @@ export function createCheckoutService({
       return found;
     },
 
+    /**
+     * F30 B: the checkout an Idempotency-Key placed (scope = the caller), to rebuild the answer
+     * after a crash between the commit and storing the response.
+     */
+    async findByIdempotency(scope: string, key: string): Promise<CheckoutDetail | null> {
+      const [row] = await db
+        .select({ id: checkouts.id })
+        .from(checkouts)
+        .where(and(eq(checkouts.idempotencyScope, scope), eq(checkouts.idempotencyKey, key)))
+        .limit(1);
+      return row ? ((await detail(db, row.id)) ?? null) : null;
+    },
+
     /** Order history of a customer, newest checkout first. */
     async myOrders(userId: string, query: MyOrdersQuery) {
       const after = query.cursor

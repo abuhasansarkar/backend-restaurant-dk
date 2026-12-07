@@ -139,13 +139,17 @@ export async function terminalAmounts(db: DbOrTx, paymentIds: string[]) {
   return out;
 }
 
-/** Links a transaction to a payment (payment row locked; checks the open terminal amount). */
+/**
+ * Links a transaction to a payment (payment row locked; checks the open terminal amount).
+ * `inSameTx` runs in the link's transaction (F30 C: the manual match's audit entry).
+ */
 async function link(
   db: Db,
   t: TerminalTransaction,
   paymentId: string,
   matchType: MatchType,
   matchedBy: string | null,
+  inSameTx?: (tx: DbOrTx) => Promise<void>,
 ) {
   return db.transaction(async (tx) => {
     await tx
@@ -162,6 +166,7 @@ async function link(
       .onConflictDoNothing()
       .returning();
     if (!inserted.length) throw PosErrors.alreadyMatched();
+    await inSameTx?.(tx);
     return inserted[0]!;
   });
 }
@@ -731,14 +736,16 @@ export function createTerminalService({
           ),
         );
       if (!payment) throw Errors.notFound('Payment');
-      const m = await link(db, t, payment.id, 'manual', ctx.actorUserId ?? null);
-      await recordAudit(db, ctx, {
-        action: 'terminal.matched',
-        entity: 'terminal_transaction',
-        entityId: t.id,
-        restaurantId,
-        after: { paymentId: payment.id, amountOre: t.amountOre },
-      });
+      // F30 C: the match and its audit entry commit together (or neither does).
+      const m = await link(db, t, payment.id, 'manual', ctx.actorUserId ?? null, (tx) =>
+        recordAudit(tx, ctx, {
+          action: 'terminal.matched',
+          entity: 'terminal_transaction',
+          entityId: t.id,
+          restaurantId,
+          after: { paymentId: payment.id, amountOre: t.amountOre },
+        }),
+      );
       return { tx: t, match: (await matchesOf([t.id])).get(t.id) ?? null, matchRow: m };
     },
 

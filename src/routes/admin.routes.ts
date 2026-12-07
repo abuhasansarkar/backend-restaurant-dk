@@ -3,6 +3,8 @@ import type { createAdminMerchantsController } from '../controllers/admin-mercha
 import type { AdminOpsController } from '../controllers/admin-ops.controller.js';
 import * as av from '../validators/admin.validators.js';
 import type { createAuditController } from '../controllers/audit.controller.js';
+import type { Dac7Controller } from '../controllers/dac7.controller.js';
+import type { OutboxController } from '../controllers/outbox.controller.js';
 import type { MenuController } from '../controllers/menu.controller.js';
 import type { NotificationController } from '../controllers/notification.controller.js';
 import {
@@ -39,6 +41,8 @@ export function adminRoutes(c: {
   ops: AdminOpsController;
   reviews: ReviewController;
   onlinePayments: OnlinePaymentController;
+  dac7: Dac7Controller;
+  outbox: OutboxController;
 }): Router {
   const router = Router();
   const { ops } = c;
@@ -334,6 +338,24 @@ export function adminRoutes(c: {
     moderate,
     validate({ params: revV.reviewParams, body: revV.moderationBody }),
     c.reviews.hide,
+  );
+
+  // DAC7 (F29): the yearly seller file. Super only, plus a fresh TOTP code in x-totp-code.
+  router.get(
+    '/exports/dac7',
+    authorizeAdmin('admin.export.dac7'),
+    validate({ query: av.dac7ExportQuery }),
+    c.dac7.export,
+  );
+
+  // Outbox (F30 A): dead and waiting events; a replay needs a reason (audited).
+  const outboxPerm = authorizeAdmin('admin.outbox.replay');
+  router.get('/outbox', outboxPerm, validate({ query: av.outboxListQuery }), c.outbox.list);
+  router.post(
+    '/outbox/:id/replay',
+    outboxPerm,
+    validate({ params: av.outboxParams, body: av.adminReasonBody }),
+    c.outbox.replay,
   );
 
   return router;

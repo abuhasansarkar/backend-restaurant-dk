@@ -1,6 +1,10 @@
 import type { Request, RequestHandler } from 'express';
 import { IDEMPOTENCY_KEY_PATTERN } from '../config/checkout.js';
-import type { CheckoutActor, CheckoutService } from '../services/checkout.service.js';
+import type {
+  CheckoutActor,
+  CheckoutDetail,
+  CheckoutService,
+} from '../services/checkout.service.js';
 import { CheckoutErrors } from '../services/checkout.service.js';
 import type { IdempotencyService } from '../services/idempotency.service.js';
 import { COOKIES } from '../utils/cookies.js';
@@ -80,20 +84,28 @@ export function createCheckoutController({
     if (!actor) throw CheckoutErrors.phoneNotVerified();
     const body = req.valid.body as PlaceCheckoutBody;
     const scope = idempotencyScope(actor);
+    const respond = async (detail: CheckoutDetail) => {
+      const awaiting = detail.orders.some((o) => o.order.status === 'awaiting_payment');
+      // A PSP hiccup leaves `paymentSession` null: GET …/payment-status opens it later.
+      const session = awaiting && online ? await online.ensureSession(detail.checkout.id) : null;
+      return {
+        status: 201,
+        // Only checkouts with online orders have a payment page.
+        body: awaiting
+          ? { ...checkoutView(detail), paymentSession: paymentSessionView(session) }
+          : checkoutView(detail),
+      };
+    };
     const result = await idempotency.run(
       { scope, key, route: PLACE_ROUTE, requestHash: sha256(stableStringify(body)) },
-      async () => {
-        const detail = await checkouts.place(actor, body, { scope, key });
-        const awaiting = detail.orders.some((o) => o.order.status === 'awaiting_payment');
-        // A PSP hiccup leaves `paymentSession` null: GET …/payment-status opens it later.
-        const session = awaiting && online ? await online.ensureSession(detail.checkout.id) : null;
-        return {
-          status: 201,
-          // Only checkouts with online orders have a payment page.
-          body: awaiting
-            ? { ...checkoutView(detail), paymentSession: paymentSessionView(session) }
-            : checkoutView(detail),
-        };
+      async () => respond(await checkouts.place(actor, body, { scope, key })),
+      {
+        // F30 B: the checkout exists already (a crash after its commit): answer with it.
+        recover: async () => {
+          const detail = await checkouts.findByIdempotency(scope, key);
+          return detail ? respond(detail) : null;
+        },
+        recoverOn: (err) => err instanceof AppError && err.code === 'IDEMPOTENCY_IN_PROGRESS',
       },
     );
     res.set('Cache-Control', 'private, no-store');

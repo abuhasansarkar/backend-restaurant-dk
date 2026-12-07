@@ -31,6 +31,7 @@ import { AppError, Errors } from '../utils/errors.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
 import { loadOrderParts } from './order-read.js';
 import { businessDateOf, businessRange } from './report.service.js';
+import { outboxMetrics } from './outbox.service.js';
 
 /*
  * Admin back-office reads (F21): live metrics, one search box across orders, customers and
@@ -386,6 +387,8 @@ export function createAdminOpsService({ db }: { db: Db }) {
         failedDeliveriesToday: n(failed.rows[0]?.n),
         openComplaints: n(open.rows[0]?.complaints),
         pendingApplications: n(open.rows[0]?.applications),
+        // F30 A: the event pipeline (alerts: oldest pending > 60 s, any dead event).
+        outbox: await outboxMetrics(db, now),
       };
     },
 

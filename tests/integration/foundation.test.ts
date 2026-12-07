@@ -126,15 +126,18 @@ describe('outbox relay', () => {
     const publish = async (e: OutboxRow) => {
       seen.push(e.payload.n as number);
     };
-    expect(await relayOutboxBatch(db, publish)).toBe(3);
-    expect(await relayOutboxBatch(db, publish)).toBe(0);
+    expect((await relayOutboxBatch(db, publish)).published).toBe(3);
+    expect((await relayOutboxBatch(db, publish)).published).toBe(0);
     expect(seen).toEqual([1, 2, 3]);
 
     const rows = await db.select().from(outbox);
-    expect(rows.every((r) => r.publishedAt !== null && r.attempts === 1)).toBe(true);
+    expect(
+      rows.every((r) => r.status === 'published' && r.publishedAt !== null && r.attempts === 1),
+    ).toBe(true);
   });
 
-  it('stops at the first failure to preserve order, then retries', async () => {
+  // F30 A: a failure now waits for its backoff, and only its own aggregate waits behind it.
+  it('a failed event holds back its own aggregate, then retries after the backoff', async () => {
     const { db } = infra.deps;
     for (const n of [1, 2]) {
       await enqueueEvent(db, {
@@ -152,13 +155,17 @@ describe('outbox relay', () => {
       seen.push(e.payload.n as number);
     };
 
-    expect(await relayOutboxBatch(db, publish)).toBe(0);
+    expect((await relayOutboxBatch(db, publish)).published).toBe(0);
     const [first] = await db.select().from(outbox).orderBy(outbox.id);
     expect(first?.attempts).toBe(1);
     expect(first?.lastError).toContain('queue down');
 
     fail = false;
-    expect(await relayOutboxBatch(db, publish)).toBe(2);
+    // Still in its backoff (2 s ± 20 %), and event 2 waits behind it.
+    expect((await relayOutboxBatch(db, publish)).published).toBe(0);
+    const later = () => new Date(Date.now() + 60_000);
+    expect((await relayOutboxBatch(db, publish, { now: later })).published).toBe(1);
+    expect((await relayOutboxBatch(db, publish, { now: later })).published).toBe(1);
     expect(seen).toEqual([1, 2]);
   });
 
@@ -178,15 +185,15 @@ describe('outbox relay', () => {
       seen.push(e.payload.n as number);
     };
     const results = await Promise.all([
-      relayOutboxBatch(db, publish, 30),
-      relayOutboxBatch(db, publish, 30),
-      relayOutboxBatch(db, publish, 30),
+      relayOutboxBatch(db, publish, { limit: 30 }),
+      relayOutboxBatch(db, publish, { limit: 30 }),
+      relayOutboxBatch(db, publish, { limit: 30 }),
     ]);
     // Drain anything left
-    while ((await relayOutboxBatch(db, publish)) > 0) {
+    while ((await relayOutboxBatch(db, publish)).published > 0) {
       /* keep draining */
     }
-    expect(results.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(50);
+    expect(results.reduce((a, b) => a + b.published, 0)).toBeLessThanOrEqual(50);
     expect(seen).toHaveLength(50);
     expect(new Set(seen).size).toBe(50);
   });
