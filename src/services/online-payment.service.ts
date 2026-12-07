@@ -1,3 +1,4 @@
+import { releaseCouponUse } from './coupon.service.js';
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import type { Db } from '../config/db.js';
@@ -159,6 +160,8 @@ async function moveOrder(
     )
     .where(eq(restaurantOrders.id, order.id))
     .returning();
+  // F27 (D17): an unpaid online order gives its coupon use back.
+  if (to === 'payment_expired') await releaseCouponUse(tx, order.id, now);
   await tx.insert(orderStatusHistory).values({
     restaurantOrderId: order.id,
     fromStatus: order.status,

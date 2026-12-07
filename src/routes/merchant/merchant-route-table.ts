@@ -422,6 +422,56 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'zone.toggle',
   },
+  // --- Coupons (F27): restaurant-funded discount codes ---
+  {
+    id: 'coupon.list',
+    method: 'get',
+    path: '/restaurants/:restaurantId/coupons',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'coupon.create',
+    method: 'post',
+    path: '/restaurants/:restaurantId/coupons',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'coupon.get',
+    method: 'get',
+    path: '/restaurants/:restaurantId/coupons/:couponId',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'coupon.update',
+    method: 'patch',
+    path: '/restaurants/:restaurantId/coupons/:couponId',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'coupon.activate',
+    method: 'post',
+    path: '/restaurants/:restaurantId/coupons/:couponId/activate',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'coupon.deactivate',
+    method: 'post',
+    path: '/restaurants/:restaurantId/coupons/:couponId/deactivate',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'coupon.delete',
+    method: 'delete',
+    path: '/restaurants/:restaurantId/coupons/:couponId',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
   // --- Orders (F14) ---
   {
     id: 'order.list',

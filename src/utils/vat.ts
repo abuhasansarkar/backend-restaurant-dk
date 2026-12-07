@@ -27,3 +27,45 @@ export function vatBreakdown(lines: { grossOre: number; rateBp: number }[]): Vat
   }
   return [...byRate.values()].sort((a, b) => b.rateBp - a.rateBp);
 }
+
+/**
+ * F27: splits a discount across VAT-rate groups in proportion to each group's amount (largest
+ * remainder, integer maths only; ⚖️ accountant sign-off, D18):
+ * 1. each group gets floor(discount × amount ÷ total);
+ * 2. the øre left over go one each to the groups with the largest remainders;
+ * 3. equal remainders: the higher VAT rate first.
+ * The shares add up to the discount exactly and never exceed a group's amount.
+ */
+export function allocateDiscount(
+  discountOre: number,
+  groups: { rateBp: number; grossOre: number }[],
+): Map<number, number> {
+  const byRate = new Map<number, number>();
+  for (const g of groups) {
+    if (g.grossOre > 0) byRate.set(g.rateBp, (byRate.get(g.rateBp) ?? 0) + g.grossOre);
+  }
+  const total = [...byRate.values()].reduce((s, v) => s + v, 0);
+  if (!Number.isSafeInteger(discountOre) || discountOre < 0 || discountOre > total) {
+    throw new RangeError(`discount ${discountOre} outside 0..${total}`);
+  }
+  const out = new Map<number, number>();
+  if (discountOre === 0) return out;
+  const parts = [...byRate.entries()].map(([rateBp, gross]) => {
+    // BigInt keeps discount × gross exact for any amounts.
+    const product = BigInt(discountOre) * BigInt(gross);
+    return {
+      rateBp,
+      share: Number(product / BigInt(total)),
+      remainder: Number(product % BigInt(total)),
+    };
+  });
+  let rest = discountOre - parts.reduce((s, p) => s + p.share, 0);
+  const order = [...parts].sort((a, b) => b.remainder - a.remainder || b.rateBp - a.rateBp);
+  for (const p of order) {
+    if (rest === 0) break;
+    p.share += 1;
+    rest -= 1;
+  }
+  for (const p of parts) if (p.share > 0) out.set(p.rateBp, p.share);
+  return out;
+}

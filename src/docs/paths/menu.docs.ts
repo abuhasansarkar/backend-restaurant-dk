@@ -145,12 +145,46 @@ const PublicMenuSchema = registry.register(
                 options: z.array(OptionSchema.omit({ isAvailable: true, sort: true })),
               }),
             ),
+            fromPriceOre: z.number().int().optional().openapi({
+              description:
+                'Only on filtered menus (F26): lowest variant price, or the base price without variants. Modifier prices never count.',
+            }),
           }),
         ),
       }),
     ),
+    notice: z.object({ da: z.string(), en: z.string() }).optional().openapi({
+      description:
+        'Only when `dietary` or `excludeAllergens` is used: the filters rely on the restaurant’s own declarations and are not a medical guarantee.',
+    }),
   }),
 );
+
+/** F26 query, with descriptions (the validator is `publicMenuQuery`). */
+const csv = (desc: string, example: string) =>
+  z.string().optional().openapi({ description: desc, example });
+const PublicMenuQueryDoc = z.object({
+  q: z.string().min(2).max(60).optional().openapi({
+    description:
+      'Text in the item name or description (Danish or English), case-insensitive; æ, ø and å match their capitals ("aa" is not "å").',
+    example: 'pizza',
+  }),
+  dietary: csv(
+    `Comma-separated, **all** must apply (AND): ${DIETARY_LABELS.join(', ')}.`,
+    'vegetarian',
+  ),
+  excludeAllergens: csv(
+    `Comma-separated EU allergen codes (${ALLERGEN_CODES.join(', ')}). An item is left out when it \`contains\` **or** \`may_contain\` any of them. Unknown codes → 400. Based on the restaurant’s own declarations: not a medical guarantee.`,
+    'gluten,milk',
+  ),
+  minPriceOre: z.number().int().min(0).optional().openapi({
+    description:
+      'Lowest `fromPriceOre` (øre incl. VAT; lowest variant or base price, no modifiers).',
+  }),
+  maxPriceOre: z.number().int().min(0).optional().openapi({
+    description: 'Highest `fromPriceOre`; must not be below `minPriceOre`.',
+  }),
+});
 
 const ImportSummarySchema = registry.register(
   'MenuImportResult',
@@ -404,9 +438,16 @@ registry.registerPath({
   path: '/api/v1/restaurants/{slug}/menu',
   tags: ['Public'],
   summary: 'Public menu: available items with declared allergens, current time windows only',
-  description: 'Cache-Control: public, max-age=15. Live and paused restaurants only.',
-  request: { params: z.object({ slug: z.string() }) },
-  responses: { 200: { description: 'Menu', ...json(PublicMenuSchema) }, ...notFound },
+  description: [
+    'Cache-Control: public, max-age=15. Live and paused restaurants only.',
+    'F26 filters (all optional, combined with AND) only narrow the public menu: unavailable, sold-out, undeclared or out-of-window items never appear. Categories without matching items are left out; matching items get `fromPriceOre`. Without filters the response is unchanged. Unknown query parameters → 400.',
+  ].join('\n\n'),
+  request: { params: z.object({ slug: z.string() }), query: PublicMenuQueryDoc },
+  responses: {
+    200: { description: 'Menu', ...json(PublicMenuSchema) },
+    400: problemResponse('VALIDATION_FAILED'),
+    ...notFound,
+  },
 });
 
 registry.registerPath({

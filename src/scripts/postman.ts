@@ -168,6 +168,11 @@ function saveIds(method: string, path: string): string[] {
     );
   }
   if (is('POST', '/delivery-zones')) lines.push(...set('zoneId', 'b.id'));
+  // F27: the coupon created in "7c", and its version for the next change.
+  if (is('POST', '/coupons')) lines.push(...set('couponId', 'b.id'));
+  if (/\/coupons(\/\{couponId\}(\/(activate|deactivate))?)?$/.test(path) && method !== 'GET') {
+    lines.push(...set('couponVersion', 'b.version && String(b.version)'));
+  }
   if (path.startsWith('/api/v1/cart') && !path.endsWith('/slots')) {
     // The newest line and its restaurant, for the line and group requests.
     lines.push(
@@ -312,6 +317,7 @@ function saveIds(method: string, path: string): string[] {
 const R = '/api/v1/merchant/restaurants/{restaurantId}';
 const M = `${R}/menu`;
 const Z = `${R}/delivery-zones`;
+const C = `${R}/coupons`;
 
 /** Around Demo Pizzeria (Vesterbro): a closed ring, GeoJSON [lng, lat]. */
 const FREDERIKSBERG = {
@@ -584,8 +590,11 @@ const BODIES: Record<string, unknown> = {
     password: '{{password}}',
   },
   'POST /api/v1/admin/orders/{orderId}/cancel': { reason: 'Customer complaint (Postman demo)' },
+  // F27: with Demo Pizzeria's welcome coupon (10 %, from 100 kr.).
   'POST /api/v1/checkouts/quote': {
-    groups: [{ restaurantId: '{{cartRestaurantId}}', fulfilment: 'delivery' }],
+    groups: [
+      { restaurantId: '{{cartRestaurantId}}', fulfilment: 'delivery', couponCode: '{{couponCode}}' },
+    ],
   },
   // expectedTotalOre comes from the quote: a different server total answers 409 PRICE_CHANGED.
   'POST /api/v1/checkouts': rawJson(
@@ -597,6 +606,7 @@ const BODIES: Record<string, unknown> = {
             fulfilment: 'delivery',
             paymentMethod: 'pay_on_delivery',
             note: 'Ring venligst på',
+            couponCode: '{{couponCode}}',
             expectedTotalOre: '__TOTAL__',
           },
         ],
@@ -615,6 +625,23 @@ const BODIES: Record<string, unknown> = {
     priority: 2,
   },
   [`POST ${Z}/test-point`]: { lat: 55.6795, lng: 12.5335 },
+  // F27: a second code next to the seeded VELKOMMEN10; deleted at the end of "7c".
+  [`POST ${C}`]: {
+    code: 'postman-5',
+    type: 'fixed',
+    amountOre: 500,
+    minSubtotalOre: 5000,
+    usageLimit: 100,
+    perCustomerLimit: 1,
+    fulfilment: 'any',
+    validUntil: '2030-01-01T00:00:00+01:00',
+  },
+  [`PATCH ${C}/{couponId}`]: rawJson(
+    JSON.stringify({ version: '__V__', amountOre: 1000 }, null, 2).replace(
+      '"__V__"',
+      '{{couponVersion}}',
+    ),
+  ),
   [`PATCH ${Z}/{zoneId}`]: { deliveryFeeOre: 3500, name: 'Frederiksberg (kampagne)' },
   'POST /api/v1/admin/restaurants/{id}/menu/import': MENU_CSV,
   'POST /api/v1/admin/sold-terminals/import': [
@@ -951,6 +978,7 @@ function folderOf(path: string, op: Operation): string {
   if (tag === 'Checkout') return '2d · Checkout (customer)';
   if (tag === 'Auth' || tag === 'Me') return '1 · Auth';
   if (tag === 'Admin') return '8 · Admin (sign in as admin)';
+  if (path.includes('/coupons')) return '7c · Merchant · Coupons';
   if (path.includes('/menu')) return '7 · Merchant · Menu';
   if (path.includes('/delivery-zones')) return '7b · Merchant · Delivery zones';
   if (path.includes('/orders')) return '4b · Merchant · Orders';
@@ -1195,6 +1223,16 @@ const ZONE_ORDER = [
   `POST ${Z}/{zoneId}/activate`,
   `DELETE ${Z}/{zoneId}`,
 ];
+/** Coupons: list, create, read, edit, switch off and on, then delete the one created here. */
+const COUPON_ORDER = [
+  `GET ${C}`,
+  `POST ${C}`,
+  `GET ${C}/{couponId}`,
+  `PATCH ${C}/{couponId}`,
+  `POST ${C}/{couponId}/deactivate`,
+  `POST ${C}/{couponId}/activate`,
+  `DELETE ${C}/{couponId}`,
+];
 /** Cart: fill, edit, choose address and mode, slots, merge; removals last. */
 const CART_ORDER = [
   'GET /api/v1/cart',
@@ -1283,6 +1321,8 @@ const rank = (key: string) => {
   if (menu >= 0) return menu;
   const zone = ZONE_ORDER.indexOf(key);
   if (zone >= 0) return zone;
+  const coupon = COUPON_ORDER.indexOf(key);
+  if (coupon >= 0) return coupon;
   const cart = CART_ORDER.indexOf(key);
   if (cart >= 0) return cart;
   const checkout = CHECKOUT_ORDER.indexOf(key);
@@ -1408,6 +1448,14 @@ for (const [folder, list] of entries) {
         },
       },
     };
+    // F27: the quote shows the welcome coupon's discount (placing uses the same code).
+    const quoteItem = sorted.find((e) => e.key === 'POST /api/v1/checkouts/quote')!.item as {
+      event?: { listen: string; script: { exec: string[] } }[];
+    };
+    quoteItem.event?.find((e) => e.listen === 'test')?.script.exec.push(
+      'const g0 = pm.response.json().groups[0];',
+      "pm.test('welcome coupon applies', () => { pm.expect(g0.coupon.code).to.eql('VELKOMMEN10'); pm.expect(g0.discountOre).to.be.above(0); pm.expect(g0.totalOre).to.eql(g0.itemsSubtotalOre + g0.deliveryFeeOre - g0.discountOre); });",
+    );
     const items = pick(() => true);
     const at = items.indexOf(placeItem) + 1;
     const cancel = sorted.find((e) => e.key === 'POST /api/v1/orders/{orderId}/cancel')!.item;
@@ -1809,12 +1857,96 @@ for (const [folder, list] of entries) {
       actAsSupport,
       ...items.slice(at),
     ]);
+  } else if (folder === '2 · Public') {
+    folders.set(folder, [...pick(() => true), ...f26Examples(sorted)]);
   } else {
     folders.set(
       folder,
       pick(() => true),
     );
   }
+}
+
+// ---------- F26: filter and sort examples (demo data) ----------
+
+/** A copy of a generated request with the given query (each example checks its own result). */
+function variantOf(
+  sorted: { key: string; item: Item }[],
+  key: string,
+  name: string,
+  query: Record<string, string>,
+  tests: string[],
+): Item {
+  const base = sorted.find((e) => e.key === key);
+  if (!base) throw new Error(`No request for ${key}`);
+  const item = JSON.parse(JSON.stringify(base.item)) as Item & {
+    request: { url: { raw: string; query?: { key: string; value: string; disabled?: boolean }[] } };
+  };
+  const url = item.request.url;
+  const keep = (url.query ?? []).filter((q) => !q.disabled && !(q.key in query));
+  url.query = [
+    ...keep,
+    ...Object.entries(query).map(([k, value]) => ({ key: k, value, description: 'F26' })),
+  ];
+  url.raw = `${url.raw.split('?')[0]}?${url.query.map((q) => `${q.key}=${q.value}`).join('&')}`;
+  return {
+    ...item,
+    name,
+    event: [{ listen: 'test', script: { type: 'text/javascript', exec: tests } }],
+  } as Item;
+}
+
+function f26Examples(sorted: { key: string; item: Item }[]): Item[] {
+  const menu = 'GET /api/v1/restaurants/{slug}/menu';
+  const items = 'const items = pm.response.json().categories.flatMap((c) => c.items);';
+  return [
+    variantOf(
+      sorted,
+      menu,
+      'Menu without gluten or milk (contains or may contain)',
+      { excludeAllergens: 'gluten,milk' },
+      [
+        items,
+        "pm.test('some items left', () => pm.expect(items.length).to.be.above(0));",
+        "pm.test('none has gluten or milk', () => pm.expect(items.flatMap((i) => i.allergens.map((a) => a.code))).to.not.include.members(['gluten']).and.not.include.members(['milk']));",
+        "pm.test('the allergen notice is shown', () => pm.expect(pm.response.json().notice.da).to.be.a('string'));",
+      ],
+    ),
+    variantOf(
+      sorted,
+      menu,
+      'Vegetarian menu up to 80 kr. (from-price: cheapest variant)',
+      { dietary: 'vegetarian', maxPriceOre: '8000' },
+      [
+        items,
+        "pm.test('vegetarian and at most 80 kr.', () => { pm.expect(items.length).to.be.above(0); items.forEach((i) => { pm.expect(i.dietaryFlags).to.include('vegetarian'); pm.expect(i.fromPriceOre).to.be.at.most(8000); }); });",
+      ],
+    ),
+    variantOf(sorted, menu, 'Menu text search (case-insensitive, da/en)', { q: 'VAND' }, [
+      items,
+      "pm.test('finds Danskvand', () => pm.expect(items.map((i) => i.nameDa)).to.include('Danskvand 0,5 l'));",
+    ]),
+    variantOf(
+      sorted,
+      'GET /api/v1/search',
+      'Search dishes by price (cheapest first, up to 100 kr.)',
+      { sort: 'price_asc', maxPriceOre: '10000' },
+      [
+        'const dishes = pm.response.json().items.flatMap((r) => r.dishes);',
+        "pm.test('dishes within the range, cheapest first', () => { pm.expect(dishes.length).to.be.above(0); dishes.forEach((d) => pm.expect(d.fromPriceOre).to.be.at.most(10000)); });",
+      ],
+    ),
+    variantOf(
+      sorted,
+      'GET /api/v1/restaurants',
+      'Restaurants rated 4 or more, best rated first',
+      { minRating: '4', sort: 'rating' },
+      [
+        'const list = pm.response.json().items;',
+        "pm.test('only shown ratings of 4 or more', () => { pm.expect(list.length).to.be.above(0); list.forEach((r) => pm.expect(r.rating.average).to.be.at.least(4)); });",
+      ],
+    ),
+  ];
 }
 
 const variables: Record<string, string> = {
@@ -1848,6 +1980,9 @@ const variables: Record<string, string> = {
   providerId: '',
   savedAddressId: '',
   zoneId: '',
+  couponId: '',
+  couponVersion: '1',
+  couponCode: DEMO.couponCode,
   cartItemId: '',
   cartOptionIds: '[]',
   cartLineId: '',

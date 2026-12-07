@@ -68,6 +68,8 @@ export const searchView = (r: SearchResult, url: PublicUrl) => ({
       nameDa: d.nameDa,
       nameEn: d.nameEn,
       basePriceOre: d.basePriceOre,
+      /** F26: lowest variant price, or the base price (no modifiers). */
+      fromPriceOre: d.fromPriceOre,
     })),
   })),
   total: r.total,

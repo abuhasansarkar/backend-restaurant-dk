@@ -21,3 +21,4 @@ export * from './privacy.js';
 export * from './reviews.js';
 export * from './pos.js';
 export * from './online-payments.js';
+export * from './coupons.js';

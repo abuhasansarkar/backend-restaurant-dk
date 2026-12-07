@@ -327,6 +327,17 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
   pos_credentials: { personal: {}, notPersonal: [] },
   // Online payments (F25): PSP ids and amounts only; card data never reaches us (hosted pages).
   payment_accounts: { personal: {} },
+  // F27: discount codes are restaurant data; a use is tied to a hashed phone, never the number.
+  coupons: { personal: {}, notPersonal: ['code'] },
+  coupon_redemptions: {
+    personal: {
+      customer_key: {
+        onAccountDeletion: 'keep',
+        retention: BOOKKEEPING,
+        why: 'a one-way hash of the phone, needed to enforce per-customer coupon limits; part of the order’s price records',
+      },
+    },
+  },
   payment_sessions: { personal: {} },
   webhook_events: { personal: {} },
   favorites: { personal: {} },

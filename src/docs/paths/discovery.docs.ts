@@ -76,6 +76,10 @@ const SearchSchema = registry.register(
             nameDa: z.string(),
             nameEn: z.string().nullable(),
             basePriceOre: z.number().int(),
+            fromPriceOre: z.number().int().openapi({
+              description:
+                'Lowest variant price, or the base price without variants (no modifiers)',
+            }),
           }),
         ),
       }),
@@ -94,7 +98,10 @@ const errors = {
 const ranking =
   'Ranking (published per the EU P2B Regulation): restaurants taking orders now come first, closed ' +
   'ones after (soonest opening first). Within each group: `recommended` = ETA, then distance; ' +
-  '`distance`; `eta`; `delivery_fee` = fee, then ETA. Ties: name. No paid placement. ' +
+  '`distance`; `eta`; `delivery_fee` = fee, then ETA; `rating` = average rating (12 months, shown from ' +
+  '5 reviews), then number of reviews, then ETA and distance; restaurants without a shown rating come last. ' +
+  'Ties: name, then id. `minRating` keeps only restaurants with a shown rating of at least that value. ' +
+  'No paid placement. ' +
   `Delivery ETA = current prep time + zone extra minutes + distance at ${DELIVERY_SPEED_KMH} km/h, ` +
   'rounded up to 5 minutes, shown as a 10-minute range; pickup ETA = prep time.';
 
@@ -122,7 +129,11 @@ registry.registerPath({
   description:
     'Among restaurants available for the mode at the point: name, cuisine or dish names (da/en) ' +
     'that contain the query or are similar (trigram word similarity ≥ 0.45, so "pizzaria" finds ' +
-    '"Pizzeria"). Up to 20 restaurants, open first, then by relevance; up to 3 matching dishes each.',
+    '"Pizzeria"). Up to 20 restaurants, open first, then by relevance; up to 3 matching dishes each.\n\n' +
+    'F26: `minPriceOre`/`maxPriceOre` filter dishes by `fromPriceOre` (lowest variant or base price, no ' +
+    'modifiers); with a range, a restaurant appears only with a matching dish in it. `sort=price_asc|price_desc` ' +
+    'shows each restaurant’s cheapest (dearest) matching dishes and orders restaurants by that price, open ' +
+    'ones first; restaurants matched without a dish come last. Ties: relevance, name, id. Default `relevance`.',
   request: { query: searchQuery },
   responses: { 200: { description: 'Results', ...json(SearchSchema) }, ...errors },
 });

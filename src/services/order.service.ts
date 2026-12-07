@@ -1,3 +1,5 @@
+import { COUPON_RELEASE_STATUSES } from '../config/coupons.js';
+import { releaseCouponUse } from './coupon.service.js';
 import { getSetting, loadSettings } from './settings.service.js';
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
@@ -163,6 +165,10 @@ export async function transition(
       .from(restaurantOrders)
       .where(eq(restaurantOrders.id, order.id));
     throw OrderErrors.stateConflict(current ?? { status: order.status, version: order.version });
+  }
+  // F27 (D17): an order that ends without being fulfilled gives its coupon use back.
+  if ((COUPON_RELEASE_STATUSES as readonly string[]).includes(final)) {
+    await releaseCouponUse(tx, order.id, opts.now);
   }
 
   await tx.insert(orderStatusHistory).values([

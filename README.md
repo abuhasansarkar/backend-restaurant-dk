@@ -145,6 +145,18 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
 - `GET /api/v1/restaurants/:slug?lat=&lng=` adds delivery/pickup `eligibility` for that address.
 - Computed per request, not cached; 60 requests/min per IP; positions and search terms are never logged.
 
+## Menu filters, price & rating (F26)
+
+- `GET /api/v1/restaurants/:slug/menu` takes optional filters, combined with AND:
+  - `q`: text in the name or description, Danish or English, any case (æ/ø/å included);
+  - `dietary=vegetarian,vegan`: every listed label must apply;
+  - `excludeAllergens=gluten,milk`: drops items that contain **or may contain** them;
+  - `minPriceOre` / `maxPriceOre`.
+- Filters only narrow the public menu. Hidden items (undeclared, unavailable, sold out, outside their time window) never appear. Empty categories are dropped, and matching items get `fromPriceOre` (the cheapest variant, or the base price; modifiers never count). Allergen and dietary filters add a `notice`: the data is the restaurant's own declaration, not a medical guarantee. Without filters the response is exactly as before. Unknown parameters → 400.
+- Filtering runs in memory on the cached menu, so no cache entry ever depends on a filter.
+- `GET /api/v1/search` adds `minPriceOre` / `maxPriceOre` and `sort=relevance|price_asc|price_desc`. Dishes carry `fromPriceOre`. With a price range, a restaurant needs a matching dish in it.
+- `GET /api/v1/restaurants` adds `minRating=1..5` (only shown ratings: ≥ 5 reviews in 12 months) and `sort=rating` (average, then review count, then ETA and distance; open restaurants still come first).
+
 ## Cart (F12)
 
 - `GET /api/v1/cart`, `POST /cart/items`, `PATCH|DELETE /cart/items/:lineId`, `DELETE /cart/restaurants/:restaurantId`, `PUT /cart/restaurants/:restaurantId/prefs` (delivery/pickup, ASAP or a 15-minute slot, note), `GET /cart/restaurants/:restaurantId/slots`, `PUT /cart/address`, `POST /cart/merge`.
@@ -370,3 +382,4 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F23 Reviews & favourites                    | ✅ done |
 | F24 POS integration                         | ✅ done |
 | F25 Online payments                         | ✅ done |
+| F26 Menu filters, price & rating            | ✅ done |

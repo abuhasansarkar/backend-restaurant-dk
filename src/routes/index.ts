@@ -7,6 +7,9 @@ import { createAuthController } from '../controllers/auth.controller.js';
 import { createMediaController } from '../controllers/media.controller.js';
 import { createMenuController } from '../controllers/menu.controller.js';
 import { createZoneController } from '../controllers/zone.controller.js';
+import { createCouponController } from '../controllers/coupon.controller.js';
+import { createCouponService } from '../services/coupon.service.js';
+import * as couponV from '../validators/coupon.validators.js';
 import { createCartController } from '../controllers/cart.controller.js';
 import { createDiscoveryController } from '../controllers/discovery.controller.js';
 import { createMerchantController } from '../controllers/merchant.controller.js';
@@ -218,6 +221,9 @@ export function apiRoutes(deps: AppDeps): Router {
     publicUrl,
   });
   const zoneController = createZoneController({ zones: createZoneService({ db: deps.db }) });
+  const couponController = createCouponController({
+    coupons: createCouponService({ db: deps.db }),
+  });
   const addressService = createAddressService({
     db: deps.db,
     redis: deps.redis,
@@ -479,6 +485,19 @@ export function apiRoutes(deps: AppDeps): Router {
       'zone.delete': [validate({ params: zv.zoneParams }), zoneController.remove],
       'zone.activate': [validate({ params: zv.zoneParams }), zoneController.activate],
       'zone.deactivate': [validate({ params: zv.zoneParams }), zoneController.deactivate],
+      'coupon.list': couponController.list,
+      'coupon.create': [validate({ body: couponV.createCouponBody }), couponController.create],
+      'coupon.get': [validate({ params: couponV.couponParams }), couponController.get],
+      'coupon.update': [
+        validate({ params: couponV.couponParams, body: couponV.updateCouponBody }),
+        couponController.update,
+      ],
+      'coupon.activate': [validate({ params: couponV.couponParams }), couponController.activate],
+      'coupon.deactivate': [
+        validate({ params: couponV.couponParams }),
+        couponController.deactivate,
+      ],
+      'coupon.delete': [validate({ params: couponV.couponParams }), couponController.remove],
       'order.list': [
         validate({ params: ov.restaurantOrdersParams, query: ov.merchantOrdersQuery }),
         orderController.list,

@@ -1,3 +1,4 @@
+import type { CouponSnapshot } from '../config/coupons.js';
 import { notInArray, sql } from 'drizzle-orm';
 import {
   boolean,
@@ -173,6 +174,8 @@ export const restaurantOrders = pgTable(
     deliveryFeeOre: integer('delivery_fee_ore').notNull().default(0),
     serviceFeeOre: integer('service_fee_ore').notNull().default(0),
     discountOre: integer('discount_ore').notNull().default(0),
+    /** F27: the coupon as it was when the order was placed (null: no coupon). */
+    couponSnapshot: jsonb('coupon_snapshot').$type<CouponSnapshot>(),
     marketplaceCommissionOre: integer('marketplace_commission_ore').notNull().default(0),
     totalOre: integer('total_ore').notNull(),
     vatBreakdown: jsonb('vat_breakdown').$type<VatLine[]>().notNull(),

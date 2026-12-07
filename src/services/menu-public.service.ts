@@ -16,6 +16,7 @@ import {
 import { restaurants } from '../models/merchants.js';
 import { imageOf, type PublicUrl } from '../views/media.view.js';
 import { attachedMedia } from './media.service.js';
+import { filterMenu, hasMenuFilters, type MenuFilters } from './menu-filter.js';
 import { menuVersion, windowOpen } from './menu.service.js';
 
 export interface PublicMenuItem {
@@ -237,8 +238,9 @@ export function createPublicMenuService({
     /**
      * GET /restaurants/:slug/menu: live/paused restaurants only. Out-of-window categories and
      * sold-out items are filtered at request time (Europe/Copenhagen), on top of the cache.
+     * F26 filters run last, per request, so the cached menu never depends on them.
      */
-    async getBySlug(slug: string, at = new Date()) {
+    async getBySlug(slug: string, at = new Date(), filters: MenuFilters = {}) {
       const [restaurant] = await db
         .select({ id: restaurants.id, slug: restaurants.slug })
         .from(restaurants)
@@ -262,7 +264,15 @@ export function createPublicMenuService({
             .map(({ soldOutUntil: _soldOut, ...item }) => item as PublicMenuItem),
         }))
         .filter((c) => c.items.length > 0);
-      return { restaurantId: restaurant.id, slug: restaurant.slug, categories };
+      if (!hasMenuFilters(filters)) {
+        return { restaurantId: restaurant.id, slug: restaurant.slug, categories, filtered: false };
+      }
+      return {
+        restaurantId: restaurant.id,
+        slug: restaurant.slug,
+        categories: filterMenu(categories, filters),
+        filtered: true,
+      };
     },
   };
 }

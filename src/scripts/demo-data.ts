@@ -5,6 +5,8 @@ export const DEMO = {
   domain: 'demo.test',
   merchantCvr: '12345674',
   applyCvr: '20000007',
+  /** F27: Demo Pizzeria's welcome coupon (10 %, from 100 kr., at most 50 kr.). */
+  couponCode: 'VELKOMMEN10',
   /** Verified on the demo customer, so the Postman checkout works without an SMS. */
   customerPhone: '+4520202020',
 } as const;

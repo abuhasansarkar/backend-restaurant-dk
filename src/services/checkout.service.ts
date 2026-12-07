@@ -35,13 +35,20 @@ import type { DbOrTx } from '../repositories/users.repository.js';
 import { sha256 } from '../utils/crypto.js';
 import { AppError, Errors, getPgCodeAndConstraint, getPgErrorCode } from '../utils/errors.js';
 import { formatOrderNumber, orderPrefix } from '../utils/order-number.js';
-import { vatBreakdown } from '../utils/vat.js';
+import { allocateDiscount, vatBreakdown } from '../utils/vat.js';
 import type {
   CheckoutQuoteBody,
   MyOrdersQuery,
   PlaceCheckoutBody,
 } from '../validators/checkout.validators.js';
 import { CartErrors, maxRestaurantsPerCheckout } from './cart.service.js';
+import {
+  checkCoupon,
+  couponSnapshot,
+  redeemCoupon,
+  type CouponCustomer,
+} from './coupon.service.js';
+import type { Coupon } from '../models/coupons.js';
 import { IdempotencyErrors } from './idempotency.service.js';
 import { loadOrderParts, orderEventPayload, type OrderWithParts } from './order-read.js';
 import { OnlinePaymentErrors, onlineRestaurants } from './online-payment.service.js';
@@ -120,12 +127,25 @@ export const CheckoutErrors = {
 
 const COD_METHODS = COD_PAYMENT_METHODS;
 
-/** VAT included in a group: each line at its item's rate, the delivery fee at the standard rate. */
-export function groupVat(g: Pick<PricedGroup, 'lines' | 'deliveryFeeOre'>): VatLine[] {
+/**
+ * VAT included in a group: each line at its item's rate, the delivery fee at the standard rate.
+ * F27: a discount reduces the food lines, split across their VAT rates (`allocateDiscount`); each
+ * rate's share is a negative line, so the VAT of the discount is taken off that rate.
+ */
+export function groupVat(
+  g: Pick<PricedGroup, 'lines' | 'deliveryFeeOre'>,
+  discountOre = 0,
+): VatLine[] {
+  const food = g.lines
+    .filter((l) => l.available && l.item)
+    .map((l) => ({ grossOre: l.lineTotalOre, rateBp: l.item!.vatRateBp }));
+  const shares = [...allocateDiscount(discountOre, food)].map(([rateBp, share]) => ({
+    grossOre: -share,
+    rateBp,
+  }));
   return vatBreakdown([
-    ...g.lines
-      .filter((l) => l.available && l.item)
-      .map((l) => ({ grossOre: l.lineTotalOre, rateBp: l.item!.vatRateBp })),
+    ...food,
+    ...shares,
     { grossOre: g.deliveryFeeOre, rateBp: DELIVERY_FEE_VAT_BP },
   ]);
 }
@@ -139,6 +159,12 @@ export interface QuotedGroup {
   issues: CheckoutIssue[];
   vat: VatLine[];
   orderable: boolean;
+  /** F27: the applied coupon (locked when placing), or why the code was refused. */
+  coupon: { coupon: Coupon; discountOre: number } | null;
+  couponError: AppError | null;
+  discountOre: number;
+  /** What the customer pays for this group: priced total minus the discount. */
+  totalOre: number;
 }
 
 export interface CheckoutQuote {
@@ -258,13 +284,17 @@ export function createCheckoutService({
     };
   }
 
-  /** Re-prices the requested groups of the cart (no writes). */
+  /**
+   * Re-prices the requested groups of the cart and checks their coupons (no writes). With `lock`
+   * (placing) the coupon rows stay locked until the transaction ends.
+   */
   async function prepare(
     tx: DbOrTx,
     actor: CheckoutActor,
     body: CheckoutQuoteBody | PlaceCheckoutBody,
     now: Date,
     lock: boolean,
+    customer: CouponCustomer,
   ) {
     const cart = await findCart(tx, actor, now, lock);
     if (!cart) throw CheckoutErrors.cartEmpty();
@@ -296,15 +326,40 @@ export function createCheckoutService({
       point,
       at: now,
     });
+    // Coupons in restaurant-id order, so concurrent checkouts lock coupon rows in the same order.
+    const coupons = new Map<string, Awaited<ReturnType<typeof checkCoupon>>>();
+    for (const g of [...body.groups].sort((a, b) => (a.restaurantId < b.restaurantId ? -1 : 1))) {
+      const priced = quote.groups.find((p) => p.restaurantId === g.restaurantId);
+      if (!g.couponCode || !priced) continue;
+      coupons.set(
+        g.restaurantId,
+        await checkCoupon(tx, {
+          restaurantId: g.restaurantId,
+          code: g.couponCode,
+          fulfilment: g.fulfilment,
+          foodSubtotalOre: priced.subtotalOre,
+          now,
+          customer,
+          lock,
+        }),
+      );
+    }
     const groups: QuotedGroup[] = body.groups.map((g) => {
       const priced = quote.groups.find((p) => p.restaurantId === g.restaurantId) ?? null;
       const issues: CheckoutIssue[] = priced ? priced.issues : [{ code: 'NOT_IN_CART' }];
+      const check = coupons.get(g.restaurantId);
+      const applied = check?.ok ? { coupon: check.coupon, discountOre: check.discountOre } : null;
+      const discountOre = applied?.discountOre ?? 0;
       return {
         restaurantId: g.restaurantId,
         priced,
         issues,
-        vat: priced ? groupVat(priced) : [],
-        orderable: !!priced && priced.orderable,
+        vat: priced ? groupVat(priced, discountOre) : [],
+        orderable: !!priced && priced.orderable && !(check && !check.ok),
+        coupon: applied,
+        couponError: check && !check.ok ? check.error : null,
+        discountOre,
+        totalOre: (priced?.totalOre ?? 0) - discountOre,
       };
     });
     return {
@@ -314,7 +369,7 @@ export function createCheckoutService({
       lineIds: lines.filter((l) => wanted.has(l.restaurantId)).map((l) => l.id),
       quote: {
         groups,
-        totalOre: groups.reduce((s, g) => s + (g.priced?.totalOre ?? 0), 0),
+        totalOre: groups.reduce((s, g) => s + g.totalOre, 0),
         orderable: groups.every((g) => g.orderable),
       } satisfies CheckoutQuote,
     };
@@ -381,12 +436,12 @@ export function createCheckoutService({
       .where(and(who, eq(restaurantOrders.status, 'completed')));
     if ((completed?.n ?? 0) === 0) {
       const maxOre = await getSetting(tx, FIRST_ORDER_MAX_SETTING);
-      const over = groups.find((g) => (g.priced?.totalOre ?? 0) > maxOre);
+      const over = groups.find((g) => g.totalOre > maxOre);
       if (over) {
         throw CheckoutErrors.codLimit('FIRST_ORDER_MAX', {
           maxOre,
           restaurantId: over.restaurantId,
-          totalOre: over.priced!.totalOre,
+          totalOre: over.totalOre,
         });
       }
     }
@@ -408,6 +463,17 @@ export function createCheckoutService({
     return formatOrderNumber(row!.prefix, Number(row!.n));
   }
 
+  /** For a quote: the verified phone if known (customers' account, guests' SMS-verified number). */
+  async function quoteCustomer(actor: CheckoutActor): Promise<CouponCustomer> {
+    if (actor.kind === 'guest') return { phone: actor.phone || null, userId: null };
+    const [user] = await db
+      .select({ phone: users.phoneE164, verifiedAt: users.phoneVerifiedAt })
+      .from(users)
+      .where(eq(users.id, actor.userId))
+      .limit(1);
+    return { phone: user?.verifiedAt ? user.phone : null, userId: actor.userId };
+  }
+
   async function detail(tx: DbOrTx, id: string) {
     const [row] = await tx.select().from(checkouts).where(eq(checkouts.id, id)).limit(1);
     if (!row) return null;
@@ -417,7 +483,7 @@ export function createCheckoutService({
   return {
     /** Totals, VAT and issues for the chosen groups of the cart, exactly as placing would. */
     async quote(actor: CheckoutActor, body: CheckoutQuoteBody, now = new Date()) {
-      const { quote } = await prepare(db, actor, body, now, false);
+      const { quote } = await prepare(db, actor, body, now, false, await quoteCustomer(actor));
       const online = await onlineRestaurants(
         db,
         paymentProviders,
@@ -442,15 +508,29 @@ export function createCheckoutService({
 
       const run = () =>
         db.transaction(async (tx) => {
-          const { cart, address, point, quote } = await prepare(tx, actor, body, now, true);
+          const customer = {
+            phone: contact.phone,
+            userId: actor.kind === 'customer' ? actor.userId : null,
+          };
+          const { cart, address, point, quote } = await prepare(
+            tx,
+            actor,
+            body,
+            now,
+            true,
+            customer,
+          );
 
           const invalid = quote.groups
             .map((g) => ({ restaurantId: g.restaurantId, issues: blockingIssues(g.issues) }))
             .filter((g) => g.issues.length > 0);
           if (invalid.length > 0) throw CheckoutErrors.invalid(invalid);
+          // F27: a refused coupon fails the whole checkout (all or nothing), naming the group.
+          const refused = quote.groups.find((g) => g.couponError);
+          if (refused) throw refused.couponError!;
 
           const changed = body.groups.filter((g, i) => {
-            const total = quote.groups[i]!.priced!.totalOre;
+            const total = quote.groups[i]!.totalOre;
             return g.expectedTotalOre !== undefined && g.expectedTotalOre !== total;
           });
           if (changed.length > 0) {
@@ -458,7 +538,7 @@ export function createCheckoutService({
               body.groups.map((g, i) => ({
                 restaurantId: g.restaurantId,
                 expectedTotalOre: g.expectedTotalOre ?? null,
-                totalOre: quote.groups[i]!.priced!.totalOre,
+                totalOre: quote.groups[i]!.totalOre,
               })),
             );
           }
@@ -554,7 +634,9 @@ export function createCheckoutService({
                 note: request.note ?? null,
                 itemsSubtotalOre: g.subtotalOre,
                 deliveryFeeOre: g.deliveryFeeOre,
-                totalOre: g.totalOre,
+                discountOre: quoted.discountOre,
+                couponSnapshot: quoted.coupon ? couponSnapshot(quoted.coupon.coupon) : null,
+                totalOre: quoted.totalOre,
                 vatBreakdown: quoted.vat,
                 prepMinutes: r.currentPrepMinutes,
                 // ASAP orders are active at once; scheduled ones are released by F14; online
@@ -567,6 +649,15 @@ export function createCheckoutService({
               })
               .returning();
             orderIds.push(order!.id);
+            if (quoted.coupon) {
+              await redeemCoupon(tx, {
+                coupon: quoted.coupon.coupon,
+                restaurantOrderId: order!.id,
+                phone: contact.phone,
+                discountOre: quoted.discountOre,
+                now,
+              });
+            }
 
             const items = await tx
               .insert(orderItems)
@@ -616,7 +707,7 @@ export function createCheckoutService({
               restaurantId: r.id,
               method: request.paymentMethod,
               status: online ? 'pending' : 'unpaid',
-              amountDueOre: g.totalOre,
+              amountDueOre: quoted.totalOre,
               createdAt: now,
               updatedAt: now,
             });

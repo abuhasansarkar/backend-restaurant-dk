@@ -20,6 +20,8 @@ const groupBase = {
   fulfilment: z.enum(FULFILMENTS),
   /** null or omitted = as soon as possible. */
   scheduledFor,
+  /** F27: a discount code of this restaurant (any case). Unknown codes → COUPON_NOT_FOUND. */
+  couponCode: z.string().trim().min(1).max(40).optional(),
 };
 
 const uniqueRestaurants = <T extends { restaurantId: string }>(groups: T[]) =>

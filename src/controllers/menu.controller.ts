@@ -6,6 +6,8 @@ import { restaurantTenant } from '../middlewares/tenant.js';
 import { restaurants } from '../models/merchants.js';
 import { auditContextFromRequest } from '../services/audit.service.js';
 import type { MenuImportService } from '../services/menu-import.service.js';
+import { ALLERGEN_FILTER_NOTICE } from '../services/menu-filter.js';
+import type { PublicMenuQuery } from '../validators/discovery.validators.js';
 import type { PublicMenuService } from '../services/menu-public.service.js';
 import type { MenuScope, MenuService } from '../services/menu.service.js';
 import { AppError, Errors } from '../utils/errors.js';
@@ -264,10 +266,17 @@ export function createMenuController({
   // --- Public ---
   const publicGet: RequestHandler = async (req, res) => {
     const { slug } = req.valid.params as { slug: string };
-    const result = await publicMenu.getBySlug(slug);
+    const filters = (req.valid.query ?? {}) as PublicMenuQuery;
+    const result = await publicMenu.getBySlug(slug, new Date(), filters);
     if (!result) throw Errors.notFound('Restaurant');
     res.set('Cache-Control', `public, max-age=${PUBLIC_MENU_MAX_AGE_S}`);
-    res.json({ categories: result.categories });
+    // Without filters the response is exactly what it was before F26.
+    const notice = filters.dietary?.length || filters.excludeAllergens?.length;
+    res.json(
+      notice
+        ? { categories: result.categories, notice: ALLERGEN_FILTER_NOTICE }
+        : { categories: result.categories },
+    );
   };
 
   const listAllergens: RequestHandler = async (_req, res) => {

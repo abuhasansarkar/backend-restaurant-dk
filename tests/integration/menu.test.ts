@@ -758,6 +758,202 @@ describe('public menu', () => {
   });
 });
 
+describe('public menu · F26 filters', () => {
+  type PubItem = { nameDa: string; fromPriceOre?: number; allergens: { code: string }[] };
+  type PubCategory = { nameDa: string; items: PubItem[] };
+  const menuWith = (f: Fixture, query: Record<string, string>) =>
+    request(app).get(`/api/v1/restaurants/${f.restaurant.slug}/menu`).query(query);
+  const namesOf = (res: request.Response) =>
+    (res.body.categories as PubCategory[]).flatMap((c) => c.items.map((i) => i.nameDa));
+
+  /** A Danish menu with declared allergens, dietary labels and variants, plus hidden items. */
+  async function danishMenu() {
+    const f = await fixture('Filter Kro');
+    const retter = (await f.api('post', '/categories').send({ nameDa: 'Retter' })).body;
+    const drikke = (await f.api('post', '/categories').send({ nameDa: 'Drikke' })).body;
+    const none = { items: [], confirmedNone: true };
+    const add = async (body: object) => {
+      const res = await f.api('post', '/items').send(body);
+      expect(res.status).toBe(201);
+      return res.body as { id: string };
+    };
+    await add({
+      categoryId: retter.id,
+      nameDa: 'Rødgrød med fløde',
+      nameEn: 'Red berry pudding with cream',
+      basePriceOre: kr(45),
+      dietaryFlags: ['vegetarian'],
+      allergens: { items: [{ code: 'milk', level: 'contains' }] },
+    });
+    await add({
+      categoryId: retter.id,
+      nameDa: 'Smørrebrød',
+      nameEn: 'Open sandwich',
+      descriptionDa: 'Rugbrød med ÆG og karse',
+      basePriceOre: kr(65),
+      allergens: {
+        items: [
+          { code: 'gluten', level: 'contains' },
+          { code: 'eggs', level: 'may_contain' },
+        ],
+      },
+    });
+    await add({
+      categoryId: retter.id,
+      nameDa: 'Falafel',
+      nameEn: 'Falafel wrap',
+      descriptionDa: 'Kikærter og tahin',
+      basePriceOre: kr(90),
+      dietaryFlags: ['vegetarian', 'vegan'],
+      variants: [
+        { nameDa: 'Lille', priceOre: kr(55) },
+        { nameDa: 'Stor', priceOre: kr(85), isDefault: true },
+      ],
+      allergens: { items: [{ code: 'sesame', level: 'may_contain' }] },
+    });
+    await add({
+      categoryId: retter.id,
+      nameDa: 'Grøn salat',
+      basePriceOre: kr(70),
+      dietaryFlags: ['vegetarian', 'vegan', 'gluten_free'],
+      allergens: none,
+    });
+    await add({
+      categoryId: drikke.id,
+      nameDa: 'Vand',
+      nameEn: 'Water',
+      basePriceOre: kr(20),
+      dietaryFlags: ['vegan'],
+      allergens: none,
+    });
+    // Hidden whatever the filter: undeclared, switched off, sold out.
+    await add({
+      categoryId: retter.id,
+      nameDa: 'Vegansk hemmelighed',
+      basePriceOre: kr(10),
+      dietaryFlags: ['vegan'],
+    });
+    const off = await add({
+      categoryId: retter.id,
+      nameDa: 'Vegansk slukket',
+      basePriceOre: kr(10),
+      dietaryFlags: ['vegan'],
+      allergens: none,
+    });
+    await f.api('patch', `/items/${off.id}/availability`).send({ isAvailable: false });
+    const sold = await add({
+      categoryId: retter.id,
+      nameDa: 'Vegansk udsolgt',
+      basePriceOre: kr(10),
+      dietaryFlags: ['vegan'],
+      allergens: none,
+    });
+    await f.api('patch', `/items/${sold.id}/availability`).send({ soldOutUntil: 'today' });
+    await goLive(f);
+    return f;
+  }
+
+  it('text search: da and en names, descriptions, æ/ø/å, any case; empty categories go', async () => {
+    const f = await danishMenu();
+    const cases: [string, string[]][] = [
+      ['RØDGRØD', ['Rødgrød med fløde']],
+      ['open sandwich', ['Smørrebrød']],
+      ['æg', ['Smørrebrød']],
+      ['kikærter', ['Falafel']],
+      ['grøn', ['Grøn salat']],
+      ['roedgroed', []],
+    ];
+    for (const [q, expected] of cases) {
+      const res = await menuWith(f, { q });
+      expect(res.status, q).toBe(200);
+      expect(namesOf(res), q).toEqual(expected);
+    }
+    const water = await menuWith(f, { q: 'water' });
+    expect((water.body.categories as PubCategory[]).map((c) => c.nameDa)).toEqual(['Drikke']);
+    expect(water.body.categories[0].items[0].fromPriceOre).toBe(kr(20));
+    expect(water.body).not.toHaveProperty('notice'); // text only: no allergen notice
+  });
+
+  it('dietary is AND; hidden items never appear; allergen exclusion covers may_contain', async () => {
+    const f = await danishMenu();
+    expect(namesOf(await menuWith(f, { dietary: 'vegan' }))).toEqual([
+      'Falafel',
+      'Grøn salat',
+      'Vand',
+    ]);
+    const both = await menuWith(f, { dietary: 'vegetarian,vegan' });
+    expect(namesOf(both)).toEqual(['Falafel', 'Grøn salat']);
+    expect(both.body.notice).toEqual({ da: expect.any(String), en: expect.any(String) });
+    expect(namesOf(await menuWith(f, { dietary: 'vegan,gluten_free' }))).toEqual(['Grøn salat']);
+
+    // contains (milk, gluten) and may_contain (eggs, sesame) both exclude.
+    expect(namesOf(await menuWith(f, { excludeAllergens: 'milk' }))).not.toContain(
+      'Rødgrød med fløde',
+    );
+    expect(namesOf(await menuWith(f, { excludeAllergens: 'eggs' }))).not.toContain('Smørrebrød');
+    expect(namesOf(await menuWith(f, { excludeAllergens: 'sesame,gluten,milk' }))).toEqual([
+      'Grøn salat',
+      'Vand',
+    ]);
+    for (const query of [
+      { dietary: 'vegan' },
+      { excludeAllergens: 'gluten' },
+      { q: 'vegansk' },
+    ] as Record<string, string>[]) {
+      const names = namesOf(await menuWith(f, query));
+      expect(names.filter((n) => n.startsWith('Vegansk'))).toEqual([]);
+    }
+    const unknown = await menuWith(f, { excludeAllergens: 'gluten,shellfish' });
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('price range uses the cheapest variant; invalid ranges are refused', async () => {
+    const f = await danishMenu();
+    const mid = await menuWith(f, { minPriceOre: String(kr(50)), maxPriceOre: String(kr(60)) });
+    // Falafel: default variant 85 kr., base 90 kr., but from 55 kr.
+    expect(namesOf(mid)).toEqual(['Falafel']);
+    expect(mid.body.categories[0].items[0]).toMatchObject({
+      priceOre: kr(85),
+      fromPriceOre: kr(55),
+    });
+    expect(namesOf(await menuWith(f, { maxPriceOre: String(kr(45)) }))).toEqual([
+      'Rødgrød med fløde',
+      'Vand',
+    ]);
+    for (const query of [
+      { minPriceOre: '6000', maxPriceOre: '5000' },
+      { minPriceOre: '-1' },
+      { maxPriceOre: '12.5' },
+      { sort: 'price' },
+    ] as Record<string, string>[]) {
+      expect((await menuWith(f, query)).status, JSON.stringify(query)).toBe(400);
+    }
+  });
+
+  it('unfiltered stays as before; filters never pollute the cache; tenancy holds', async () => {
+    const f = await danishMenu();
+    const before = await publicMenu(f);
+    expect(Object.keys(before.body)).toEqual(['categories']);
+    const all = namesOf(before);
+    expect(all).toEqual(['Rødgrød med fløde', 'Smørrebrød', 'Falafel', 'Grøn salat', 'Vand']);
+    for (const c of before.body.categories as PubCategory[]) {
+      for (const i of c.items) expect(i).not.toHaveProperty('fromPriceOre');
+    }
+    expect(namesOf(await menuWith(f, { dietary: 'vegan' }))).toHaveLength(3);
+    const after = await publicMenu(f);
+    expect(after.body).toEqual(before.body);
+    expect(after.headers['cache-control']).toBe('public, max-age=15');
+
+    // A draft restaurant stays hidden with any filter.
+    const draft = await fixture('Filter Draft');
+    expect(
+      (await request(app).get(`/api/v1/restaurants/${draft.restaurant.slug}/menu?dietary=vegan`))
+        .status,
+    ).toBe(404);
+  });
+});
+
 describe('import', () => {
   const csv = [
     'category;sku;name_da;name_en;price;allergens;dietary;variants;modifier_groups',

@@ -51,9 +51,24 @@ const quotedGroupView = (g: QuotedGroup, online: ReadonlySet<string>) => {
     itemsSubtotalOre: p?.subtotalOre ?? 0,
     deliveryFeeOre: p?.deliveryFeeOre ?? 0,
     serviceFeeOre: 0,
-    discountOre: 0,
-    totalOre: p?.totalOre ?? 0,
+    discountOre: g.discountOre,
+    totalOre: g.totalOre,
     vatBreakdown: g.vat,
+    /** F27: the code that applies, or why it does not (the group is then not orderable). */
+    coupon: g.coupon ? { code: g.coupon.coupon.code, discountOre: g.coupon.discountOre } : null,
+    couponError: g.couponError
+      ? {
+          code: g.couponError.code,
+          message: g.couponError.message,
+          ...((g.couponError.details as { minSubtotalOre?: number } | undefined)?.minSubtotalOre !==
+          undefined
+            ? {
+                minSubtotalOre: (g.couponError.details as { minSubtotalOre: number })
+                  .minSubtotalOre,
+              }
+            : {}),
+        }
+      : null,
     minOrderOre: p?.minOrderOre ?? null,
     etaMin: p?.etaMin ?? null,
     etaMax: p?.etaMax ?? null,
@@ -122,6 +137,8 @@ export const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
   deliveryFeeOre: order.deliveryFeeOre,
   serviceFeeOre: order.serviceFeeOre,
   discountOre: order.discountOre,
+  /** F27: the coupon code used (as it was when ordered). */
+  coupon: order.couponSnapshot ? { code: order.couponSnapshot.code } : null,
   totalOre: order.totalOre,
   vatBreakdown: order.vatBreakdown,
   etaMin: order.etaMin,

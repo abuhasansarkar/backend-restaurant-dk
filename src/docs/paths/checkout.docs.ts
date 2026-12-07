@@ -81,9 +81,33 @@ const QuoteSchema = registry.register(
         itemsSubtotalOre: z.number().int(),
         deliveryFeeOre: z.number().int(),
         serviceFeeOre: z.number().int().openapi({ description: 'Always 0 (D4)' }),
-        discountOre: z.number().int(),
-        totalOre: z.number().int(),
-        vatBreakdown: z.array(VatLineSchema),
+        discountOre: z.number().int().openapi({
+          description: 'F27: the coupon’s discount on the food subtotal (never the delivery fee)',
+        }),
+        totalOre: z.number().int().openapi({ description: 'After the discount' }),
+        vatBreakdown: z.array(VatLineSchema).openapi({
+          description:
+            'After the discount, which is split across the food VAT rates in proportion (largest remainder)',
+        }),
+        coupon: z
+          .object({ code: z.string(), discountOre: z.number().int() })
+          .nullable()
+          .openapi({ description: 'F27: the `couponCode` that applies to this group' }),
+        couponError: z
+          .object({
+            code: z.string().openapi({
+              example: 'COUPON_MIN_ORDER_NOT_MET',
+              description:
+                'COUPON_NOT_FOUND, COUPON_INACTIVE, COUPON_EXPIRED, COUPON_NOT_STARTED, COUPON_MIN_ORDER_NOT_MET, COUPON_USAGE_LIMIT_REACHED, COUPON_CUSTOMER_LIMIT_REACHED, COUPON_NOT_ELIGIBLE, COUPON_FULFILMENT_NOT_ALLOWED',
+            }),
+            message: z.string(),
+            minSubtotalOre: z.number().int().optional(),
+          })
+          .nullable()
+          .openapi({
+            description:
+              'F27: why the code does not apply (the group is not orderable with it). Remove the code or fix the order. Per-customer and first-order rules are checked only once the phone is known.',
+          }),
         minOrderOre: z.number().int().nullable(),
         etaMin: z.number().int().nullable(),
         etaMax: z.number().int().nullable(),
@@ -153,6 +177,10 @@ const OrderSchema = z.object({
   deliveryFeeOre: z.number().int(),
   serviceFeeOre: z.number().int(),
   discountOre: z.number().int(),
+  coupon: z
+    .object({ code: z.string() })
+    .nullable()
+    .openapi({ description: 'F27: the coupon used, as it was when ordered' }),
   totalOre: z.number().int(),
   vatBreakdown: z.array(VatLineSchema),
   etaMin: z.number().int().nullable(),
@@ -227,11 +255,12 @@ registry.registerPath({
     },
     400: problemResponse('VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, CONTACT_REQUIRED'),
     403: problemResponse('PHONE_NOT_VERIFIED, CUSTOMER_BLOCKED'),
+    404: problemResponse('COUPON_NOT_FOUND (`restaurantId`): the restaurant has no such code'),
     409: problemResponse(
       'PRICE_CHANGED (groups[] with expected and new totals), COD_LIMIT_REACHED (reason MAX_OPEN_ORDERS or FIRST_ORDER_MAX), CART_RESTAURANT_LIMIT, IDEMPOTENCY_IN_PROGRESS, ONLINE_PAYMENT_UNAVAILABLE (`restaurantId`)',
     ),
     422: problemResponse(
-      'CHECKOUT_INVALID (groups[] with restaurantId and issues[]), CART_EMPTY, IDEMPOTENCY_KEY_REUSED',
+      'CHECKOUT_INVALID (groups[] with restaurantId and issues[]), CART_EMPTY, IDEMPOTENCY_KEY_REUSED; F27 coupon codes with `restaurantId`: COUPON_INACTIVE, COUPON_EXPIRED, COUPON_NOT_STARTED, COUPON_MIN_ORDER_NOT_MET (`minSubtotalOre`), COUPON_USAGE_LIMIT_REACHED, COUPON_CUSTOMER_LIMIT_REACHED, COUPON_NOT_ELIGIBLE, COUPON_FULFILMENT_NOT_ALLOWED. A refused coupon places nothing.',
     ),
     429: problemResponse('RATE_LIMITED'),
     503: problemResponse('SERVICE_UNAVAILABLE (retry with the same key)'),

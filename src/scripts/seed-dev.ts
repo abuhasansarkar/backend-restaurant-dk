@@ -19,6 +19,7 @@ import { reviews } from '../models/reviews.js';
 import { paymentTransactions } from '../models/delivery.js';
 import { terminalTransactions } from '../models/pos.js';
 import { paymentAccounts } from '../models/online-payments.js';
+import { coupons } from '../models/coupons.js';
 import { appSettings } from '../models/platform.js';
 import { ONLINE_ENABLED_SETTING } from '../config/online-payments.js';
 import { refreshRatingStats } from '../services/review.service.js';
@@ -337,6 +338,16 @@ async function seedReviews(
     .insert(appSettings)
     .values({ key: ONLINE_ENABLED_SETTING, value: 1 })
     .onConflictDoUpdate({ target: appSettings.key, set: { value: 1 } });
+
+  // F27: a restaurant-funded welcome code (Postman's checkout folder uses it).
+  await db.insert(coupons).values({
+    restaurantId: input.restaurant.id,
+    code: DEMO.couponCode,
+    type: 'percent',
+    percent: 10,
+    maxDiscountOre: 5000,
+    minSubtotalOre: 10000,
+  });
 }
 
 async function reset(db: Db, redis: Redis) {
