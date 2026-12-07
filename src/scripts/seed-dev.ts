@@ -13,6 +13,10 @@ import type { Redis } from 'ioredis';
 import { openingHours, restaurantCuisines } from '../models/hours.js';
 import { media, type MediaVariants } from '../models/media.js';
 import { merchants, restaurants, type StaffRole } from '../models/merchants.js';
+import { menuItems } from '../models/menu.js';
+import { checkouts, orderItems, payments, restaurantOrders } from '../models/orders.js';
+import { reviews } from '../models/reviews.js';
+import { refreshRatingStats } from '../services/review.service.js';
 import { posDevices, soldTerminals } from '../models/onboarding.js';
 import { staffDevices } from '../models/staff.js';
 import { adminUsers, customers, users } from '../models/users.js';
@@ -101,6 +105,170 @@ const MENU_GROUPS = [
   },
 ];
 
+/** F23: demo reviewers, so the pizzeria shows a rating (5 reviews, average 4.2). */
+const REVIEWERS = [
+  {
+    local: 'reviewer1',
+    firstName: 'Mette',
+    lastName: 'Larsen',
+    rating: 5,
+    comment: 'Sprød bund og masser af fyld. Kommer igen!',
+  },
+  {
+    local: 'reviewer2',
+    firstName: 'Jonas',
+    lastName: 'Holm',
+    rating: 4,
+    comment: 'God pizza, lidt ventetid ved disken.',
+  },
+  { local: 'reviewer3', firstName: 'Sara', lastName: 'Nielsen', rating: 5, comment: null },
+  {
+    local: 'reviewer4',
+    firstName: 'Ali',
+    lastName: 'Demir',
+    rating: 4,
+    comment: 'Fin margherita til prisen.',
+  },
+  {
+    local: 'reviewer5',
+    firstName: 'Freja',
+    lastName: 'Møller',
+    rating: 3,
+    comment: 'Smagte godt, men var lunken.',
+  },
+] as const;
+
+/**
+ * Completed pickup orders at the pizzeria: one per reviewer (with a review, the last one with the
+ * restaurant's reply), and one for the demo customer without a review (Postman reviews and
+ * re-orders it). Local demo data only.
+ */
+async function seedReviews(
+  db: Db,
+  input: {
+    restaurant: { id: string; name: string };
+    merchant: { cvr: string; legalName: string };
+    customerId: string;
+    customerPhone: string;
+    ownerId: string;
+    passwordHash: string;
+  },
+) {
+  const [dish] = await db
+    .select()
+    .from(menuItems)
+    .where(eq(menuItems.restaurantId, input.restaurant.id))
+    .limit(1);
+  if (!dish) return;
+  const snapshot = {
+    name: input.restaurant.name,
+    cvr: input.merchant.cvr,
+    legalName: input.merchant.legalName,
+    phone: null,
+    street: null,
+    postcode: null,
+    city: null,
+  };
+  const vatOre = Math.round(dish.basePriceOre - dish.basePriceOre / (1 + dish.vatRateBp / 10_000));
+  const order = async (userId: string, name: string, phone: string, n: number, daysAgo: number) => {
+    const at = new Date(Date.now() - daysAgo * 86_400_000);
+    await db.insert(customers).values({ userId }).onConflictDoNothing();
+    const [checkout] = await db
+      .insert(checkouts)
+      .values({
+        customerId: userId,
+        contact: { name, phone },
+        contactPhone: phone,
+        idempotencyScope: `u:${userId}`,
+        idempotencyKey: `demo-review-${n}`,
+        totalOre: dish.basePriceOre,
+        createdAt: at,
+      })
+      .returning();
+    const [o] = await db
+      .insert(restaurantOrders)
+      .values({
+        checkoutId: checkout!.id,
+        restaurantId: input.restaurant.id,
+        customerId: userId,
+        orderNumber: `DEMO-${String(n).padStart(3, '0')}`,
+        fulfilment: 'pickup',
+        status: 'completed',
+        contact: { name, phone },
+        restaurantSnapshot: snapshot,
+        itemsSubtotalOre: dish.basePriceOre,
+        totalOre: dish.basePriceOre,
+        vatBreakdown: [{ rateBp: dish.vatRateBp, grossOre: dish.basePriceOre, vatOre }],
+        prepMinutes: 15,
+        releasedAt: at,
+        acceptedAt: at,
+        readyAt: at,
+        completedAt: at,
+        createdAt: at,
+      })
+      .returning();
+    await db.insert(orderItems).values({
+      restaurantOrderId: o!.id,
+      restaurantId: input.restaurant.id,
+      itemId: dish.id,
+      nameDa: dish.nameDa,
+      unitPriceOre: dish.basePriceOre,
+      qty: 1,
+      lineTotalOre: dish.basePriceOre,
+      vatRateBp: dish.vatRateBp,
+      vatOre,
+    });
+    await db.insert(payments).values({
+      restaurantOrderId: o!.id,
+      restaurantId: input.restaurant.id,
+      method: 'pay_at_pickup',
+      status: 'paid',
+      amountDueOre: dish.basePriceOre,
+      amountPaidOre: dish.basePriceOre,
+      paidConfirmedBy: 'cashier',
+      collectionMethod: 'cash',
+      paidAt: at,
+    });
+    return { order: o!, at };
+  };
+
+  let n = 900;
+  for (const [i, r] of REVIEWERS.entries()) {
+    const [u] = await db
+      .insert(users)
+      .values({
+        email: email(r.local),
+        emailVerifiedAt: new Date(),
+        passwordHash: input.passwordHash,
+        firstName: r.firstName,
+        lastName: r.lastName,
+      })
+      .returning();
+    const { order: o, at } = await order(u!.id, r.firstName, `+4520000${90 + i}`, n++, 10 - i);
+    const last = i === REVIEWERS.length - 1;
+    await db.insert(reviews).values({
+      restaurantOrderId: o.id,
+      restaurantId: input.restaurant.id,
+      customerUserId: u!.id,
+      rating: r.rating,
+      comment: r.comment,
+      status: 'published',
+      createdAt: at,
+      updatedAt: at,
+      ...(last
+        ? {
+            reply: 'Tak for besøget! Vi har skruet op for ovnen.',
+            replyBy: input.ownerId,
+            repliedAt: at,
+          }
+        : {}),
+    });
+  }
+  // The demo customer: completed yesterday, no review yet.
+  await order(input.customerId, 'Kunde', input.customerPhone, n, 1);
+  await refreshRatingStats(db, input.restaurant.id);
+}
+
 async function reset(db: Db, redis: Redis) {
   const demoUsers = await db
     .select({ id: users.id })
@@ -113,6 +281,7 @@ async function reset(db: Db, redis: Redis) {
         // Created by accepting the Postman staff invite (F15).
         email('invitee'),
         ...STAFF.map((r) => email(r)),
+        ...REVIEWERS.map((r) => email(r.local)),
       ]),
     );
   // The demo merchant, and the one created by approving the demo application (Postman).
@@ -366,6 +535,15 @@ async function main() {
     const zones = createZoneService({ db });
     for (const zone of DEMO_ZONES) await zones.create(scope, zone, SYSTEM_ACTOR);
     await db.update(restaurants).set({ status: 'live' }).where(eq(restaurants.id, pizzeria.id));
+    // Reviews (F23): completed demo orders with reviews, so the pizzeria has a rating.
+    await seedReviews(db, {
+      restaurant: { id: pizzeria.id, name: 'Demo Pizzeria' },
+      merchant: { cvr: merchant!.cvr, legalName: merchant!.legalName },
+      customerId: customer.id,
+      customerPhone: DEMO.customerPhone,
+      ownerId: owner.id,
+      passwordHash,
+    });
 
     // Postcodes and a saved home address for the customer (F09), when a provider is configured.
     const provider = createAddressProvider(env);

@@ -142,6 +142,21 @@ function saveIds(method: string, path: string): string[] {
   if (is('POST', '/me/exports')) lines.push(...set('exportId', 'b.id'));
   if (is('GET', '/me/exports'))
     lines.push(...set('exportId', '(b.items || [])[0] && b.items[0].id'));
+  // F23: a seeded public review, the demo customer's completed (seeded) order, their new review.
+  if (
+    method === 'GET' &&
+    /\/restaurants\/[^/]+\/reviews$/.test(path) &&
+    !path.includes('/merchant/')
+  )
+    lines.push(...set('publicReviewId', '(b.items || [])[0] && b.items[0].id'));
+  if (is('GET', '/me/orders'))
+    lines.push(
+      ...set(
+        'reviewOrderId',
+        "((b.items || []).flatMap((c) => c.orders || []).find((o) => o.status === 'completed') || {}).id",
+      ),
+    );
+  if (is('POST', '/review')) lines.push(...set('reviewId', 'b.id'));
   if (is('POST', '/delivery-zones')) lines.push(...set('zoneId', 'b.id'));
   if (path.startsWith('/api/v1/cart') && !path.endsWith('/slots')) {
     // The newest line and its restaurant, for the line and group requests.
@@ -344,6 +359,20 @@ const BODIES: Record<string, unknown> = {
   },
   // The customer: the owner signs in once per merchant folder and is near the login limit.
   'POST /api/v1/auth/login': { email: '{{customerEmail}}', password: '{{password}}' },
+  // F23 reviews (the demo customer's session; the admin and owner in their folders).
+  'POST /api/v1/orders/{orderId}/review': {
+    rating: 5,
+    comment: 'Varm pizza og venligt personale. Kommer igen!',
+  },
+  'PATCH /api/v1/reviews/{id}': { rating: 4 },
+  'POST /api/v1/reviews/{id}/report': {
+    reason: 'fake',
+    note: 'Eksempel fra Postman: anmeldelsen ligner reklame.',
+  },
+  'POST /api/v1/me/favorites': { restaurantId: '{{restaurantId}}' },
+  [`POST ${R}/reviews/{reviewId}/reply`]: { reply: 'Tak for de pæne ord – vi ses igen!' },
+  'POST /api/v1/admin/reviews/{id}/hide': { reason: 'Eksempel: skjult under test' },
+  'POST /api/v1/admin/reviews/{id}/publish': { reason: 'Eksempel: vist igen efter test' },
   // F22 privacy (the demo customer's session).
   'PUT /api/v1/me/consents': { analytics: true, marketing: false, version: '2026-12' },
   'POST /api/v1/me/exports': { password: '{{password}}' },
@@ -670,6 +699,14 @@ const HEADERS: Record<string, { key: string; value: string }[]> = {
 
 /** Extra notes shown in Postman's request docs. */
 const NOTES: Record<string, string> = {
+  'POST /api/v1/orders/{orderId}/review':
+    'Reviews the demo customer’s completed order from the seed (`reviewOrderId`, saved by "My orders"). A second run answers 409 `REVIEW_EXISTS` until the demo data is reset. A comment with a phone number, email, link or swear word waits for an admin (`status: pending`).',
+  'POST /api/v1/reviews/{id}/report':
+    'Reports one of the seeded reviews (`publicReviewId`). Once per person: a second run answers 409 `ALREADY_REPORTED` until the demo data is reset. The admin folder lists it under `status=reported`.',
+  'POST /api/v1/orders/{orderId}/reorder':
+    'Copies the lines of the seeded order into the cart with today’s prices. Lines that can no longer be ordered are listed in `reorder.skipped`; the rest are added.',
+  [`POST ${R}/reviews/{reviewId}/reply`]:
+    'One public reply per review (sending again replaces it). Owners and managers only; the restaurant can never change, hide or delete a review.',
   'DELETE /api/v1/me':
     'Deletes the signed-in account for real when the password is right. The example sends a placeholder, so the demo answers 403 REAUTH_FAILED and the demo customer stays.',
   'GET /api/v1/me/exports/{id}/download':
@@ -745,6 +782,10 @@ function pathVar(path: string, name: string): string {
   if (name === 'key' && path.includes('/admin/settings/')) return 'settingKey';
   if (name === 'code' && path.includes('/admin/cuisines/')) return 'cuisineCode';
   if (name === 'userId' && path.includes('/admin/admin-users/')) return 'adminUserId';
+  // F23
+  if (name === 'orderId' && /\/(review|reorder)$/.test(path)) return 'reviewOrderId';
+  if (name === 'id' && path.endsWith('/report')) return 'publicReviewId';
+  if (name === 'id' && path.includes('/reviews/')) return 'reviewId';
   if (name !== 'id') return IDS[name] ?? name;
   if (path.includes('/merchant-applications/')) return 'applicationId';
   if (path.includes('/push-subscriptions/')) return 'pushSubscriptionId';
@@ -824,7 +865,9 @@ function folderOf(path: string, op: Operation): string {
     return '4e · Merchant · Payments, cash & reports';
   if (path.includes('/kitchen/')) return '4f · Kitchen display (KDS)';
   if (/\/staff|\/devices|\/device\//.test(path)) return '4c · Merchant · Staff';
-  if (tag === 'Notifications') return '2e · Notifications (customer)';
+  // F23: reviews, favourites and "order again" share the customer session of the notifications folder.
+  if (tag === 'Notifications' || tag === 'Reviews' || path.endsWith('/reorder'))
+    return '2e · Notifications, reviews & favourites (customer)';
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
   if (tag === 'Addresses') return '2b · Addresses (customer)';
   if (tag === 'Cart') return '2c · Cart (customer)';
@@ -1671,6 +1714,9 @@ const variables: Record<string, string> = {
   statementPeriod: '',
   adminCustomerId: '',
   exportId: '',
+  publicReviewId: '',
+  reviewOrderId: '',
+  reviewId: '',
   complaintId: '',
   complaintVersion: '1',
   cuisineCode: 'nordic-demo',

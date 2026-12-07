@@ -14,6 +14,7 @@ export function cardView(c: DiscoveryCard, url: PublicUrl) {
     logo: imageOf(c.logo, url),
     cover: imageOf(c.cover, url),
     cuisines: c.cuisines,
+    rating: c.rating ?? null,
     distanceM: c.distanceM,
     status: {
       /** Taking orders now for the requested mode. */

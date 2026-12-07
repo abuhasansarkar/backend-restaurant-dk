@@ -39,6 +39,7 @@ import { runOrderLifecycle } from './services/order.service.js';
 import { runShiftAutoEnd } from './services/payment.service.js';
 import { createReportService } from './services/report.service.js';
 import { runRetentionSweep } from './services/privacy.service.js';
+import { refreshAllRatingStats } from './services/review.service.js';
 import { createRealtimeEmitter } from './realtime/emitter.js';
 import { LIFECYCLE_SWEEP_MS } from './config/orders.js';
 import { MENU_REVALIDATE_DEBOUNCE_MS } from './config/menu.js';
@@ -293,6 +294,8 @@ function housekeeping() {
       if (Object.values(r).some((n) => n > 0)) logger.info(r, 'Retention sweep');
     })
     .catch((err: unknown) => logger.error({ err }, 'Retention sweep failed'));
+  // F23: ratings cover the last 12 months, so old reviews drop out even without new ones.
+  refreshAllRatingStats(db).catch((err: unknown) => logger.error({ err }, 'Rating refresh failed'));
 }
 housekeeping();
 const cleanupTimer = setInterval(housekeeping, CLEANUP_INTERVAL_MS);

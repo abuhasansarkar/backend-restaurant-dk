@@ -148,6 +148,13 @@
       "when": 1796612767858,
       "tag": "0020_privacy",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796614539630,
+      "tag": "0021_reviews",
+      "breakpoints": true
     }
   ]
 }

@@ -492,6 +492,23 @@ export const TEMPLATES = {
       },
     },
   },
+  'merchant.review_received': {
+    description: 'Owner/manager: a new public review of the restaurant (F23)',
+    variables: ['name', 'restaurant', 'rating'],
+    sample: { name: 'Ali', restaurant: 'Pizzeria Roma Vesterbro', rating: '4' },
+    channels: {
+      in_app: {
+        da: {
+          subject: 'Ny anmeldelse af {{restaurant}}',
+          body: '{{rating}} af 5 stjerner. Du kan svare på anmeldelsen.',
+        },
+        en: {
+          subject: 'New review of {{restaurant}}',
+          body: '{{rating}} out of 5 stars. You can reply to the review.',
+        },
+      },
+    },
+  },
 } as const satisfies Record<string, TemplateDef>;
 
 export type TemplateKey = keyof typeof TEMPLATES;

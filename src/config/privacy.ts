@@ -291,6 +291,29 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
     },
   },
   deletion_requests: { personal: {} },
+  // Reviews (F23): the text stays public after deletion, shown as "Anonym kunde".
+  reviews: {
+    personal: {
+      comment: {
+        onAccountDeletion: 'keep',
+        retention: 'while the restaurant is listed',
+        why: 'public review of a verified purchase; the author is shown as "Anonym kunde" after deletion and an admin can hide it on request',
+      },
+    },
+    notPersonal: ['moderation_reason'],
+  },
+  review_reports: {
+    personal: {
+      note: {
+        onAccountDeletion: 'delete',
+        retention: 'with the review',
+        why: 'the reporter’s own reports go with their account',
+      },
+    },
+    notPersonal: ['reason'],
+  },
+  restaurant_rating_stats: { personal: {} },
+  favorites: { personal: {} },
   support_sessions: { personal: {}, notPersonal: ['reason'] },
   app_settings: { personal: {} },
   feature_flags: { personal: {} },

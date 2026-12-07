@@ -34,6 +34,7 @@ import { reasonText, type TemplateKey } from '../../views/notifications/template
 import type { DomainEventJob } from '../queues.js';
 import { SUPPORT_SESSION_STARTED } from '../../config/admin.js';
 import { PRIVACY_EVENTS } from '../../config/privacy.js';
+import { REVIEW_EVENTS } from '../../config/reviews.js';
 
 export { SUPPORT_SESSION_STARTED };
 
@@ -66,6 +67,7 @@ export const NOTIFICATION_EVENT_TYPES = new Set<string>([
   PAYMENT_EVENTS.refundRecorded,
   SUPPORT_SESSION_STARTED,
   PRIVACY_EVENTS.exportReady,
+  REVIEW_EVENTS.published,
 ]);
 
 const customer = (templateKey: TemplateKey, channels: NotificationChannel[]): Route => ({
@@ -136,6 +138,10 @@ export function routeEvent(eventType: string, p: Record<string, unknown>): Route
     case PRIVACY_EVENTS.exportReady:
       return [
         { templateKey: 'account.export_ready', audience: 'account', channels: ['email', 'in_app'] },
+      ];
+    case REVIEW_EVENTS.published:
+      return [
+        { templateKey: 'merchant.review_received', audience: 'managers', channels: ['in_app'] },
       ];
     default:
       return [];
@@ -499,6 +505,37 @@ async function planExportReady(
   return planned;
 }
 
+/** F23: owners and managers see a new public review in the merchant app (in-app only). */
+async function planReviewPublished(db: Db, event: DomainEventJob): Promise<PlannedNotification[]> {
+  const p = event.payload;
+  if (typeof p.restaurantId !== 'string') return [];
+  const [restaurant] = await db
+    .select({ name: restaurants.name })
+    .from(restaurants)
+    .where(eq(restaurants.id, p.restaurantId))
+    .limit(1);
+  if (!restaurant) return [];
+  const url = `/merchant/restaurants/${p.restaurantId}/reviews`;
+  const planned: PlannedNotification[] = [];
+  for (const person of await staffOf(db, p.restaurantId, ['manager'])) {
+    if (!person.userId) continue;
+    planned.push({
+      channel: 'in_app',
+      recipient: pushKeyForUser(person.userId),
+      userId: person.userId,
+      templateKey: 'merchant.review_received',
+      locale: person.locale,
+      payload: {
+        name: person.name,
+        restaurant: restaurant.name,
+        rating: String(p.rating ?? ''),
+        url,
+      },
+    });
+  }
+  return planned;
+}
+
 /** F21: the owners hear that support opened their restaurant. */
 async function planSupportSession(db: Db, event: DomainEventJob): Promise<PlannedNotification[]> {
   const p = event.payload;
@@ -548,6 +585,7 @@ export async function planNotifications(
   if (event.eventType === PRIVACY_EVENTS.exportReady) {
     return planExportReady(db, event, appPublicUrl);
   }
+  if (event.eventType === REVIEW_EVENTS.published) return planReviewPublished(db, event);
   const ctx = await contextFor(db, event, appPublicUrl);
   if (!ctx) return [];
   const restaurantId = ctx.order?.restaurantId ?? null;

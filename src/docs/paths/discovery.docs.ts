@@ -25,6 +25,10 @@ const CardSchema = registry.register(
     logo: ImageSchema,
     cover: ImageSchema,
     cuisines: z.array(z.object({ code: z.string(), nameDa: z.string(), nameEn: z.string() })),
+    rating: z
+      .object({ average: z.number(), count: z.number().int() })
+      .nullable()
+      .openapi({ description: 'F23: from 5 reviews in the last 12 months; null below' }),
     distanceM: z.number().int().openapi({ description: 'Straight line from the customer' }),
     status: z.object({
       open: z.boolean().openapi({ description: 'Taking orders now for the requested mode' }),

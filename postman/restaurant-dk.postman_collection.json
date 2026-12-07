@@ -242,6 +242,18 @@
       "value": ""
     },
     {
+      "key": "publicReviewId",
+      "value": ""
+    },
+    {
+      "key": "reviewOrderId",
+      "value": ""
+    },
+    {
+      "key": "reviewId",
+      "value": ""
+    },
+    {
       "key": "complaintId",
       "value": ""
     },
@@ -1390,6 +1402,47 @@
             },
             "description": "With no active service area at all, every postcode is open (`configured: false`)."
           }
+        },
+        {
+          "name": "Reviews of a restaurant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].id; if (v) pm.collectionVariables.set('publicReviewId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/restaurants/{{slug}}/reviews?",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "restaurants", "{{slug}}", "reviews"],
+              "query": [
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Public and reported reviews, newest first, 20 per page by default. Every review is a verified purchase (one per completed order). Pass `nextCursor` back as `cursor` for the next page."
+          }
         }
       ]
     },
@@ -2325,6 +2378,20 @@
         },
         {
           "name": "My order history, grouped by checkout (newest first)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = ((b.items || []).flatMap((c) => c.orders || []).find((o) => o.status === 'completed') || {}).id; if (v) pm.collectionVariables.set('reviewOrderId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "GET",
             "header": [],
@@ -2457,7 +2524,7 @@
       ]
     },
     {
-      "name": "2e · Notifications (customer)",
+      "name": "2e · Notifications, reviews & favourites (customer)",
       "item": [
         {
           "name": "The VAPID public key for PushManager.subscribe()",
@@ -2594,6 +2661,147 @@
           }
         },
         {
+          "name": "Review a completed order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('reviewId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Varm pizza og venligt personale. Kommer igen!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{reviewOrderId}}/review",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{reviewOrderId}}", "review"]
+            },
+            "description": "The order's customer only, once per order, within 14 days of completion. A comment with a phone number, email, link or profanity waits for an admin (`status: pending`); otherwise it is public at once.\n\nReviews the demo customer’s completed order from the seed (`reviewOrderId`, saved by \"My orders\"). A second run answers 409 `REVIEW_EXISTS` until the demo data is reset. A comment with a phone number, email, link or swear word waits for an admin (`status: pending`)."
+          }
+        },
+        {
+          "name": "Edit my review",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 4\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reviews/{{reviewId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reviews", "{{reviewId}}"]
+            },
+            "description": "Within 48 hours of writing it. The new text is checked again. A review hidden by an admin cannot be edited."
+          }
+        },
+        {
+          "name": "My reviews",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/reviews",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "reviews"]
+            },
+            "description": "My reviews"
+          }
+        },
+        {
+          "name": "Report a review",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"fake\",\n  \"note\": \"Eksempel fra Postman: anmeldelsen ligner reklame.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reviews/{{publicReviewId}}/report",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reviews", "{{publicReviewId}}", "report"]
+            },
+            "description": "Any signed-in user (customers and restaurant staff), once per review, 10 reports an hour. A reported review stays visible until an admin decides.\n\nReports one of the seeded reviews (`publicReviewId`). Once per person: a second run answers 409 `ALREADY_REPORTED` until the demo data is reset. The admin folder lists it under `status=reported`."
+          }
+        },
+        {
+          "name": "My favourite restaurants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/favorites",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "favorites"]
+            },
+            "description": "My favourite restaurants"
+          }
+        },
+        {
+          "name": "Add a favourite",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"restaurantId\": \"{{restaurantId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/favorites",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "favorites"]
+            },
+            "description": "Idempotent: 201 when added, 200 when it was already a favourite. At most 200."
+          }
+        },
+        {
+          "name": "Order again",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{reviewOrderId}}/reorder",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{reviewOrderId}}", "reorder"]
+            },
+            "description": "Copies the lines of one of your orders into your cart, with today’s prices and the normal cart checks. Lines that cannot be added (sold out, removed, changed options, limits) are listed in `reorder.skipped` with the error code; the rest are added.\n\nCopies the lines of the seeded order into the cart with today’s prices. Lines that can no longer be ordered are listed in `reorder.skipped`; the rest are added."
+          }
+        },
+        {
           "name": "Turn push off for a browser",
           "request": {
             "method": "DELETE",
@@ -2604,6 +2812,19 @@
               "path": ["api", "v1", "me", "push-subscriptions", "{{pushSubscriptionId}}"]
             },
             "description": "Turn push off for a browser"
+          }
+        },
+        {
+          "name": "Remove a favourite",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/favorites/{{restaurantId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "favorites", "{{restaurantId}}"]
+            },
+            "description": "Remove a favourite"
           }
         }
       ]
@@ -2796,13 +3017,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T04:12:27.777Z",
+                  "value": "2026-12-07T04:46:31.411Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T04:12:27.777Z",
+                  "value": "2026-12-07T04:46:31.411Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2999,13 +3220,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T04:12:27.777Z",
+                  "value": "2026-12-07T04:46:31.411Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T04:12:27.777Z",
+                  "value": "2026-12-07T04:46:31.411Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -3161,6 +3382,64 @@
             },
             "description": "Busy mode: current preparation time (drives ETAs)\n\n**Permissions:** `restaurant.pause`"
           }
+        },
+        {
+          "name": "Reviews of the restaurant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/reviews?",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "restaurants", "{{restaurantId}}", "reviews"],
+              "query": [
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Public, reported and hidden reviews (not those waiting for the automatic check), newest first, with the count and average. The restaurant can only reply: no route changes, hides or deletes a review.\n\n**Permissions:** `review.read`"
+          }
+        },
+        {
+          "name": "Reply to a review",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reply\": \"Tak for de pæne ord – vi ses igen!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/reviews/{{reviewId}}/reply",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "reviews",
+                "{{reviewId}}",
+                "reply"
+              ]
+            },
+            "description": "One public reply per review; sending it again replaces it. Audited. Not possible on a hidden review.\n\n**Permissions:** `review.reply`\n\nOne public reply per review (sending again replaces it). Owners and managers only; the restaurant can never change, hide or delete a review."
+          }
         }
       ]
     },
@@ -3242,13 +3521,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-07T04:12:27.778Z",
+                  "value": "2026-12-07T04:46:31.412Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T04:12:27.778Z",
+                  "value": "2026-12-07T04:46:31.412Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -4162,7 +4441,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-07T04:12:27.778Z",
+                  "value": "2026-12-07T04:46:31.413Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -8382,6 +8661,96 @@
           }
         },
         {
+          "name": "Reviews for moderation",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/reviews?",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "reviews"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "restaurantId",
+                  "value": "{{restaurantId}}",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "`status=pending` (held by the automatic check) and `status=reported` are the queues.\n\n**Permissions:** `admin.review.moderate`"
+          }
+        },
+        {
+          "name": "One review with its reports",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/reviews/{{reviewId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "reviews", "{{reviewId}}"]
+            },
+            "description": "One review with its reports\n\n**Permissions:** `admin.review.moderate`"
+          }
+        },
+        {
+          "name": "Hide a review",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Eksempel: skjult under test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/reviews/{{reviewId}}/hide",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "reviews", "{{reviewId}}", "hide"]
+            },
+            "description": "Removed from public view and from the rating; the author can no longer edit it. Reason 3–500 characters; audited.\n\n**Permissions:** `admin.review.moderate`"
+          }
+        },
+        {
+          "name": "Publish a review",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Eksempel: vist igen efter test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/reviews/{{reviewId}}/publish",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "reviews", "{{reviewId}}", "publish"]
+            },
+            "description": "Open reports are resolved. The rating is recounted. Reason 3–500 characters; audited.\n\n**Permissions:** `admin.review.moderate`"
+          }
+        },
+        {
           "name": "Search the audit log (newest first)",
           "request": {
             "method": "GET",
@@ -8393,13 +8762,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T04:12:27.779Z",
+                  "value": "2026-12-07T04:46:31.414Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T04:12:27.779Z",
+                  "value": "2026-12-07T04:46:31.414Z",
                   "disabled": true,
                   "description": "optional"
                 },

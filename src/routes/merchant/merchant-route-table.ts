@@ -736,6 +736,21 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'report.export',
   },
+  // --- Reviews (F23): read and reply only. No row may change, hide or delete a review. ---
+  {
+    id: 'review.list',
+    method: 'get',
+    path: '/restaurants/:restaurantId/reviews',
+    scope: 'restaurant',
+    permission: 'review.read',
+  },
+  {
+    id: 'review.reply',
+    method: 'post',
+    path: '/restaurants/:restaurantId/reviews/:reviewId/reply',
+    scope: 'restaurant',
+    permission: 'review.reply',
+  },
 ] as const satisfies readonly MerchantRouteSpec[];
 
 export type MerchantRouteId = (typeof MERCHANT_ROUTES)[number]['id'];

@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { ratingsFor } from './review.service.js';
 import type { Db } from '../config/db.js';
 import {
   PIN_MAX_DISTANCE_M,
@@ -148,14 +149,17 @@ async function profileBundle(db: DbOrTx, restaurant: Restaurant, at: Date, speci
     addDays(today, -1),
     addDays(today, Math.max(specialDays, 8)),
   );
-  const [logos, covers] = await Promise.all([
+  const [logos, covers, ratings] = await Promise.all([
     attachedMedia(db, 'restaurant_logo', [restaurant.id]),
     attachedMedia(db, 'restaurant_cover', [restaurant.id]),
+    ratingsFor(db, [restaurant.id]),
   ]);
   return {
     restaurant,
     logo: logos.get(restaurant.id) ?? null,
     cover: covers.get(restaurant.id) ?? null,
+    /** F23: null below 5 reviews in the last 12 months. */
+    rating: ratings.get(restaurant.id) ?? null,
     cuisines: await cuisinesOf(db, restaurant.id),
     weekly,
     specialHours: specialRows.filter(

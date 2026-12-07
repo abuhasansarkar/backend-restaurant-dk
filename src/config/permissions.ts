@@ -36,6 +36,8 @@ export const MERCHANT_PERMISSIONS = [
   'staff.write', // invite, change roles, remove (never owners, F15)
   'report.read',
   'report.export', // owner only: the orders CSV with customer names, monthly statements (F20)
+  'review.read', // the restaurant's reviews and rating (F23)
+  'review.reply', // one public reply per review; nobody on the merchant side can change or remove a review
   'activity.read', // audit trail of one restaurant (F04)
   'merchant.activity.read', // owner only: audit trail of the whole merchant, incl. staff changes
   'merchant.settings.write', // owner only: company, billing, owners
@@ -56,6 +58,7 @@ export const ADMIN_PERMISSIONS = [
   'admin.user.manage', // admin accounts
   'admin.audit.read',
   'admin.support.session', // "act as support" in one restaurant's merchant screens (F21)
+  'admin.review.moderate', // publish or hide reviews, with a reason (F23)
 ] as const;
 
 export type MerchantPermission = (typeof MERCHANT_PERMISSIONS)[number];
@@ -93,6 +96,8 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'staff.write': ['manager'],
   'report.read': ['manager'],
   'report.export': [],
+  'review.read': ['manager'],
+  'review.reply': ['manager'],
   'activity.read': ['manager'],
   'merchant.activity.read': [],
   'merchant.settings.write': [],
@@ -113,6 +118,7 @@ const ADMIN_GRANTS: Record<AdminPermission, readonly AdminRole[]> = {
   'admin.user.manage': ['super'],
   'admin.audit.read': ['super', 'support'],
   'admin.support.session': ['super', 'support'],
+  'admin.review.moderate': ['super', 'support'],
 };
 
 /**
@@ -133,6 +139,7 @@ export const SUPPORT_SESSION_PERMISSIONS: ReadonlySet<MerchantPermission> = new 
   'menu.availability.write',
   'order.read',
   'report.read',
+  'review.read',
 ]);
 
 /**
@@ -144,6 +151,7 @@ export const ALLOWED_WHEN_SUSPENDED: ReadonlySet<MerchantPermission> = new Set([
   'order.read',
   'report.read',
   'report.export',
+  'review.read',
   'staff.read',
   'activity.read',
   'merchant.activity.read',

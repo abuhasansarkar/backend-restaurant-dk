@@ -111,6 +111,10 @@ const publicFields = {
   prepMinutes: z.number().int(),
   acceptScheduledWhenPaused: z.boolean(),
   cuisines: z.array(CuisineSchema),
+  rating: z
+    .object({ average: z.number(), count: z.number().int() })
+    .nullable()
+    .openapi({ description: 'F23: from 5 reviews in the last 12 months; null below' }),
   openingHours: z.array(WeeklyIntervalSchema),
   specialHours: z.array(SpecialHoursSchema),
 };

@@ -669,6 +669,48 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
       return { ...result, merge: { moved, skipped } };
     },
 
+    /**
+     * Re-order (F23): adds these lines to the cart through the normal checks. A line that cannot
+     * be added (sold out, removed, changed options, limits) is reported and the others stay.
+     */
+    async addLines(
+      owner: CartOwner,
+      lines: {
+        itemId: string;
+        name: string;
+        variantId: string | null;
+        optionIds: string[];
+        qty: number;
+        note: string | null;
+      }[],
+      now = new Date(),
+    ) {
+      const skipped: { itemId: string; name: string; qty: number; code: string }[] = [];
+      let added = 0;
+      const result = await db.transaction(async (tx) => {
+        const { cart } = await getOrCreate(tx, owner, now);
+        for (const line of lines) {
+          try {
+            await tx.transaction(async (sp) => {
+              await addLine(sp, cart, line, now);
+            });
+            added++;
+          } catch (err) {
+            skipped.push({
+              itemId: line.itemId,
+              name: line.name,
+              qty: line.qty,
+              code: err instanceof AppError ? err.code : 'ERROR',
+            });
+          }
+        }
+        await touch(tx, cart.id, now);
+        const [fresh] = await tx.select().from(carts).where(eq(carts.id, cart.id));
+        return view(tx, fresh!, now);
+      });
+      return { ...result, reorder: { added, skipped } };
+    },
+
     /** Empties the cart (used after checkout, F13). */
     async clear(owner: CartOwner) {
       await db.delete(carts).where(ownerWhere(owner));

@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { ratingsFor } from './review.service.js';
 import type { Db } from '../config/db.js';
 import { getSetting } from './settings.service.js';
 import { serviceAreaFor } from './admin-catalog.service.js';
@@ -59,6 +60,8 @@ export interface DiscoveryCard {
   cuisines: CuisineTag[];
   logo: Media | null;
   cover: Media | null;
+  /** F23: shown from 5 reviews in the last 12 months; null until then. */
+  rating?: { average: number; count: number } | null;
 }
 
 export interface SearchDish {
@@ -382,14 +385,16 @@ export function createDiscoveryService({ db }: { db: Db }) {
 
   async function withImages(list: DiscoveryCard[]) {
     const ids = list.map((c) => c.restaurant.id);
-    const [logos, covers] = await Promise.all([
+    const [logos, covers, ratings] = await Promise.all([
       attachedMedia(db, 'restaurant_logo', ids),
       attachedMedia(db, 'restaurant_cover', ids),
+      ratingsFor(db, ids),
     ]);
     return list.map((c) => ({
       ...c,
       logo: logos.get(c.restaurant.id) ?? null,
       cover: covers.get(c.restaurant.id) ?? null,
+      rating: ratings.get(c.restaurant.id) ?? null,
     }));
   }
 

@@ -11,6 +11,8 @@ import {
   templateParams,
 } from '../validators/notification.validators.js';
 import type { OrderController } from '../controllers/order.controller.js';
+import type { ReviewController } from '../controllers/review.controller.js';
+import * as revV from '../validators/review.validators.js';
 import { adminCancelBody, orderParams } from '../validators/order.validators.js';
 import { MENU_LIMITS } from '../config/menu.js';
 import { importQuery as menuImportQuery } from '../validators/menu.validators.js';
@@ -33,6 +35,7 @@ export function adminRoutes(c: {
   orders: OrderController;
   notifications: NotificationController;
   ops: AdminOpsController;
+  reviews: ReviewController;
 }): Router {
   const router = Router();
   const { ops } = c;
@@ -297,6 +300,29 @@ export function adminRoutes(c: {
     authorizeAdmin('admin.order.cancel'),
     validate({ params: orderParams, body: adminCancelBody }),
     c.orders.cancelByAdmin,
+  );
+
+  // Review moderation (F23): held and reported reviews; publish or hide, always with a reason.
+  const moderate = authorizeAdmin('admin.review.moderate');
+  const reviewId = validate({ params: revV.reviewParams });
+  router.get(
+    '/reviews',
+    moderate,
+    validate({ query: revV.adminReviewsQuery }),
+    c.reviews.adminList,
+  );
+  router.get('/reviews/:id', moderate, reviewId, c.reviews.adminGet);
+  router.post(
+    '/reviews/:id/publish',
+    moderate,
+    validate({ params: revV.reviewParams, body: revV.moderationBody }),
+    c.reviews.publish,
+  );
+  router.post(
+    '/reviews/:id/hide',
+    moderate,
+    validate({ params: revV.reviewParams, body: revV.moderationBody }),
+    c.reviews.hide,
   );
 
   return router;

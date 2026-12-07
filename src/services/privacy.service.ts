@@ -39,6 +39,7 @@ import {
   type ConsentType,
   type DataExport,
 } from '../models/privacy.js';
+import { favorites, reviewReports, reviews } from '../models/reviews.js';
 import { staffInvites } from '../models/staff.js';
 import { adminUsers, customers, users, type User } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
@@ -170,6 +171,20 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
     .select({ n: sql<number>`count(*)::int` })
     .from(deliveryAssignments)
     .where(eq(deliveryAssignments.driverUserId, userId));
+  const [reviewRows, favoriteRows, reportRows] = await Promise.all([
+    db
+      .select({ review: reviews, restaurant: restaurants.name })
+      .from(reviews)
+      .innerJoin(restaurants, eq(restaurants.id, reviews.restaurantId))
+      .where(eq(reviews.customerUserId, userId))
+      .orderBy(desc(reviews.createdAt)),
+    db
+      .select({ restaurant: restaurants.name, at: favorites.createdAt })
+      .from(favorites)
+      .innerJoin(restaurants, eq(restaurants.id, favorites.restaurantId))
+      .where(eq(favorites.userId, userId)),
+    db.select().from(reviewReports).where(eq(reviewReports.reporterUserId, userId)),
+  ]);
 
   return {
     format: EXPORT_FORMAT,
@@ -261,6 +276,21 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
       resolution: c.resolution,
       createdAt: c.createdAt.toISOString(),
     })),
+    reviews: reviewRows.map(({ review: r, restaurant }) => ({
+      restaurant,
+      rating: r.rating,
+      comment: r.comment,
+      status: r.status,
+      reply: r.reply,
+      createdAt: r.createdAt.toISOString(),
+      editedAt: iso(r.editedAt),
+    })),
+    reviewReports: reportRows.map((r) => ({
+      reason: r.reason,
+      note: r.note,
+      createdAt: r.createdAt.toISOString(),
+    })),
+    favorites: favoriteRows.map((f) => ({ restaurant: f.restaurant, since: f.at.toISOString() })),
     consents: consentRows.map((c) => ({
       type: c.type,
       granted: c.granted,
@@ -420,6 +450,9 @@ export async function anonymiseUser(db: Db, userId: string, now = new Date()): P
           : eq(idempotencyKeys.scope, `u:${userId}`),
       );
     await tx.delete(dataExports).where(eq(dataExports.userId, userId));
+    // F23: favourites and the user's own reports go; reviews stay, shown as "Anonym kunde".
+    await tx.delete(favorites).where(eq(favorites.userId, userId));
+    await tx.delete(reviewReports).where(eq(reviewReports.reporterUserId, userId));
     await tx
       .update(staffInvites)
       .set({ email: null, phoneE164: null, firstName: null, tokenHash: null })

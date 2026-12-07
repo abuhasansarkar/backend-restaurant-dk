@@ -22,6 +22,7 @@ exports[`admin permission table > matches the reviewed admin matrix 1`] = `
     "admin.user.manage",
     "admin.audit.read",
     "admin.support.session",
+    "admin.review.moderate",
   ],
   "support": [
     "admin.dashboard.read",
@@ -33,6 +34,7 @@ exports[`admin permission table > matches the reviewed admin matrix 1`] = `
     "admin.complaint.manage",
     "admin.audit.read",
     "admin.support.session",
+    "admin.review.moderate",
   ],
 }
 `;
@@ -90,6 +92,8 @@ exports[`merchant permission table > matches the reviewed role × permission mat
     "staff.read",
     "staff.write",
     "report.read",
+    "review.read",
+    "review.reply",
     "activity.read",
   ],
   "owner": [
@@ -120,6 +124,8 @@ exports[`merchant permission table > matches the reviewed role × permission mat
     "staff.write",
     "report.read",
     "report.export",
+    "review.read",
+    "review.reply",
     "activity.read",
     "merchant.activity.read",
     "merchant.settings.write",

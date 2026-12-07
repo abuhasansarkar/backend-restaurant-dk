@@ -253,6 +253,18 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
   - expired exports;
   - any unfinished deletion. ⚖️ The periods need legal confirmation.
 
+## Reviews & favourites (F23)
+
+- `POST /api/v1/orders/:orderId/review {rating, comment?}`: the order's customer, once per completed order, within 14 days; editable for 48 h with `PATCH /reviews/:id`. `GET /me/reviews` lists your own.
+- A comment with a phone number, email, link or swear word waits for an admin (`pending`); otherwise it is public at once.
+- `GET /restaurants/:slug/reviews?cursor`: public, newest first. Authors show as "Anna J." ("Anonym kunde" after account deletion).
+- The rating (`{average, count}`) covers the last 12 months and appears from 5 reviews. It shows on discovery cards, search, the restaurant page and favourites, and is recounted on every change and hourly by the worker.
+- Restaurants (owner, manager) can only read and reply: `GET /merchant/restaurants/:rid/reviews` and `POST …/reviews/:reviewId/reply`. No route changes, hides or deletes a review.
+- `POST /reviews/:id/report {reason}`: any signed-in user, once per review. Admins (`admin.review.moderate`) publish or hide reviews with a reason via `/admin/reviews`.
+- `GET|POST /me/favorites`, `DELETE /me/favorites/:restaurantId`.
+- `POST /orders/:orderId/reorder` copies an order's lines into the cart; lines that can no longer be ordered come back in `reorder.skipped`.
+- The demo seed adds 5 reviews to Demo Pizzeria (rating 4.2), plus a completed order for the demo customer to review in Postman.
+
 ## Structure (MVC)
 
 ```
@@ -311,4 +323,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F20 Merchant reports                        | ✅ done |
 | F21 Admin back-office                       | ✅ done |
 | F22 Privacy & GDPR                          | ✅ done |
-| F23 Reviews & favourites                    | next    |
+| F23 Reviews & favourites                    | ✅ done |
+| F24 POS integration                         | next    |

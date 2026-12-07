@@ -50,6 +50,10 @@ import { createOtpService } from '../services/otp.service.js';
 import { createPrivacyService } from '../services/privacy.service.js';
 import { createPrivacyController } from '../controllers/privacy.controller.js';
 import { privacyRoutes } from './privacy.routes.js';
+import { createReviewService } from '../services/review.service.js';
+import { createReviewController } from '../controllers/review.controller.js';
+import * as revV from '../validators/review.validators.js';
+import { reviewRoutes } from './review.routes.js';
 import { createRestaurantProfileService } from '../services/restaurant-profile.service.js';
 import { createRestaurantSetupService } from '../services/restaurant-setup.service.js';
 import { createTokenService } from '../services/token.service.js';
@@ -210,9 +214,15 @@ export function apiRoutes(deps: AppDeps): Router {
     redis: deps.redis,
     provider: deps.address,
   });
+  const cartService = createCartService({ db: deps.db, addresses: addressService });
   const cartController = createCartController({
-    carts: createCartService({ db: deps.db, addresses: addressService }),
+    carts: cartService,
     config: config.auth,
+    publicUrl,
+  });
+  const reviewController = createReviewController({
+    reviews: createReviewService({ db: deps.db }),
+    carts: cartService,
     publicUrl,
   });
   const idempotency = createIdempotencyService({ db: deps.db });
@@ -576,8 +586,14 @@ export function apiRoutes(deps: AppDeps): Router {
         validate({ query: merchantActivityQuery }),
         auditController.merchantActivity,
       ],
+      'review.list': [validate({ query: revV.reviewListQuery }), reviewController.merchantList],
+      'review.reply': [
+        validate({ params: revV.merchantReviewParams, body: revV.replyBody }),
+        reviewController.reply,
+      ],
     }),
   );
+  router.use(reviewRoutes(reviewController, deps.redis));
   router.use(
     publicRoutes(
       restaurantController,
@@ -613,6 +629,7 @@ export function apiRoutes(deps: AppDeps): Router {
       orders: orderController,
       notifications: notificationController,
       ops: adminOpsController,
+      reviews: reviewController,
     }),
   );
 
