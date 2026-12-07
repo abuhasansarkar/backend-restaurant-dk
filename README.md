@@ -166,6 +166,35 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
 - The restaurant funds the discount (D16): commission stays 0. Reports, statements and CSV exports already show `discountsOre`.
 - A use is given back (`coupon_redemptions.released_at`, `used_count − 1`) when the order ends unfulfilled: rejected, expired, cancelled (by customer, restaurant or admin) or unpaid online (`payment_expired`). Completed and refunded orders keep their use.
 
+## Combos / meal deals (F28)
+
+- Merchant (`menu.read` to read; `menu.write`, i.e. owner and manager, to change):
+  - `GET|POST /api/v1/merchant/restaurants/:restaurantId/menu/combos`;
+  - `GET|PATCH|DELETE …/menu/combos/:comboId`;
+  - `POST …/menu/combos/:comboId/availability`.
+- A combo has a price, an optional menu category, and 1–6 slots. Each slot has `minSelect`…`maxSelect` (1–5), `allowRepeat`, and 1–50 choices. A choice is an item of the same restaurant, optionally one variant, with a `supplementOre`.
+- `PATCH` needs `version`. `slots` in a `PATCH` replaces the whole slot set, with new ids. References are checked inside the restaurant, and an item, category or variant from elsewhere gets 400 `COMBO_INVALID`. Delete is soft. Changes are audited (`combo.*`), emit `menu.changed` and refresh the public menu cache.
+- Price = combo price + each picked part's supplement × quantity. Parts carry no options in v1: an item's option groups are not asked inside a combo.
+- Public menu: `GET /restaurants/:slug/menu` adds `combos[]` when the restaurant has combos to show. Each combo includes:
+  - `fromPriceOre`;
+  - `allergens`, the union over every part that can be chosen, plus `allergensDependOnChoices`;
+  - `dietaryFlags`, the labels shared by all parts.
+
+  Sold-out or out-of-window parts drop out, and a slot that can no longer be filled hides the combo. A part without an allergen declaration hides the combo entirely. F26 filters apply: a combo passes only if every possible part passes, and the price range uses `fromPriceOre`.
+
+- Cart: `POST /cart/items` takes `{comboId, choices:[{slotId, choiceId, qty}]}`. Wrong picks get 400 `COMBO_CHOICE_INVALID`, and an unknown or deleted combo gets 404 `COMBO_NOT_FOUND`. The same parts in any order make the same line. Cart and quote re-check every part:
+  - a slot rule fails with `MODIFIER_INVALID` (`SLOT_MIN`, `SLOT_MAX`, `CHOICE_REMOVED`, `REPEAT_NOT_ALLOWED`);
+  - an unorderable part fails with `ITEM_UNAVAILABLE` (e.g. `SOLD_OUT`);
+  - `groupId` is the slot.
+- Order:
+  - A combo is one order line (`itemId: null`, `comboId`, `combo`) with a snapshot of the parts, the price and the VAT split. Later menu edits never change it.
+  - The line's allergens are the union over the chosen parts.
+  - The kitchen ticket lists the parts per slot (`components`).
+  - Reorder puts the same combo and parts back.
+  - The top-items report groups combos by combo id (`kind: 'combo'`).
+  - Coupons count the combo price.
+- VAT: a combo line's total is split across its parts' VAT rates in proportion to their own prices, by largest remainder (D18, ⚖️). The order's `vatBreakdown` shows the split.
+
 ## Cart (F12)
 
 - `GET /api/v1/cart`, `POST /cart/items`, `PATCH|DELETE /cart/items/:lineId`, `DELETE /cart/restaurants/:restaurantId`, `PUT /cart/restaurants/:restaurantId/prefs` (delivery/pickup, ASAP or a 15-minute slot, note), `GET /cart/restaurants/:restaurantId/slots`, `PUT /cart/address`, `POST /cart/merge`.
@@ -393,3 +422,4 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F25 Online payments                         | ✅ done |
 | F26 Menu filters, price & rating            | ✅ done |
 | F27 Restaurant coupons                      | ✅ done |
+| F28 Combos / meal deals                     | ✅ done |

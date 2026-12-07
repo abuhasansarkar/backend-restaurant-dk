@@ -41,6 +41,15 @@ export function kitchenTicketView(t: KitchenTicket) {
       nameEn: item.nameEn,
       variant: item.variant ? { name: item.variant.nameDa, nameEn: item.variant.nameEn } : null,
       modifiers: modifiers.map((m) => ({ name: m.nameDa, nameEn: m.nameEn })),
+      /** F28: what goes into a combo, per slot (empty for plain items). */
+      components: (item.combo?.components ?? []).map((c) => ({
+        slot: c.slotNameDa,
+        slotEn: c.slotNameEn,
+        qty: c.qty,
+        name: c.nameDa,
+        nameEn: c.nameEn,
+        variant: c.variant ? { name: c.variant.nameDa, nameEn: c.variant.nameEn } : null,
+      })),
       note: item.note,
       allergens: item.allergens,
       doneAt: iso(doneAt.get(item.id) ?? null),

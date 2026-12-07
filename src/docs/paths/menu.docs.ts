@@ -1,3 +1,4 @@
+import { PublicComboSchema } from './combo.docs.js';
 import { z } from 'zod';
 import { ALLERGEN_CODES, ALLERGEN_LEVELS, DIETARY_LABELS } from '../../config/menu.js';
 import type { MerchantRouteId } from '../../routes/merchant/merchant-route-table.js';
@@ -153,6 +154,10 @@ const PublicMenuSchema = registry.register(
         ),
       }),
     ),
+    combos: z.array(PublicComboSchema).optional().openapi({
+      description:
+        'F28 (absent when there are none): combos whose every slot can be filled right now (sold-out or out-of-window parts are left out). Filters apply: a combo passes only if every possible part passes; the price range uses `fromPriceOre`.',
+    }),
     notice: z.object({ da: z.string(), en: z.string() }).optional().openapi({
       description:
         'Only when `dietary` or `excludeAllergens` is used: the filters rely on the restaurant’s own declarations and are not a medical guarantee.',

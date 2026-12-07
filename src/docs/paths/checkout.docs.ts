@@ -1,3 +1,4 @@
+import { ComboLineSchema } from './combo.docs.js';
 import { z } from 'zod';
 import {
   checkoutParams,
@@ -67,10 +68,12 @@ const QuoteSchema = registry.register(
           z.object({
             lineId: z.uuid(),
             itemId: z.uuid(),
+            comboId: z.uuid().nullable(),
             nameDa: z.string().nullable(),
             nameEn: z.string().nullable(),
             variant: z.object({ id: z.uuid(), ...name }).nullable(),
             options: z.array(option),
+            combo: ComboLineSchema.nullable(),
             qty: z.number().int(),
             note: z.string().nullable(),
             available: z.boolean(),
@@ -159,7 +162,11 @@ const OrderSchema = z.object({
   items: z.array(
     z.object({
       id: z.uuid(),
-      itemId: z.uuid(),
+      itemId: z.uuid().nullable().openapi({ description: 'null on combo lines (F28)' }),
+      comboId: z.uuid().nullable(),
+      combo: ComboLineSchema.nullable().openapi({
+        description: 'F28: the combo as ordered; later menu edits never change it',
+      }),
       ...name,
       variant: z.object({ id: z.uuid(), ...name }).nullable(),
       options: z.array(option),

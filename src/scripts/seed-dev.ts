@@ -13,6 +13,7 @@ import type { Redis } from 'ioredis';
 import { openingHours, restaurantCuisines } from '../models/hours.js';
 import { media, type MediaVariants } from '../models/media.js';
 import { merchants, restaurants, type StaffRole } from '../models/merchants.js';
+import { comboSlotChoices, comboSlots, combos } from '../models/combos.js';
 import { menuItems } from '../models/menu.js';
 import { checkouts, orderItems, payments, restaurantOrders } from '../models/orders.js';
 import { reviews } from '../models/reviews.js';
@@ -348,6 +349,50 @@ async function seedReviews(
     maxDiscountOre: 5000,
     minSubtotalOre: 10000,
   });
+
+  // F28: a meal deal: any pizza (Pepperoni +10 kr) and a drink, 119 kr.
+  const dishes = await db
+    .select({ id: menuItems.id, sku: menuItems.sku })
+    .from(menuItems)
+    .where(eq(menuItems.restaurantId, input.restaurant.id));
+  const bySku = (sku: string) => dishes.find((d) => d.sku === sku)!.id;
+  const [combo] = await db
+    .insert(combos)
+    .values({
+      restaurantId: input.restaurant.id,
+      nameDa: 'Pizzamenu',
+      nameEn: 'Pizza deal',
+      descriptionDa: 'En stor pizza og en drik',
+      descriptionEn: 'A large pizza and a drink',
+      priceOre: 11900,
+    })
+    .returning();
+  const slot = async (
+    sort: number,
+    nameDa: string,
+    nameEn: string,
+    choices: { sku: string; supplementOre?: number }[],
+  ) => {
+    const [row] = await db
+      .insert(comboSlots)
+      .values({ restaurantId: input.restaurant.id, comboId: combo!.id, nameDa, nameEn, sort })
+      .returning();
+    await db.insert(comboSlotChoices).values(
+      choices.map((c, i) => ({
+        restaurantId: input.restaurant.id,
+        slotId: row!.id,
+        itemId: bySku(c.sku),
+        supplementOre: c.supplementOre ?? 0,
+        sort: i,
+      })),
+    );
+  };
+  await slot(0, 'Vælg en pizza', 'Choose a pizza', [
+    { sku: 'P1' },
+    { sku: 'P2', supplementOre: 1000 },
+    { sku: 'P3' },
+  ]);
+  await slot(1, 'Vælg en drik', 'Choose a drink', [{ sku: 'D1' }, { sku: 'D2' }]);
 }
 
 async function reset(db: Db, redis: Redis) {
@@ -397,7 +442,8 @@ async function reset(db: Db, redis: Redis) {
            (select checkout_id from restaurant_orders where restaurant_id = '${r.id}');`),
       );
       await db.execute(
-        sql.raw(`delete from menu_item_allergens where restaurant_id = '${r.id}';
+        sql.raw(`delete from combos where restaurant_id = '${r.id}';
+         delete from menu_item_allergens where restaurant_id = '${r.id}';
          delete from menu_item_modifier_groups where restaurant_id = '${r.id}';
          delete from item_variants where restaurant_id = '${r.id}';
          delete from menu_items where restaurant_id = '${r.id}';

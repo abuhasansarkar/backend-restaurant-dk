@@ -106,7 +106,13 @@ describe('VAT breakdown', () => {
 
   it('a group: lines at their item rate, the delivery fee at 25 %, unavailable lines ignored', () => {
     const line = (lineTotalOre: number, vatRateBp: number, available = true) =>
-      ({ available, item: { vatRateBp }, lineTotalOre }) as unknown as PricedGroup['lines'][number];
+      ({
+        available,
+        item: { vatRateBp },
+        lineTotalOre,
+        // F28: pricing gives every line its total per VAT rate.
+        vatParts: available ? [{ rateBp: vatRateBp, grossOre: lineTotalOre }] : [],
+      }) as unknown as PricedGroup['lines'][number];
     expect(
       groupVat({
         lines: [line(10000, 2500), line(2800, 1200), line(5000, 2500, false)],

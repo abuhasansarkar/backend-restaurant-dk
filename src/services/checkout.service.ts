@@ -28,6 +28,7 @@ import {
   restaurantOrders,
   type Checkout,
   type OrderAddress,
+  type OrderAllergen,
   type VatLine,
 } from '../models/orders.js';
 import { customers, users } from '../models/users.js';
@@ -136,9 +137,8 @@ export function groupVat(
   g: Pick<PricedGroup, 'lines' | 'deliveryFeeOre'>,
   discountOre = 0,
 ): VatLine[] {
-  const food = g.lines
-    .filter((l) => l.available && l.item)
-    .map((l) => ({ grossOre: l.lineTotalOre, rateBp: l.item!.vatRateBp }));
+  // F28: a combo line contributes one part per VAT rate of its components.
+  const food = g.lines.filter((l) => l.available).flatMap((l) => l.vatParts);
   const shares = [...allocateDiscount(discountOre, food)].map(([rateBp, share]) => ({
     grossOre: -share,
     rateBp,
@@ -659,10 +659,73 @@ export function createCheckoutService({
               });
             }
 
+            const allergensOf = (itemIds: string[]) => {
+              const level = new Map<string, OrderAllergen['level']>();
+              for (const a of allergenRows) {
+                if (!itemIds.includes(a.itemId)) continue;
+                const seen = level.get(a.code);
+                if (!seen || (seen === 'may_contain' && a.level === 'contains')) {
+                  level.set(a.code, a.level);
+                }
+              }
+              return [...level]
+                .map(([code, lvl]) => ({ code, level: lvl }))
+                .sort((x, y) => (x.code < y.code ? -1 : 1));
+            };
             const items = await tx
               .insert(orderItems)
               .values(
                 g.lines.map((l, sort) => {
+                  const c = l.comboSelection;
+                  if (c) {
+                    // F28: one line for the combo; its parts, VAT split and names are kept.
+                    const main = l.vatParts.reduce<{ rateBp: number; grossOre: number } | null>(
+                      (best, p) => (!best || p.grossOre > best.grossOre ? p : best),
+                      null,
+                    );
+                    return {
+                      restaurantOrderId: order!.id,
+                      restaurantId: r.id,
+                      itemId: null,
+                      comboId: c.combo.id,
+                      combo: {
+                        comboId: c.combo.id,
+                        priceOre: c.combo.priceOre,
+                        components: c.components.map((p) => ({
+                          slotId: p.slot.id,
+                          slotNameDa: p.slot.nameDa,
+                          slotNameEn: p.slot.nameEn,
+                          choiceId: p.choice.id,
+                          itemId: p.item.id,
+                          nameDa: p.item.nameDa,
+                          nameEn: p.item.nameEn,
+                          variant: p.variant
+                            ? {
+                                id: p.variant.id,
+                                nameDa: p.variant.nameDa,
+                                nameEn: p.variant.nameEn,
+                              }
+                            : null,
+                          qty: p.qty,
+                          supplementOre: p.choice.supplementOre,
+                          vatRateBp: p.item.vatRateBp,
+                        })),
+                        vat: l.vatParts,
+                      },
+                      nameDa: c.combo.nameDa,
+                      nameEn: c.combo.nameEn,
+                      variant: null,
+                      unitPriceOre: c.unitPriceOre,
+                      qty: l.line.qty,
+                      lineTotalOre: l.lineTotalOre,
+                      vatRateBp:
+                        main?.rateBp ?? Math.max(...c.components.map((p) => p.item.vatRateBp)),
+                      vatOre: vatBreakdown(l.vatParts).reduce((sum, v) => sum + v.vatOre, 0),
+                      note: l.line.note,
+                      allergens: allergensOf(c.components.map((p) => p.item.id)),
+                      sort,
+                    };
+                  }
                   const s = l.selection!;
                   return {
                     restaurantOrderId: order!.id,
@@ -680,18 +743,17 @@ export function createCheckoutService({
                     vatOre:
                       vatBreakdown([{ grossOre: l.lineTotalOre, rateBp: s.item.vatRateBp }])[0]
                         ?.vatOre ?? 0,
+                    comboId: null,
+                    combo: null,
                     note: l.line.note,
-                    allergens: allergenRows
-                      .filter((a) => a.itemId === s.item.id)
-                      .map((a) => ({ code: a.code, level: a.level }))
-                      .sort((x, y) => (x.code < y.code ? -1 : 1)),
+                    allergens: allergensOf([s.item.id]),
                     sort,
                   };
                 }),
               )
               .returning({ id: orderItems.id });
             const modifiers = g.lines.flatMap((l, i) =>
-              l.selection!.options.map((o) => ({
+              (l.selection?.options ?? []).map((o) => ({
                 orderItemId: items[i]!.id,
                 optionId: o.id,
                 groupId: o.groupId,

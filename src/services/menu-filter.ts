@@ -1,5 +1,5 @@
 import type { AllergenCode, DietaryLabel } from '../config/menu.js';
-import type { PublicMenuItem } from './menu-public.service.js';
+import type { PublicMenuCombo, PublicMenuItem } from './menu-public.service.js';
 
 /**
  * F26: filters for one restaurant's public menu. They run on the menu that is already public
@@ -61,6 +61,30 @@ export function filterMenu<C extends { items: PublicMenuItem[] }>(categories: C[
     }))
     .filter((c) => c.items.length > 0);
 }
+
+/**
+ * F28: a combo passes only if every part that can be chosen passes: its `dietaryFlags` are the
+ * labels all parts share and its `allergens` the union over all parts. `q` matches the combo's
+ * own name and description; the price range uses `fromPriceOre`.
+ */
+export function comboMatches(combo: PublicMenuCombo, f: MenuFilters): boolean {
+  if (f.q !== undefined) {
+    const q = foldText(f.q);
+    const text = [combo.nameDa, combo.nameEn, combo.descriptionDa, combo.descriptionEn];
+    if (!text.some((t) => t && foldText(t).includes(q))) return false;
+  }
+  if (f.dietary?.length && !f.dietary.every((d) => combo.dietaryFlags.includes(d))) return false;
+  if (f.excludeAllergens?.length) {
+    const excluded = new Set<string>(f.excludeAllergens);
+    if (combo.allergens.some((a) => excluded.has(a.code))) return false;
+  }
+  if (f.minPriceOre !== undefined && combo.fromPriceOre < f.minPriceOre) return false;
+  if (f.maxPriceOre !== undefined && combo.fromPriceOre > f.maxPriceOre) return false;
+  return true;
+}
+
+export const filterCombos = (combos: PublicMenuCombo[], f: MenuFilters) =>
+  combos.filter((c) => comboMatches(c, f));
 
 /** Shown on menus filtered by allergens or dietary labels. */
 export const ALLERGEN_FILTER_NOTICE = {

@@ -162,6 +162,7 @@ describe('reports · totals equal the orders', () => {
     expect(items.body.items).toEqual([
       {
         itemId: s.dish.id,
+        kind: 'item', // F28: 'combo' rows carry the combo id
         name: 'Ret',
         nameEn: null,
         qty: 2,

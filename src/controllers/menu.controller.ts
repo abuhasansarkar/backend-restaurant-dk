@@ -272,11 +272,12 @@ export function createMenuController({
     res.set('Cache-Control', `public, max-age=${PUBLIC_MENU_MAX_AGE_S}`);
     // Without filters the response is exactly what it was before F26.
     const notice = filters.dietary?.length || filters.excludeAllergens?.length;
-    res.json(
-      notice
-        ? { categories: result.categories, notice: ALLERGEN_FILTER_NOTICE }
-        : { categories: result.categories },
-    );
+    // F28: `combos` only when the restaurant has some to show, so menus without combos are exactly
+    // as before. Each carries its `categoryId` (null = the "Menuer" group).
+    const body = result.combos.length
+      ? { categories: result.categories, combos: result.combos }
+      : { categories: result.categories };
+    res.json(notice ? { ...body, notice: ALLERGEN_FILTER_NOTICE } : body);
   };
 
   const listAllergens: RequestHandler = async (_req, res) => {

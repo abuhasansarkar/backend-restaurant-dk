@@ -329,6 +329,10 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
   payment_accounts: { personal: {} },
   // F27: discount codes are restaurant data; a use is tied to a hashed phone, never the number.
   coupons: { personal: {}, notPersonal: ['code'] },
+  // F28: combos describe the menu, never a person.
+  combos: { personal: {}, notPersonal: ['name_da', 'name_en', 'description_da', 'description_en'] },
+  combo_slots: { personal: {}, notPersonal: ['name_da', 'name_en'] },
+  combo_slot_choices: { personal: {} },
   coupon_redemptions: {
     personal: {
       customer_key: {

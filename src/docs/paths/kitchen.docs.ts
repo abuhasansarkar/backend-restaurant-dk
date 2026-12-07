@@ -42,6 +42,18 @@ const KitchenTicketSchema = registry.register(
           nameEn: z.string().nullable(),
           variant: named.nullable(),
           modifiers: z.array(named),
+          components: z
+            .array(
+              z.object({
+                slot: z.string(),
+                slotEn: z.string().nullable(),
+                qty: z.number().int(),
+                name: z.string(),
+                nameEn: z.string().nullable(),
+                variant: named.nullable(),
+              }),
+            )
+            .openapi({ description: 'F28: what goes into a combo, per slot (empty for items)' }),
           note: z.string().nullable(),
           allergens: z.array(allergen),
           doneAt: z.iso.datetime().nullable(),

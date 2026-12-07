@@ -386,13 +386,15 @@ export function createReportService({ db }: { db: Db }) {
       const [rows, totals] = await Promise.all([
         db.execute<{
           item_id: string;
+          is_combo: boolean;
           name_da: string;
           name_en: string | null;
           qty: string;
           revenue: string;
           orders: number;
         }>(sql`
-          select i.item_id,
+          select coalesce(i.item_id, i.combo_id) as item_id,
+                 bool_or(i.combo_id is not null) as is_combo,
                  (array_agg(i.name_da order by o.created_at desc))[1] as name_da,
                  (array_agg(i.name_en order by o.created_at desc))[1] as name_en,
                  sum(i.qty)::bigint as qty,
@@ -400,8 +402,8 @@ export function createReportService({ db }: { db: Db }) {
                  count(distinct i.restaurant_order_id)::int as orders
           from order_items i join restaurant_orders o on o.id = i.restaurant_order_id
           where ${inRange} and o.status = 'completed'
-          group by i.item_id
-          order by revenue desc, qty desc, i.item_id
+          group by coalesce(i.item_id, i.combo_id)
+          order by revenue desc, qty desc, 1
           limit ${query.limit}`),
         db.execute<{ qty: string; revenue: string }>(sql`
           select coalesce(sum(i.qty), 0)::bigint as qty,
@@ -417,6 +419,8 @@ export function createReportService({ db }: { db: Db }) {
         totalRevenueOre: totalRevenue,
         items: rows.rows.map((r) => ({
           itemId: r.item_id,
+          /** F28: a combo's id is in `itemId` then. */
+          kind: r.is_combo ? ('combo' as const) : ('item' as const),
           name: r.name_da,
           nameEn: r.name_en,
           qty: n(r.qty),

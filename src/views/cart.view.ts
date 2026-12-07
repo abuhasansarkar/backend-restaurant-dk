@@ -18,11 +18,49 @@ const issueView = (i: CartIssue) => ({
     : {}),
 });
 
+/**
+ * F28: a combo line's parts. Priced lines name each part; a line that cannot be ordered shows
+ * the stored picks (names null).
+ */
+export const comboLineView = (l: PricedLine) => {
+  if (!l.line.comboId) return null;
+  const components = l.comboSelection
+    ? l.comboSelection.components.map((c) => ({
+        slotId: c.slot.id,
+        slotNameDa: c.slot.nameDa,
+        slotNameEn: c.slot.nameEn,
+        choiceId: c.choice.id,
+        itemId: c.item.id,
+        nameDa: c.item.nameDa,
+        nameEn: c.item.nameEn,
+        variant: c.variant
+          ? { id: c.variant.id, nameDa: c.variant.nameDa, nameEn: c.variant.nameEn }
+          : null,
+        qty: c.qty,
+        supplementOre: c.choice.supplementOre,
+      }))
+    : (l.line.comboChoices ?? []).map((p) => ({
+        slotId: p.slotId,
+        slotNameDa: null,
+        slotNameEn: null,
+        choiceId: p.choiceId,
+        itemId: null,
+        nameDa: null,
+        nameEn: null,
+        variant: null,
+        qty: p.qty,
+        supplementOre: null,
+      }));
+  return { id: l.line.comboId, priceOre: l.combo?.priceOre ?? null, components };
+};
+
 const lineView = (l: PricedLine) => ({
   id: l.line.id,
   itemId: l.line.itemId,
-  nameDa: l.item?.nameDa ?? null,
-  nameEn: l.item?.nameEn ?? null,
+  /** F28: set on combo lines (then `itemId` is null). */
+  comboId: l.line.comboId,
+  nameDa: l.item?.nameDa ?? l.combo?.nameDa ?? null,
+  nameEn: l.item?.nameEn ?? l.combo?.nameEn ?? null,
   variant: l.selection?.variant
     ? {
         id: l.selection.variant.id,
@@ -37,6 +75,7 @@ const lineView = (l: PricedLine) => ({
     priceDeltaOre: o.priceDeltaOre,
   })),
   optionIds: l.line.optionIds,
+  combo: comboLineView(l),
   qty: l.line.qty,
   note: l.line.note,
   available: l.available,

@@ -168,6 +168,11 @@ function saveIds(method: string, path: string): string[] {
     );
   }
   if (is('POST', '/delivery-zones')) lines.push(...set('zoneId', 'b.id'));
+  // F28: the combo created in "7", and its version for the next change.
+  if (is('POST', '/menu/combos')) lines.push(...set('comboId', 'b.id'));
+  if (/\/menu\/combos(\/\{comboId\}(\/availability)?)?$/.test(path) && method !== 'GET') {
+    lines.push(...set('comboVersion', 'b.version && String(b.version)'));
+  }
   // F27: the coupon created in "7b", and its version for the next change.
   if (is('POST', '/coupons')) lines.push(...set('couponId', 'b.id'));
   if (/\/coupons(\/\{couponId\}(\/(activate|deactivate))?)?$/.test(path) && method !== 'GET') {
@@ -489,6 +494,30 @@ const BODIES: Record<string, unknown> = {
     },
   },
   [`PATCH ${M}/items/{itemId}`]: { basePriceOre: 13900, descriptionDa: 'Nu med ekstra ost' },
+  // F28: the new Lasagne (no options yet) as the part of a combo, normal or large (+20 kr).
+  [`POST ${M}/combos`]: {
+    nameDa: 'Pastamenu',
+    nameEn: 'Pasta deal',
+    descriptionDa: 'En lasagne efter eget valg',
+    priceOre: 11900,
+    categoryId: '{{categoryId}}',
+    slots: [
+      {
+        nameDa: 'Vælg din lasagne',
+        nameEn: 'Choose your lasagne',
+        minSelect: 1,
+        maxSelect: 1,
+        choices: [
+          { itemId: '{{itemId}}' },
+          { itemId: '{{itemId}}', variantId: '{{variantId}}', supplementOre: 2000 },
+        ],
+      },
+    ],
+  },
+  [`PATCH ${M}/combos/{comboId}`]: rawJson(
+    '{\n  "version": {{comboVersion}},\n  "priceOre": 10900\n}',
+  ),
+  [`POST ${M}/combos/{comboId}/availability`]: { isAvailable: false },
   [`PUT ${M}/items/{itemId}/modifier-groups`]: { groupIds: ['{{groupId}}'] },
   [`PUT ${M}/items/{itemId}/allergens`]: {
     items: [
@@ -1204,6 +1233,13 @@ const MENU_ORDER = [
   `PATCH ${M}/modifier-options/{optionId}/availability`,
   `POST ${M}/items`,
   `PATCH ${M}/items/{itemId}`,
+  // F28: while the new item has no required options (a combo part has none).
+  `GET ${M}/combos`,
+  `POST ${M}/combos`,
+  `GET ${M}/combos/{comboId}`,
+  `PATCH ${M}/combos/{comboId}`,
+  `POST ${M}/combos/{comboId}/availability`,
+  `DELETE ${M}/combos/{comboId}`,
   `PUT ${M}/items/{itemId}/modifier-groups`,
   `PUT ${M}/items/{itemId}/allergens`,
   `PATCH ${M}/items/{itemId}/availability`,
@@ -1299,6 +1335,13 @@ const pickCartItem = {
           '  const options = (item.modifierGroups || []).flatMap((g) => g.options.slice(0, g.minSelect).map((o) => o.id));',
           "  pm.collectionVariables.set('cartOptionIds', JSON.stringify(options));",
           '}',
+          '// F28: the first combo, with the first parts each slot needs.',
+          'const combo = (b.combos || [])[0];',
+          'if (combo) {',
+          "  pm.collectionVariables.set('cartComboId', combo.id);",
+          '  const picks = combo.slots.flatMap((s) => s.allowRepeat ? [{ slotId: s.id, choiceId: s.choices[0].id, qty: s.minSelect }] : s.choices.slice(0, s.minSelect).map((c) => ({ slotId: s.id, choiceId: c.id, qty: 1 })));',
+          "  pm.collectionVariables.set('cartComboChoices', JSON.stringify(picks));",
+          '}',
         ],
       },
     },
@@ -1311,7 +1354,8 @@ const pickCartItem = {
       host: ['{{baseUrl}}'],
       path: ['api', 'v1', 'restaurants', '{{slug}}', 'menu'],
     },
-    description: 'Saves `cartItemId` and `cartOptionIds` for "Add an item".',
+    description:
+      'Saves `cartItemId` and `cartOptionIds` for "Add an item", and `cartComboId` / `cartComboChoices` for "Add a combo" (F28).',
   },
 };
 /** Onboarding: a customer applies (approved in the Admin folder) before the owner's requests. */
@@ -1378,6 +1422,21 @@ for (const [folder, list] of entries) {
         },
       },
     };
+    // F28: a combo line (the demo seed's "Pizzamenu"), with the parts picked per slot.
+    const comboLine = {
+      ...add,
+      name: 'Add a combo (the parts picked per slot)',
+      request: {
+        ...add.request,
+        body: {
+          mode: 'raw',
+          raw: '{\n  "comboId": "{{cartComboId}}",\n  "choices": {{cartComboChoices}}\n}',
+          options: { raw: { language: 'json' } },
+        },
+        description:
+          'F28: `choices` = `[{slotId, choiceId, qty}]`; every slot needs `minSelect`…`maxSelect` parts. Price = the combo price + the parts’ supplements.',
+      },
+    };
     const items = pick(() => true);
     const at = items.indexOf(add) + 1;
     folders.set(folder, [
@@ -1385,6 +1444,7 @@ for (const [folder, list] of entries) {
       pickCartItem,
       ...items.slice(0, at),
       secondLine,
+      comboLine,
       ...items.slice(at),
     ]);
   } else if (folder.startsWith('2d ')) {
@@ -1992,6 +2052,10 @@ const variables: Record<string, string> = {
   couponVersion: '1',
   couponCode: DEMO.couponCode,
   cartItemId: '',
+  cartComboId: '',
+  cartComboChoices: '[]',
+  comboId: '',
+  comboVersion: '1',
   cartOptionIds: '[]',
   cartLineId: '',
   cartRestaurantId: '',

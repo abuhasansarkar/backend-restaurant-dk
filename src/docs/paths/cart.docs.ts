@@ -1,3 +1,4 @@
+import { ComboLineSchema } from './combo.docs.js';
 import { z } from 'zod';
 import {
   addCartItemBody,
@@ -50,12 +51,14 @@ const IssueSchema = registry.register(
 const name = { nameDa: z.string(), nameEn: z.string().nullable() };
 const LineSchema = z.object({
   id: z.uuid(),
-  itemId: z.uuid(),
+  itemId: z.uuid().nullable().openapi({ description: 'null on combo lines (F28)' }),
+  comboId: z.uuid().nullable().openapi({ description: 'F28: set on combo lines' }),
   nameDa: z.string().nullable(),
   nameEn: z.string().nullable(),
   variant: z.object({ id: z.uuid(), ...name }).nullable(),
   options: z.array(z.object({ id: z.uuid(), ...name, priceDeltaOre: z.number().int() })),
   optionIds: z.array(z.uuid()),
+  combo: ComboLineSchema.nullable(),
   qty: z.number().int(),
   note: z.string().nullable(),
   available: z.boolean(),
@@ -147,12 +150,12 @@ path(
 path(
   'post',
   '/items',
-  'Add an item (identical configurations are merged)',
+  'Add an item, or a combo with its picked parts (identical configurations are merged)',
   { body: json(addCartItemBody) },
   {
     ...ok('Cart', 201),
-    400: problemResponse('VALIDATION_FAILED, MODIFIER_RULE_VIOLATION'),
-    404: problemResponse('ITEM_NOT_FOUND'),
+    400: problemResponse('VALIDATION_FAILED, MODIFIER_RULE_VIOLATION, COMBO_CHOICE_INVALID'),
+    404: problemResponse('ITEM_NOT_FOUND, COMBO_NOT_FOUND'),
     409: problemResponse(
       'ITEM_UNAVAILABLE, CART_RESTAURANT_LIMIT, CART_LINE_LIMIT, CART_QTY_LIMIT',
     ),

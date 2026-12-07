@@ -1,6 +1,15 @@
 import { getSetting } from './settings.service.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { SCHEDULE_DAYS_AHEAD, SLOT_MINUTES } from '../config/cart.js';
+import type { ComboChoicePick } from '../config/combos.js';
+import {
+  comboSlotChoices,
+  comboSlots,
+  combos as combosTable,
+  type Combo,
+  type ComboSlot,
+  type ComboSlotChoice,
+} from '../models/combos.js';
 import type { Fulfilment } from '../models/cart.js';
 import type { GeoPoint } from '../models/columns.js';
 import {
@@ -14,6 +23,7 @@ import {
 import { merchants, restaurants, type Restaurant } from '../models/merchants.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { distanceMeters } from '../utils/geo.js';
+import { allocateProportional } from '../utils/vat.js';
 import { toCopenhagenParts } from '../utils/time.js';
 import { estimateEta, hoursFor } from './discovery.service.js';
 import {
@@ -29,15 +39,20 @@ import { matchZone } from './zone.service.js';
  * Pricing and validation of a cart (F12 §3), shared with checkout (F13) so the cart total is
  * always what checkout charges. Prices come from the live menu, never from the cart:
  * unit price = variant price (or the item's base price) + the chosen options' deltas; × qty.
+ * A combo line (F28): the combo price + the picked parts' supplements; × qty.
  * All amounts are integer øre including VAT.
  */
 
 export interface PricingLine {
   id: string;
   restaurantId: string;
-  itemId: string;
+  /** An item line; null for a combo line. */
+  itemId: string | null;
   variantId: string | null;
   optionIds: string[];
+  /** F28: a combo line and its picked parts. */
+  comboId: string | null;
+  comboChoices: ComboChoicePick[] | null;
   qty: number;
   note: string | null;
   /** The unit price the customer last saw (PRICE_CHANGED notice); null = unknown. */
@@ -171,37 +186,52 @@ export type SelectionResult =
  * marks and category time windows; `fulfilment` checks the item is offered for it. Both are
  * optional at add time (the cart re-checks them for the chosen time and mode).
  */
+export interface LineCheck {
+  at?: Date;
+  fulfilment?: Fulfilment;
+}
+
+/**
+ * Whether an item can be ordered (no modifiers involved): it exists in this restaurant, is not
+ * deleted, available, allergen-declared, not sold out and inside its category's time window at
+ * `at`, and offered for `fulfilment`. Returns the reason otherwise.
+ */
+export function itemAvailability(
+  menu: MenuData,
+  restaurantId: string,
+  itemId: string,
+  check: LineCheck = {},
+): { ok: true; item: ItemRow } | { ok: false; reason: string; item: ItemRow | null } {
+  const item = menu.items.get(itemId);
+  const fail = (reason: string) => ({ ok: false, reason, item: item ?? null }) as const;
+  if (!item || item.restaurantId !== restaurantId || item.deletedAt) return fail('REMOVED');
+  const category = menu.categories.get(item.categoryId);
+  if (!category || category.deletedAt) return fail('REMOVED');
+  if (!item.isAvailable || !item.allergensDeclaredAt) return fail('UNAVAILABLE');
+  if (check.at) {
+    if (item.soldOutUntil && item.soldOutUntil > check.at) return fail('SOLD_OUT');
+    if (!windowOpen(category.availableFrom, category.availableUntil, check.at)) {
+      return fail('OUTSIDE_HOURS');
+    }
+  }
+  if (check.fulfilment === 'delivery' && !item.deliveryAllowed) return fail('NOT_FOR_DELIVERY');
+  if (check.fulfilment === 'pickup' && !item.pickupAllowed) return fail('NOT_FOR_PICKUP');
+  return { ok: true, item };
+}
+
 export function selectLine(
   menu: MenuData,
   restaurantId: string,
   itemId: string,
   variantId: string | null,
   optionIds: readonly string[],
-  check: { at?: Date; fulfilment?: Fulfilment } = {},
+  check: LineCheck = {},
 ): SelectionResult {
-  const item = menu.items.get(itemId);
+  const available = itemAvailability(menu, restaurantId, itemId, check);
   const fail = (code: 'ITEM_UNAVAILABLE' | 'MODIFIER_INVALID', reason: string, groupId?: string) =>
-    ({ ok: false, code, reason, item: item ?? null, ...(groupId ? { groupId } : {}) }) as const;
-  if (!item || item.restaurantId !== restaurantId || item.deletedAt) {
-    return fail('ITEM_UNAVAILABLE', 'REMOVED');
-  }
-  const category = menu.categories.get(item.categoryId);
-  if (!category || category.deletedAt) return fail('ITEM_UNAVAILABLE', 'REMOVED');
-  if (!item.isAvailable || !item.allergensDeclaredAt)
-    return fail('ITEM_UNAVAILABLE', 'UNAVAILABLE');
-  if (check.at) {
-    if (item.soldOutUntil && item.soldOutUntil > check.at)
-      return fail('ITEM_UNAVAILABLE', 'SOLD_OUT');
-    if (!windowOpen(category.availableFrom, category.availableUntil, check.at)) {
-      return fail('ITEM_UNAVAILABLE', 'OUTSIDE_HOURS');
-    }
-  }
-  if (check.fulfilment === 'delivery' && !item.deliveryAllowed) {
-    return fail('ITEM_UNAVAILABLE', 'NOT_FOR_DELIVERY');
-  }
-  if (check.fulfilment === 'pickup' && !item.pickupAllowed) {
-    return fail('ITEM_UNAVAILABLE', 'NOT_FOR_PICKUP');
-  }
+    ({ ok: false, code, reason, item: available.item, ...(groupId ? { groupId } : {}) }) as const;
+  if (!available.ok) return fail('ITEM_UNAVAILABLE', available.reason);
+  const item = available.item;
 
   const variants = menu.variantsByItem.get(item.id) ?? [];
   let variant: VariantRow | null = null;
@@ -232,6 +262,152 @@ export function selectLine(
   const base = variant?.priceOre ?? item.basePriceOre;
   const unitPriceOre = base + chosen.reduce((sum, o) => sum + o.priceDeltaOre, 0);
   return { ok: true, item, variant, options: chosen, unitPriceOre };
+}
+
+// ---------- combos (F28) ----------
+
+export interface ComboData {
+  combos: Map<string, Combo>;
+  /** Slots per combo, in their order. */
+  slotsByCombo: Map<string, ComboSlot[]>;
+  /** Choices per slot, in their order. */
+  choicesBySlot: Map<string, ComboSlotChoice[]>;
+}
+
+/** Combos with their slots and choices (three queries). */
+export async function loadComboData(db: DbOrTx, comboIds: string[]): Promise<ComboData> {
+  const data: ComboData = { combos: new Map(), slotsByCombo: new Map(), choicesBySlot: new Map() };
+  if (comboIds.length === 0) return data;
+  const rows = await db.select().from(combosTable).where(inArray(combosTable.id, comboIds));
+  const slots = rows.length
+    ? await db
+        .select()
+        .from(comboSlots)
+        .where(
+          inArray(
+            comboSlots.comboId,
+            rows.map((c) => c.id),
+          ),
+        )
+        .orderBy(asc(comboSlots.sort), asc(comboSlots.id))
+    : [];
+  const choices = slots.length
+    ? await db
+        .select()
+        .from(comboSlotChoices)
+        .where(
+          inArray(
+            comboSlotChoices.slotId,
+            slots.map((s) => s.id),
+          ),
+        )
+        .orderBy(asc(comboSlotChoices.sort), asc(comboSlotChoices.id))
+    : [];
+  for (const c of rows) data.combos.set(c.id, c);
+  for (const sl of slots)
+    data.slotsByCombo.set(sl.comboId, [...(data.slotsByCombo.get(sl.comboId) ?? []), sl]);
+  for (const ch of choices)
+    data.choicesBySlot.set(ch.slotId, [...(data.choicesBySlot.get(ch.slotId) ?? []), ch]);
+  return data;
+}
+
+/** The menu items a combo's choices offer (to load with `loadMenuData`). */
+export const comboItemIds = (data: ComboData) => [
+  ...new Set([...data.choicesBySlot.values()].flat().map((c) => c.itemId)),
+];
+
+export interface ComboComponent {
+  slot: ComboSlot;
+  choice: ComboSlotChoice;
+  item: ItemRow;
+  variant: VariantRow | null;
+  qty: number;
+}
+
+export interface ComboSelection {
+  combo: Combo;
+  components: ComboComponent[];
+  unitPriceOre: number;
+}
+
+export type ComboResult =
+  | ({ ok: true } & ComboSelection)
+  | {
+      ok: false;
+      code: 'ITEM_UNAVAILABLE' | 'MODIFIER_INVALID';
+      reason: string;
+      /** The slot concerned. */
+      groupId?: string;
+      combo: Combo | null;
+    };
+
+/**
+ * Validates a combo and the parts picked for it against the live menu, and prices it: the combo
+ * price plus each part's supplement × its quantity. Slot rules fail with `MODIFIER_INVALID`
+ * (SLOT_MIN, SLOT_MAX, CHOICE_REMOVED, REPEAT_NOT_ALLOWED); a part that cannot be ordered fails
+ * the line with `ITEM_UNAVAILABLE` and the part's reason (e.g. SOLD_OUT).
+ */
+export function selectCombo(
+  menu: MenuData,
+  data: ComboData,
+  restaurantId: string,
+  comboId: string,
+  picks: readonly ComboChoicePick[],
+  check: LineCheck = {},
+): ComboResult {
+  const combo = data.combos.get(comboId);
+  const fail = (code: 'ITEM_UNAVAILABLE' | 'MODIFIER_INVALID', reason: string, groupId?: string) =>
+    ({ ok: false, code, reason, combo: combo ?? null, ...(groupId ? { groupId } : {}) }) as const;
+  if (!combo || combo.restaurantId !== restaurantId || combo.deletedAt) {
+    return fail('ITEM_UNAVAILABLE', 'REMOVED');
+  }
+  if (!combo.isAvailable) return fail('ITEM_UNAVAILABLE', 'UNAVAILABLE');
+  const slots = data.slotsByCombo.get(combo.id) ?? [];
+  const components: ComboComponent[] = [];
+  for (const pick of picks) {
+    const slot = slots.find((sl) => sl.id === pick.slotId);
+    const choice =
+      slot && (data.choicesBySlot.get(slot.id) ?? []).find((c) => c.id === pick.choiceId);
+    if (!slot || !choice) return fail('MODIFIER_INVALID', 'CHOICE_REMOVED', slot?.id);
+    const repeated = pick.qty > 1 || components.some((c) => c.choice.id === choice.id);
+    if (repeated && !slot.allowRepeat)
+      return fail('MODIFIER_INVALID', 'REPEAT_NOT_ALLOWED', slot.id);
+    const part = itemAvailability(menu, restaurantId, choice.itemId, check);
+    if (!part.ok) return fail('ITEM_UNAVAILABLE', part.reason, slot.id);
+    const variants = menu.variantsByItem.get(part.item.id) ?? [];
+    let variant: VariantRow | null = null;
+    if (choice.variantId) {
+      variant = variants.find((v) => v.id === choice.variantId) ?? null;
+      if (!variant) return fail('ITEM_UNAVAILABLE', 'VARIANT_REMOVED', slot.id);
+    } else if (variants.length > 0) {
+      variant = variants.find((v) => v.isDefault) ?? variants[0]!;
+    }
+    components.push({ slot, choice, item: part.item, variant, qty: pick.qty });
+  }
+  for (const slot of slots) {
+    const n = components.filter((c) => c.slot.id === slot.id).reduce((sum, c) => sum + c.qty, 0);
+    if (n < slot.minSelect) return fail('MODIFIER_INVALID', 'SLOT_MIN', slot.id);
+    if (n > slot.maxSelect) return fail('MODIFIER_INVALID', 'SLOT_MAX', slot.id);
+  }
+  // Parts in slot order, then as picked.
+  components.sort((a, b) => slots.indexOf(a.slot) - slots.indexOf(b.slot));
+  const unitPriceOre =
+    combo.priceOre + components.reduce((sum, c) => sum + c.choice.supplementOre * c.qty, 0);
+  return { ok: true, combo, components, unitPriceOre };
+}
+
+/**
+ * A combo line's gross split across its parts' VAT rates, in proportion to what the parts cost
+ * on their own (variant or base price × quantity); D18 largest remainder (⚖️ accountant).
+ */
+export function comboVatParts(components: ComboComponent[], lineTotalOre: number) {
+  const weights = components.map((c) => ({
+    rateBp: c.item.vatRateBp,
+    grossOre: (c.variant?.priceOre ?? c.item.basePriceOre) * c.qty,
+  }));
+  return [...allocateProportional(lineTotalOre, weights)]
+    .map(([rateBp, grossOre]) => ({ rateBp, grossOre }))
+    .sort((a, b) => b.rateBp - a.rateBp);
 }
 
 // ---------- scheduling ----------
@@ -285,10 +461,16 @@ export function slotAvailable(
 export interface PricedLine {
   line: PricingLine;
   available: boolean;
+  /** Item lines: the priced configuration. */
   selection: LineSelection | null;
   item: ItemRow | null;
+  /** F28 combo lines: the combo (null when it is gone) and, when orderable, the priced parts. */
+  combo: Combo | null;
+  comboSelection: ComboSelection | null;
   unitPriceOre: number | null;
   lineTotalOre: number;
+  /** The line total per VAT rate (one rate for an item; a combo may span several). */
+  vatParts: { rateBp: number; grossOre: number }[];
 }
 
 export interface PricedGroup {
@@ -359,9 +541,16 @@ export async function priceCart(
 ): Promise<CartQuote> {
   const { lines, point, at } = input;
   const restaurantIds = [...new Set(lines.map((l) => l.restaurantId))];
+  const comboData = await loadComboData(db, [
+    ...new Set(lines.flatMap((l) => (l.comboId ? [l.comboId] : []))),
+  ]);
+  const itemIds = new Set([
+    ...lines.flatMap((l) => (l.itemId ? [l.itemId] : [])),
+    ...comboItemIds(comboData),
+  ]);
   const [restaurantRows, menu, hours, speed] = await Promise.all([
     loadRestaurants(db, restaurantIds),
-    loadMenuData(db, restaurantIds, [...new Set(lines.map((l) => l.itemId))]),
+    loadMenuData(db, restaurantIds, [...itemIds]),
     hoursFor(db, restaurantIds, at),
     getSetting(db, 'discovery.delivery_speed_kmh'),
   ]);
@@ -380,12 +569,12 @@ export async function priceCart(
 
     const priced: PricedLine[] = lines
       .filter((l) => l.restaurantId === restaurantId)
-      .map((line) => {
-        const s = selectLine(menu, restaurantId, line.itemId, line.variantId, line.optionIds, {
-          at: orderTime,
-          fulfilment: prefs.fulfilment,
-        });
-        if (!s.ok) {
+      .map((line): PricedLine => {
+        const check = { at: orderTime, fulfilment: prefs.fulfilment };
+        const unavailable = (
+          s: { code: IssueCode; reason: string; groupId?: string },
+          parts: Pick<PricedLine, 'item' | 'combo'>,
+        ): PricedLine => {
           issues.push({
             code: s.code,
             lineId: line.id,
@@ -396,26 +585,68 @@ export async function priceCart(
             line,
             available: false,
             selection: null,
-            item: s.item,
+            comboSelection: null,
+            ...parts,
             unitPriceOre: null,
             lineTotalOre: 0,
+            vatParts: [],
+          };
+        };
+        const priceNotice = (unitPriceOre: number) => {
+          if (line.priceSeenOre !== null && line.priceSeenOre !== unitPriceOre) {
+            issues.push({
+              code: 'PRICE_CHANGED',
+              lineId: line.id,
+              previousUnitPriceOre: line.priceSeenOre,
+              unitPriceOre,
+            });
+          }
+        };
+        if (line.comboId) {
+          const c = selectCombo(
+            menu,
+            comboData,
+            restaurantId,
+            line.comboId,
+            line.comboChoices ?? [],
+            check,
+          );
+          if (!c.ok) return unavailable(c, { item: null, combo: c.combo });
+          priceNotice(c.unitPriceOre);
+          const lineTotalOre = c.unitPriceOre * line.qty;
+          return {
+            line,
+            available: true,
+            selection: null,
+            item: null,
+            combo: c.combo,
+            comboSelection: c,
+            unitPriceOre: c.unitPriceOre,
+            lineTotalOre,
+            vatParts: comboVatParts(c.components, lineTotalOre),
           };
         }
-        if (line.priceSeenOre !== null && line.priceSeenOre !== s.unitPriceOre) {
-          issues.push({
-            code: 'PRICE_CHANGED',
-            lineId: line.id,
-            previousUnitPriceOre: line.priceSeenOre,
-            unitPriceOre: s.unitPriceOre,
-          });
-        }
+        const s = selectLine(
+          menu,
+          restaurantId,
+          line.itemId ?? '',
+          line.variantId,
+          line.optionIds,
+          check,
+        );
+        if (!s.ok) return unavailable(s, { item: s.item, combo: null });
+        priceNotice(s.unitPriceOre);
+        const lineTotalOre = s.unitPriceOre * line.qty;
         return {
           line,
           available: true,
           selection: s,
           item: s.item,
+          combo: null,
+          comboSelection: null,
           unitPriceOre: s.unitPriceOre,
-          lineTotalOre: s.unitPriceOre * line.qty,
+          lineTotalOre,
+          vatParts: [{ rateBp: s.item.vatRateBp, grossOre: lineTotalOre }],
         };
       });
     const subtotalOre = priced.reduce((sum, l) => sum + l.lineTotalOre, 0);

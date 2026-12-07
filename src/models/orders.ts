@@ -1,4 +1,5 @@
 import type { CouponSnapshot } from '../config/coupons.js';
+import type { OrderComboSnapshot } from '../config/combos.js';
 import { notInArray, sql } from 'drizzle-orm';
 import {
   boolean,
@@ -249,7 +250,11 @@ export const orderItems = pgTable(
       .notNull()
       .references(() => restaurantOrders.id, { onDelete: 'cascade' }),
     restaurantId: uuid('restaurant_id').notNull(),
-    itemId: uuid('item_id').notNull(),
+    /** The menu item; null for a combo line (F28). */
+    itemId: uuid('item_id'),
+    /** F28: the combo, and what it was made of when ordered (names, parts, VAT split). */
+    comboId: uuid('combo_id'),
+    combo: jsonb('combo').$type<OrderComboSnapshot>(),
     nameDa: text('name_da').notNull(),
     nameEn: text('name_en'),
     variant: jsonb('variant').$type<{ id: string; nameDa: string; nameEn: string | null }>(),
@@ -266,6 +271,10 @@ export const orderItems = pgTable(
     index('order_items_order_idx').on(t.restaurantOrderId),
     check('order_items_line_total', sql`${t.lineTotalOre} = ${t.unitPriceOre} * ${t.qty}`),
     check('order_items_qty', sql`${t.qty} > 0`),
+    check(
+      'order_items_kind',
+      sql`(${t.itemId} is null) <> (${t.comboId} is null) and (${t.comboId} is null) = (${t.combo} is null)`,
+    ),
   ],
 );
 

@@ -70,6 +70,9 @@ const ItemsSchema = z.object({
   items: z.array(
     z.object({
       itemId: z.uuid(),
+      kind: z
+        .enum(['item', 'combo'])
+        .openapi({ description: 'F28: combos list their combo id as itemId' }),
       name: z.string(),
       nameEn: z.string().nullable(),
       qty: z.number().int(),

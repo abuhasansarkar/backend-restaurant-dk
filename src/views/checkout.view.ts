@@ -1,3 +1,5 @@
+import type { OrderComboSnapshot } from '../config/combos.js';
+import { comboLineView } from './cart.view.js';
 import type {
   CheckoutDetail,
   CheckoutIssue,
@@ -27,8 +29,9 @@ const quotedGroupView = (g: QuotedGroup, online: ReadonlySet<string>) => {
     lines: (p?.lines ?? []).map((l) => ({
       lineId: l.line.id,
       itemId: l.line.itemId,
-      nameDa: l.item?.nameDa ?? null,
-      nameEn: l.item?.nameEn ?? null,
+      comboId: l.line.comboId,
+      nameDa: l.item?.nameDa ?? l.combo?.nameDa ?? null,
+      nameEn: l.item?.nameEn ?? l.combo?.nameEn ?? null,
       variant: l.selection?.variant
         ? {
             id: l.selection.variant.id,
@@ -42,6 +45,7 @@ const quotedGroupView = (g: QuotedGroup, online: ReadonlySet<string>) => {
         nameEn: o.nameEn,
         priceDeltaOre: o.priceDeltaOre,
       })),
+      combo: comboLineView(l),
       qty: l.line.qty,
       note: l.line.note,
       available: l.available,
@@ -92,6 +96,24 @@ export const checkoutQuoteView = (q: CheckoutQuote) => ({
 
 type DetailOrder = CheckoutDetail['orders'][number];
 
+/** F28: a combo as the order keeps it (no VAT split; that is on the order's `vatBreakdown`). */
+export const orderComboView = (c: OrderComboSnapshot) => ({
+  id: c.comboId,
+  priceOre: c.priceOre,
+  components: c.components.map((p) => ({
+    slotId: p.slotId,
+    slotNameDa: p.slotNameDa,
+    slotNameEn: p.slotNameEn,
+    choiceId: p.choiceId,
+    itemId: p.itemId,
+    nameDa: p.nameDa,
+    nameEn: p.nameEn,
+    variant: p.variant,
+    qty: p.qty,
+    supplementOre: p.supplementOre,
+  })),
+});
+
 export const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
   id: order.id,
   orderNumber: order.orderNumber,
@@ -117,6 +139,9 @@ export const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
   items: items.map(({ item, modifiers }) => ({
     id: item.id,
     itemId: item.itemId,
+    /** F28: set on combo lines (then `itemId` is null), with the parts as ordered. */
+    comboId: item.comboId,
+    combo: item.combo ? orderComboView(item.combo) : null,
     nameDa: item.nameDa,
     nameEn: item.nameEn,
     variant: item.variant,

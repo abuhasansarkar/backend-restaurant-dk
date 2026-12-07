@@ -12,6 +12,7 @@ import {
 } from '../config/reviews.js';
 import { merchantMemberships, restaurants } from '../models/merchants.js';
 import { orderItemModifiers, orderItems, restaurantOrders } from '../models/orders.js';
+import type { CartLineInput } from './cart.service.js';
 import {
   favorites,
   restaurantRatingStats,
@@ -621,14 +622,29 @@ export function createReviewService({ db }: { db: Db }) {
               ),
             )
         : [];
-      return items.map((i) => ({
-        itemId: i.itemId,
-        name: i.nameDa,
-        variantId: i.variant?.id ?? null,
-        optionIds: mods.filter((m) => m.orderItemId === i.id).map((m) => m.optionId),
-        qty: i.qty,
-        note: i.note,
-      }));
+      return items.map((i): CartLineInput & { name: string } =>
+        i.combo
+          ? {
+              // F28: the same parts again (checked against today's combo).
+              comboId: i.combo.comboId,
+              choices: i.combo.components.map((c) => ({
+                slotId: c.slotId,
+                choiceId: c.choiceId,
+                qty: c.qty,
+              })),
+              name: i.nameDa,
+              qty: i.qty,
+              note: i.note,
+            }
+          : {
+              itemId: i.itemId!,
+              name: i.nameDa,
+              variantId: i.variant?.id ?? null,
+              optionIds: mods.filter((m) => m.orderItemId === i.id).map((m) => m.optionId),
+              qty: i.qty,
+              note: i.note,
+            },
+      );
     },
   };
 }

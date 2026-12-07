@@ -7,8 +7,11 @@ import { createAuthController } from '../controllers/auth.controller.js';
 import { createMediaController } from '../controllers/media.controller.js';
 import { createMenuController } from '../controllers/menu.controller.js';
 import { createZoneController } from '../controllers/zone.controller.js';
+import { createComboController } from '../controllers/combo.controller.js';
 import { createCouponController } from '../controllers/coupon.controller.js';
+import { createComboService } from '../services/combo.service.js';
 import { createCouponService } from '../services/coupon.service.js';
+import * as comboV from '../validators/combo.validators.js';
 import * as couponV from '../validators/coupon.validators.js';
 import { createCartController } from '../controllers/cart.controller.js';
 import { createDiscoveryController } from '../controllers/discovery.controller.js';
@@ -221,6 +224,9 @@ export function apiRoutes(deps: AppDeps): Router {
     publicUrl,
   });
   const zoneController = createZoneController({ zones: createZoneService({ db: deps.db }) });
+  const comboController = createComboController({
+    combos: createComboService({ db: deps.db, redis: deps.redis }),
+  });
   const couponController = createCouponController({
     coupons: createCouponService({ db: deps.db }),
   });
@@ -498,6 +504,18 @@ export function apiRoutes(deps: AppDeps): Router {
         couponController.deactivate,
       ],
       'coupon.delete': [validate({ params: couponV.couponParams }), couponController.remove],
+      'combo.list': comboController.list,
+      'combo.create': [validate({ body: comboV.createComboBody }), comboController.create],
+      'combo.get': [validate({ params: comboV.comboParams }), comboController.get],
+      'combo.update': [
+        validate({ params: comboV.comboParams, body: comboV.updateComboBody }),
+        comboController.update,
+      ],
+      'combo.availability': [
+        validate({ params: comboV.comboParams, body: comboV.comboAvailabilityBody }),
+        comboController.availability,
+      ],
+      'combo.delete': [validate({ params: comboV.comboParams }), comboController.remove],
       'order.list': [
         validate({ params: ov.restaurantOrdersParams, query: ov.merchantOrdersQuery }),
         orderController.list,

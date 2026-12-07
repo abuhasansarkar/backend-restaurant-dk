@@ -472,6 +472,49 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'coupon.manage',
   },
+  // --- Combos / meal deals (F28): managed with the menu ---
+  {
+    id: 'combo.list',
+    method: 'get',
+    path: '/restaurants/:restaurantId/menu/combos',
+    scope: 'restaurant',
+    permission: 'menu.read',
+  },
+  {
+    id: 'combo.create',
+    method: 'post',
+    path: '/restaurants/:restaurantId/menu/combos',
+    scope: 'restaurant',
+    permission: 'menu.write',
+  },
+  {
+    id: 'combo.get',
+    method: 'get',
+    path: '/restaurants/:restaurantId/menu/combos/:comboId',
+    scope: 'restaurant',
+    permission: 'menu.read',
+  },
+  {
+    id: 'combo.update',
+    method: 'patch',
+    path: '/restaurants/:restaurantId/menu/combos/:comboId',
+    scope: 'restaurant',
+    permission: 'menu.write',
+  },
+  {
+    id: 'combo.availability',
+    method: 'post',
+    path: '/restaurants/:restaurantId/menu/combos/:comboId/availability',
+    scope: 'restaurant',
+    permission: 'menu.write',
+  },
+  {
+    id: 'combo.delete',
+    method: 'delete',
+    path: '/restaurants/:restaurantId/menu/combos/:comboId',
+    scope: 'restaurant',
+    permission: 'menu.write',
+  },
   // --- Orders (F14) ---
   {
     id: 'order.list',
