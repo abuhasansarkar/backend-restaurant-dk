@@ -197,6 +197,13 @@
       "when": 1796638266552,
       "tag": "0027_audit_maintenance",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796645843953,
+      "tag": "0028_email_verification_codes",
+      "breakpoints": true
     }
   ]
 }

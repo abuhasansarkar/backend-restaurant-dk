@@ -19,15 +19,16 @@ export function frontendLink(base: string, locale: Locale, path: string, token: 
 }
 
 export const authEmails = {
-  verifyEmail(locale: Locale, link: string): Email {
+  /** The link (24 hours) and the same check as a 6-digit code to type in (30 minutes). */
+  verifyEmail(locale: Locale, link: string, code: string): Email {
     return locale === 'da'
       ? {
-          subject: 'Bekræft din e-mail',
-          text: `Velkommen til Restaurant DK!\n\nBekræft din e-mailadresse her (linket virker i 24 timer):\n${link}${footer.da}`,
+          subject: `${code} er din kode til Restaurant DK`,
+          text: `Velkommen til Restaurant DK!\n\nBekræft din e-mailadresse her (linket virker i 24 timer):\n${link}\n\nEller skriv denne kode i appen (den virker i 30 minutter):\n${code}\n\nDel ikke koden med andre.${footer.da}`,
         }
       : {
-          subject: 'Confirm your email',
-          text: `Welcome to Restaurant DK!\n\nConfirm your email address here (the link works for 24 hours):\n${link}${footer.en}`,
+          subject: `${code} is your Restaurant DK code`,
+          text: `Welcome to Restaurant DK!\n\nConfirm your email address here (the link works for 24 hours):\n${link}\n\nOr enter this code in the app (it works for 30 minutes):\n${code}\n\nDo not share the code.${footer.en}`,
         };
   },
 

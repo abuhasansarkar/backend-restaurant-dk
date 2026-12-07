@@ -4,6 +4,7 @@ import type { Mailer } from '../../integrations/email/mailer.js';
 import { emailTokens, type EmailTokenPurpose } from '../../models/auth.js';
 import { usersRepository } from '../../repositories/users.repository.js';
 import { AUTH_EVENTS } from '../../services/auth.service.js';
+import { issueEmailVerificationCode } from '../../services/email-code.service.js';
 import { randomToken, sha256 } from '../../utils/crypto.js';
 import { authEmails, frontendLink } from '../../views/emails/auth.emails.js';
 import type { DomainEventJob } from '../queues.js';
@@ -12,6 +13,8 @@ export interface AuthEmailDeps {
   db: Db;
   mailer: Mailer;
   appPublicUrl: string;
+  /** Keys the HMAC of the email verification code. */
+  encryptionKey: Buffer;
 }
 
 const TOKEN_TTL_MS: Record<EmailTokenPurpose, number> = {
@@ -21,7 +24,8 @@ const TOKEN_TTL_MS: Record<EmailTokenPurpose, number> = {
 
 /**
  * The secret link token is created here, in the worker, so it never sits in the outbox table.
- * A retried job creates a fresh token; older unused ones simply expire.
+ * A retried job creates a fresh token; older unused ones simply expire. The verification code is
+ * made the same way, and a new one replaces the older open code.
  */
 async function createLinkToken(db: Db, userId: string, purpose: EmailTokenPurpose) {
   const token = randomToken();
@@ -51,9 +55,11 @@ export async function handleAuthEmailEvent(event: DomainEventJob, deps: AuthEmai
     case AUTH_EVENTS.emailVerificationRequested: {
       if (user.emailVerifiedAt) return;
       const token = await createLinkToken(deps.db, user.id, 'verify_email');
+      const code = await issueEmailVerificationCode(deps.db, deps.encryptionKey, user.id);
       email = authEmails.verifyEmail(
         user.locale,
         frontendLink(base, user.locale, '/verify', token),
+        code,
       );
       break;
     }

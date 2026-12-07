@@ -1,0 +1,3 @@
+ALTER TABLE "otp_codes" ALTER COLUMN "phone_e164" DROP NOT NULL;--> statement-breakpoint
+CREATE INDEX "otp_codes_user_lookup_idx" ON "otp_codes" USING btree ("user_id","purpose","created_at") WHERE "otp_codes"."user_id" is not null;--> statement-breakpoint
+ALTER TABLE "otp_codes" ADD CONSTRAINT "otp_codes_channel" CHECK (case when "otp_codes"."purpose" = 'verify_email' then "otp_codes"."phone_e164" is null and "otp_codes"."user_id" is not null else "otp_codes"."phone_e164" is not null end);

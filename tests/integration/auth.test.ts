@@ -1,11 +1,11 @@
-import { eq, isNull } from 'drizzle-orm';
+import { desc, eq, isNull } from 'drizzle-orm';
 import type { Express } from 'express';
 import request, { type Response } from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { hash } from '@node-rs/argon2';
 import { handleAuthEmailEvent } from '../../src/jobs/handlers/auth-emails.handler.js';
 import { MemoryMailer } from '../../src/integrations/email/mailer.js';
-import { refreshTokens } from '../../src/models/auth.js';
+import { otpCodes, refreshTokens } from '../../src/models/auth.js';
 import { outbox } from '../../src/models/platform.js';
 import { adminUsers, users } from '../../src/models/users.js';
 import { encrypt, sha256 } from '../../src/utils/crypto.js';
@@ -86,7 +86,12 @@ async function deliverEmails() {
         payload: row.payload as Record<string, unknown>,
         occurredAt: row.createdAt.toISOString(),
       },
-      { db: infra.deps.db, mailer, appPublicUrl: 'http://localhost:3000' },
+      {
+        db: infra.deps.db,
+        mailer,
+        appPublicUrl: 'http://localhost:3000',
+        encryptionKey: TEST_ENCRYPTION_KEY,
+      },
     );
     await infra.deps.db
       .update(outbox)
@@ -101,6 +106,16 @@ function tokenFromLastEmail(to: string) {
   if (!match?.[1]) throw new Error(`no token email for ${to}`);
   return decodeURIComponent(match[1]);
 }
+
+function codeFromLastEmail(to: string) {
+  const email = [...mailer.sent].reverse().find((m) => m.to === to);
+  const match = email?.text.match(/^(\d{6})$/m);
+  if (!match?.[1]) throw new Error(`no code email for ${to}`);
+  return match[1];
+}
+
+/** A wrong code that is never the real one. */
+const otherCode = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, '0');
 
 let counter = 0;
 const uniqueEmail = () => `user${Date.now()}${counter++}@example.dk`;
@@ -184,6 +199,165 @@ describe('registration and email verification', () => {
     });
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ code: 'WEAK_PASSWORD', reason: 'TOO_COMMON' });
+  });
+});
+
+describe('email verification by code, and resending the email', () => {
+  async function registered(locale: 'da' | 'en' = 'da') {
+    const email = uniqueEmail();
+    const client = new Client(app);
+    const res = await client.post('/api/v1/auth/register', {
+      email,
+      password: PASSWORD,
+      firstName: 'Bo',
+      lastName: 'Holm',
+      locale,
+    });
+    expect(res.status).toBe(202);
+    await deliverEmails();
+    return { email, client };
+  }
+
+  it('the email carries a link and a 6-digit code; the code verifies once and closes the link', async () => {
+    const { email, client } = await registered('en');
+    const sent = mailer.sent.find((m) => m.to === email)!;
+    const code = codeFromLastEmail(email);
+    expect(sent.subject).toBe(`${code} is your Restaurant DK code`);
+    expect(sent.text).toContain('it works for 30 minutes');
+    const [row] = await infra.deps.db
+      .select()
+      .from(otpCodes)
+      .where(eq(otpCodes.purpose, 'verify_email'))
+      .orderBy(desc(otpCodes.createdAt))
+      .limit(1);
+    expect(row).toMatchObject({ phoneE164: null });
+    expect(row!.codeHash).not.toContain(code);
+
+    // Address is case-insensitive, like sign-in.
+    const ok = await client.post('/api/v1/auth/verify-email/code', {
+      email: email.toUpperCase(),
+      code,
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(204);
+    const again = await client.post('/api/v1/auth/verify-email/code', { email, code });
+    expect(again.body.code).toBe('OTP_EXPIRED');
+    const link = await client.post('/api/v1/auth/verify-email', {
+      token: tokenFromLastEmail(email),
+    });
+    expect(link.body.code).toBe('TOKEN_INVALID');
+    const login = await client.post('/api/v1/auth/login', { email, password: PASSWORD });
+    expect(login.body.user.emailVerified).toBe(true);
+  });
+
+  it('wrong codes count down and end the code; unknown addresses look like an expired code', async () => {
+    const { email, client } = await registered();
+    const code = codeFromLastEmail(email);
+    for (let left = 4; left >= 1; left--) {
+      const res = await client.post('/api/v1/auth/verify-email/code', {
+        email,
+        code: otherCode(code),
+      });
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ code: 'OTP_INVALID', attemptsLeft: left });
+    }
+    const fifth = await client.post('/api/v1/auth/verify-email/code', {
+      email,
+      code: otherCode(code),
+    });
+    expect(fifth.body.code).toBe('OTP_EXPIRED');
+    // The right code no longer helps.
+    expect((await client.post('/api/v1/auth/verify-email/code', { email, code })).body.code).toBe(
+      'OTP_EXPIRED',
+    );
+    expect(
+      (
+        await client.post('/api/v1/auth/verify-email/code', {
+          email: uniqueEmail(),
+          code: '123456',
+        })
+      ).body.code,
+    ).toBe('OTP_EXPIRED');
+    expect(
+      (await client.post('/api/v1/auth/verify-email/code', { email, code: '12345' })).status,
+    ).toBe(400);
+  });
+
+  it('resend: same answer for every address, a new code replaces the old one', async () => {
+    const { email, client } = await registered();
+    const verified = await registerVerified();
+    const first = codeFromLastEmail(email);
+    mailer.sent.length = 0;
+
+    for (const address of [email, verified, uniqueEmail()]) {
+      const res = await new Client(app).post('/api/v1/auth/verify-email/resend', {
+        email: address,
+      });
+      expect(res.status).toBe(202);
+      expect(res.body).toEqual({ status: 'check_your_email' });
+    }
+    await deliverEmails();
+    // Only the unverified account gets an email.
+    expect(mailer.sent.map((m) => m.to)).toEqual([email]);
+    const second = codeFromLastEmail(email);
+
+    if (second !== first) {
+      const old = await client.post('/api/v1/auth/verify-email/code', { email, code: first });
+      expect(old.body.code).toBe('OTP_INVALID');
+    }
+    expect(
+      (await client.post('/api/v1/auth/verify-email/code', { email, code: second })).status,
+    ).toBe(204);
+  });
+
+  it('verifying by link closes the open code', async () => {
+    const { email, client } = await registered();
+    const code = codeFromLastEmail(email);
+    expect(
+      (
+        await client.post('/api/v1/auth/verify-email', {
+          token: tokenFromLastEmail(email),
+        })
+      ).status,
+    ).toBe(204);
+    expect((await client.post('/api/v1/auth/verify-email/code', { email, code })).body.code).toBe(
+      'OTP_EXPIRED',
+    );
+    const [row] = await infra.deps.db
+      .select()
+      .from(otpCodes)
+      .where(eq(otpCodes.purpose, 'verify_email'))
+      .orderBy(desc(otpCodes.createdAt))
+      .limit(1);
+    expect(row!.consumedAt).toBeNull();
+    expect(row!.expiresAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('resend is limited to 3 per address per 15 minutes', async () => {
+    const { email } = await registered();
+    for (let i = 0; i < 3; i++) {
+      expect(
+        (await new Client(app).post('/api/v1/auth/verify-email/resend', { email })).status,
+      ).toBe(202);
+    }
+    const limited = await new Client(app).post('/api/v1/auth/verify-email/resend', { email });
+    expect(limited.status).toBe(429);
+    // Another address is not affected.
+    expect(
+      (
+        await new Client(app).post('/api/v1/auth/verify-email/resend', {
+          email: uniqueEmail(),
+        })
+      ).status,
+    ).toBe(202);
+  });
+
+  it('a phone code request cannot use the email purpose', async () => {
+    const res = await new Client(app).post('/api/v1/auth/otp/request', {
+      phone: '+4520123456',
+      purpose: 'verify_email',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_FAILED');
   });
 });
 

@@ -420,6 +420,8 @@ const BODIES: Record<string, unknown> = {
     code: '{{totpCode}}',
   },
   'POST /api/v1/auth/verify-email': { token: 'paste-the-token-from-the-email-in-mailpit' },
+  'POST /api/v1/auth/verify-email/code': { email: '{{customerEmail}}', code: '123456' },
+  'POST /api/v1/auth/verify-email/resend': { email: '{{customerEmail}}' },
   'POST /api/v1/auth/password/forgot': { email: '{{customerEmail}}' },
   'POST /api/v1/auth/password/reset': {
     token: 'paste-the-token-from-the-email-in-mailpit',
@@ -880,6 +882,10 @@ const NOTES: Record<string, string> = {
   'POST /api/v1/merchant/applications':
     'Sign in as the **customer** first (an account without a merchant). Uses the unclaimed demo terminal; approve it in Admin.',
   'POST /api/v1/auth/otp/verify': 'In development the SMS code is printed in the API log.',
+  'POST /api/v1/auth/verify-email/code':
+    'Register a new account, then type the 6-digit code from the email in Mailpit (http://localhost:8025). The demo customer is already verified, so here it answers 400 `OTP_EXPIRED`.',
+  'POST /api/v1/auth/verify-email/resend':
+    'Always 202. Only an unverified account gets a new email (link and code) in Mailpit; the demo customer is verified, so nothing is sent.',
   [`POST ${R}/orders/{orderId}/reject`]:
     'Here it answers 409 `ORDER_TRANSITION_NOT_ALLOWED`: the order was accepted above. Reject a new order (place one in "2d · Checkout") to see it work.',
   [`GET ${R}/orders`]:

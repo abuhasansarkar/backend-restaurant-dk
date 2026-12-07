@@ -19,9 +19,11 @@ import type {
   OtpRequestBody,
   OtpVerifyBody,
   RegisterBody,
+  ResendVerificationBody,
   ResetPasswordBody,
   TokenBody,
   TotpVerifyBody,
+  VerifyEmailCodeBody,
 } from '../validators/auth.validators.js';
 import { membershipSummary } from '../views/merchant.view.js';
 import { sessionView } from '../views/session.view.js';
@@ -102,6 +104,17 @@ export function createAuthController({ config, authService, otpService, tokens, 
   const verifyEmail: RequestHandler = async (req, res) => {
     await authService.verifyEmail((req.valid.body as TokenBody).token);
     res.status(204).end();
+  };
+
+  const verifyEmailCode: RequestHandler = async (req, res) => {
+    await authService.verifyEmailCode(req.valid.body as VerifyEmailCodeBody);
+    res.status(204).end();
+  };
+
+  const resendVerification: RequestHandler = async (req, res) => {
+    await authService.resendVerification((req.valid.body as ResendVerificationBody).email);
+    // Same answer whether or not the address has an unverified account.
+    res.status(202).json({ status: 'check_your_email' });
   };
 
   const forgotPassword: RequestHandler = async (req, res) => {
@@ -191,6 +204,8 @@ export function createAuthController({ config, authService, otpService, tokens, 
     logout,
     logoutAll,
     verifyEmail,
+    verifyEmailCode,
+    resendVerification,
     forgotPassword,
     resetPassword,
     requestOtp,

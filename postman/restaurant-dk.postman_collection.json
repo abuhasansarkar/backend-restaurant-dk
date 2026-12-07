@@ -1117,6 +1117,92 @@
           ]
         },
         {
+          "name": "Verify the email with the 6-digit code from the email",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"code\": \"123456\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/verify-email/code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "verify-email",
+                "code"
+              ]
+            },
+            "description": "The verification email carries a link (24 hours) and a 6-digit code (30 minutes). Only the newest code works; five wrong tries end it. An unknown, inactive or already verified address answers `OTP_EXPIRED`. Using the code also ends the link, and the other way round. Limits: 20 per IP and 10 per address per 15 min.\n\nRegister a new account, then type the 6-digit code from the email in Mailpit (http://localhost:8025). The demo customer is already verified, so here it answers 400 `OTP_EXPIRED`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('planned error 400 OTP_EXPIRED|OTP_INVALID', () => {",
+                  "  pm.expect([400]).to.include(pm.response.code);",
+                  "  pm.expect([\"OTP_EXPIRED\",\"OTP_INVALID\"]).to.include(pm.response.json().code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send the verification email again (always 202)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/verify-email/resend",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "verify-email",
+                "resend"
+              ]
+            },
+            "description": "A new link and code; the older code stops working. The answer is the same for every address: only an active, unverified account gets an email. Limits: 10 per IP per hour, 3 per address per 15 min and 10 per day.\n\nAlways 202. Only an unverified account gets a new email (link and code) in Mailpit; the demo customer is verified, so nothing is sent."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 202', () => pm.response.to.have.status(202));",
+                  "if (pm.response.code === 202) pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"type\":\"object\",\"properties\":{\"status\":{\"type\":\"string\",\"enum\":[\"check_your_email\"]}},\"required\":[\"status\"]}));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Request a password reset email (always 202)",
           "request": {
             "method": "POST",
@@ -5154,13 +5240,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T11:43:18.136Z",
+                  "value": "2026-12-07T13:20:41.738Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T11:43:18.136Z",
+                  "value": "2026-12-07T13:20:41.738Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -5457,13 +5543,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T11:43:18.136Z",
+                  "value": "2026-12-07T13:20:41.738Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T11:43:18.136Z",
+                  "value": "2026-12-07T13:20:41.738Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -6039,13 +6125,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-07T11:43:18.137Z",
+                  "value": "2026-12-07T13:20:41.740Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T11:43:18.137Z",
+                  "value": "2026-12-07T13:20:41.740Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -7258,7 +7344,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-07T11:43:18.137Z",
+                  "value": "2026-12-07T13:20:41.740Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -14417,13 +14503,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T11:43:18.139Z",
+                  "value": "2026-12-07T13:20:41.742Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T11:43:18.139Z",
+                  "value": "2026-12-07T13:20:41.742Z",
                   "disabled": true,
                   "description": "optional"
                 },

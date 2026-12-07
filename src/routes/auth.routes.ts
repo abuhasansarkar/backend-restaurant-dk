@@ -13,9 +13,11 @@ import {
   otpRequestBody,
   otpVerifyBody,
   registerBody,
+  resendVerificationBody,
   resetPasswordBody,
   tokenBody,
   totpVerifyBody,
+  verifyEmailCodeBody,
 } from '../validators/auth.validators.js';
 
 const MIN = 60;
@@ -68,6 +70,23 @@ export function authRoutes(deps: AppDeps, controller: ReturnType<typeof createAu
     limit('auth:verify-email:ip', 20, 15 * MIN),
     validate({ body: tokenBody }),
     controller.verifyEmail,
+  );
+  // Same answer whatever the address; per-address limits keep someone's inbox from being flooded.
+  router.post(
+    '/verify-email/resend',
+    limit('auth:verify-resend:ip', 10, 60 * MIN),
+    limit('auth:verify-resend:email', 3, 15 * MIN, emailKey),
+    limit('auth:verify-resend:email-day', 10, 24 * 60 * MIN, emailKey),
+    validate({ body: resendVerificationBody }),
+    controller.resendVerification,
+  );
+  // Five wrong tries end a code; these limits bound guessing across codes.
+  router.post(
+    '/verify-email/code',
+    limit('auth:verify-code:ip', 20, 15 * MIN),
+    limit('auth:verify-code:email', 10, 15 * MIN, emailKey),
+    validate({ body: verifyEmailCodeBody }),
+    controller.verifyEmailCode,
   );
   router.post(
     '/password/forgot',

@@ -15,6 +15,7 @@ import { AppError, getPgErrorCode } from '../utils/errors.js';
 import { checkPasswordPolicy } from '../utils/password-policy.js';
 import { verifyTotp } from '../utils/totp.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
+import { closeEmailCodes, consumeEmailCode, emailCodeError } from './email-code.service.js';
 import { enqueueEvent } from './outbox.service.js';
 import type { TokenService } from './token.service.js';
 
@@ -413,6 +414,54 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
           .returning({ userId: emailTokens.userId });
         if (!token) throw Err.tokenInvalid();
         await usersRepository.update(tx, token.userId, { emailVerifiedAt: new Date() });
+        await closeEmailCodes(tx, token.userId);
+      });
+    },
+
+    /**
+     * The 6-digit code from the verification email. An unknown, inactive or already verified
+     * address answers like an expired code (no enumeration).
+     */
+    async verifyEmailCode(input: { email: string; code: string }): Promise<void> {
+      const user = await usersRepository.findByEmail(db, normalizeEmail(input.email));
+      if (!user || user.status !== 'active' || user.emailVerifiedAt) {
+        throw emailCodeError({ ok: false, error: 'expired' });
+      }
+      const outcome = await db.transaction(async (tx) => {
+        const result = await consumeEmailCode(tx, config.encryptionKey, user.id, input.code);
+        if (!result.ok) return result;
+        await usersRepository.update(tx, user.id, { emailVerifiedAt: new Date() });
+        // The link of the same email stops working too.
+        await tx
+          .update(emailTokens)
+          .set({ usedAt: new Date() })
+          .where(
+            and(
+              eq(emailTokens.userId, user.id),
+              eq(emailTokens.purpose, 'verify_email'),
+              isNull(emailTokens.usedAt),
+            ),
+          );
+        return result;
+      });
+      // Thrown after the commit, so a wrong try is counted.
+      if (!outcome.ok) throw emailCodeError(outcome);
+    },
+
+    /**
+     * Sends a fresh verification email (new link and code). Always succeeds outwardly: an unknown,
+     * inactive or already verified address gets nothing (no enumeration).
+     */
+    async resendVerification(email: string): Promise<void> {
+      const user = await usersRepository.findByEmail(db, normalizeEmail(email));
+      if (!user || user.status !== 'active' || user.emailVerifiedAt) return;
+      await db.transaction(async (tx) => {
+        await enqueueEvent(tx, {
+          aggregate: 'user',
+          aggregateId: user.id,
+          eventType: AUTH_EVENTS.emailVerificationRequested,
+          payload: { userId: user.id, resend: true },
+        });
       });
     },
 

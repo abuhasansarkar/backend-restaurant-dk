@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { OTP_PURPOSES } from '../models/auth.js';
+import { PHONE_OTP_PURPOSES } from '../models/auth.js';
 import { LOCALES } from '../models/users.js';
 
 // Detailed password rules (length, common, breached) are checked in the service so the client
@@ -27,6 +27,12 @@ export const tokenBody = z.object({ token: z.string().min(10).max(200) });
 
 export const forgotPasswordBody = z.object({ email });
 
+/** A fresh verification email (link and code). */
+export const resendVerificationBody = z.object({ email });
+
+/** The 6-digit code from the verification email. */
+export const verifyEmailCodeBody = z.object({ email, code: z.string().regex(/^\d{6}$/) });
+
 export const resetPasswordBody = z.object({
   token: z.string().min(10).max(200),
   password,
@@ -34,13 +40,13 @@ export const resetPasswordBody = z.object({
 
 export const otpRequestBody = z.object({
   phone,
-  purpose: z.enum(OTP_PURPOSES),
+  purpose: z.enum(PHONE_OTP_PURPOSES),
   locale: z.enum(LOCALES).optional(),
 });
 
 export const otpVerifyBody = z.object({
   phone,
-  purpose: z.enum(OTP_PURPOSES),
+  purpose: z.enum(PHONE_OTP_PURPOSES),
   code: z.string().regex(/^\d{6}$/),
 });
 
@@ -49,6 +55,8 @@ export type LoginBody = z.infer<typeof loginBody>;
 export type TotpVerifyBody = z.infer<typeof totpVerifyBody>;
 export type TokenBody = z.infer<typeof tokenBody>;
 export type ForgotPasswordBody = z.infer<typeof forgotPasswordBody>;
+export type ResendVerificationBody = z.infer<typeof resendVerificationBody>;
+export type VerifyEmailCodeBody = z.infer<typeof verifyEmailCodeBody>;
 export type ResetPasswordBody = z.infer<typeof resetPasswordBody>;
 export type OtpRequestBody = z.infer<typeof otpRequestBody>;
 export type OtpVerifyBody = z.infer<typeof otpVerifyBody>;

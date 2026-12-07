@@ -84,6 +84,7 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
 - **CSRF:** on unsafe requests that carry those cookies, send the readable `rdk_csrf` cookie value in the `x-csrf-token` header.
 - Non-browser clients may send `Authorization: Bearer <access token>` instead.
 - Admins always need TOTP. Emails (verification, reset) are sent by the worker; in development open Mailpit at http://localhost:8025. SMS codes are printed to the API log (`[dev SMS]`).
+- **Email verification:** the email has a link (24 h) and a 6-digit code (30 min). Verify with `POST /auth/verify-email` `{token}` or `POST /auth/verify-email/code` `{email, code}`; `POST /auth/verify-email/resend` `{email}` sends a new one (always 202, rate-limited per address).
 
 ## Authorization (F03)
 

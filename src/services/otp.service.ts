@@ -5,7 +5,7 @@ import type { AuthConfig } from '../config/app-config.js';
 import type { Db } from '../config/db.js';
 import { logger } from '../config/logger.js';
 import type { SmsProvider } from '../integrations/sms/sms-provider.js';
-import { otpCodes, type OtpPurpose } from '../models/auth.js';
+import { otpCodes, type PhoneOtpPurpose } from '../models/auth.js';
 import type { Locale } from '../models/users.js';
 import { hmacSha256, numericCode, safeEqual } from '../utils/crypto.js';
 import { AppError } from '../utils/errors.js';
@@ -50,7 +50,7 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
     }),
   };
 
-  const hashCode = (phone: string, purpose: OtpPurpose, code: string) =>
+  const hashCode = (phone: string, purpose: PhoneOtpPurpose, code: string) =>
     hmacSha256(config.encryptionKey, `${purpose}:${phone}:${code}`);
 
   function parsePhone(input: string): string {
@@ -82,7 +82,7 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
   return {
     async request(input: {
       phone: string;
-      purpose: OtpPurpose;
+      purpose: PhoneOtpPurpose;
       userId?: string;
       locale: Locale;
       ip?: string;
@@ -131,7 +131,7 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
     /** Returns the verified E.164 phone number. */
     async verify(input: {
       phone: string;
-      purpose: OtpPurpose;
+      purpose: PhoneOtpPurpose;
       code: string;
       userId?: string;
     }): Promise<string> {

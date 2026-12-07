@@ -5,9 +5,11 @@ import {
   otpRequestBody,
   otpVerifyBody,
   registerBody,
+  resendVerificationBody,
   resetPasswordBody,
   tokenBody,
   totpVerifyBody,
+  verifyEmailCodeBody,
 } from '../../validators/auth.validators.js';
 import { MERCHANT_STATUSES, STAFF_ROLES } from '../../models/merchants.js';
 import { problemResponse, registry } from '../registry.js';
@@ -144,6 +146,38 @@ registry.registerPath({
   summary: 'Confirm an email address with the emailed token',
   request: body(tokenBody),
   responses: { 204: { description: 'Verified' }, 400: problemResponse('TOKEN_INVALID') },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/verify-email/code',
+  tags: ['Auth'],
+  summary: 'Verify the email with the 6-digit code from the email',
+  description:
+    'The verification email carries a link (24 hours) and a 6-digit code (30 minutes). Only the newest code works; five wrong tries end it. An unknown, inactive or already verified address answers `OTP_EXPIRED`. Using the code also ends the link, and the other way round. Limits: 20 per IP and 10 per address per 15 min.',
+  request: body(verifyEmailCodeBody),
+  responses: {
+    204: { description: 'Verified' },
+    400: problemResponse('OTP_INVALID (with attemptsLeft), OTP_EXPIRED'),
+    429: problemResponse('Rate limited'),
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/verify-email/resend',
+  tags: ['Auth'],
+  summary: 'Send the verification email again (always 202)',
+  description:
+    'A new link and code; the older code stops working. The answer is the same for every address: only an active, unverified account gets an email. Limits: 10 per IP per hour, 3 per address per 15 min and 10 per day.',
+  request: body(resendVerificationBody),
+  responses: {
+    202: {
+      description: 'Accepted',
+      ...json(z.object({ status: z.literal('check_your_email') })),
+    },
+    ...errors,
+  },
 });
 
 registry.registerPath({

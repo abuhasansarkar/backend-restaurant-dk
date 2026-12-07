@@ -30,6 +30,10 @@ export const EXPECTED_ERRORS: Record<string, { status: number | number[]; code: 
     code: ['TOKEN_INVALID'],
   },
   'Verify an SMS code': { status: 400, code: ['OTP_INVALID'] },
+  'Verify the email with the 6-digit code from the email': {
+    status: 400,
+    code: ['OTP_EXPIRED', 'OTP_INVALID'],
+  },
   'Download the export (JSON file)': { status: 409, code: ['EXPORT_NOT_READY'] },
   'Delete my account': { status: 403, code: ['REAUTH_FAILED'] },
   'Reject with a reason': { status: 409, code: ['ORDER_TRANSITION_NOT_ALLOWED'] },
