@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Restaurant DK API (local)",
-    "description": "Generated from the OpenAPI document by `npm run postman`. Every API endpoint is included.\n\n1. `docker compose up -d --wait`, `npm run db:migrate`, `npm run db:seed:dev`, `npm run dev` (and `npm run dev:worker` for events, image processing and revalidation).\n2. Check the `baseUrl` collection variable (default http://localhost:4400, from PORT in .env).\n3. Run a request in **0 · Start here**, then anything else. Created ids are saved into collection variables automatically.\n\nAll demo accounts use the password `Demo-Restaurant-2026`. Docs UI: {{baseUrl}}/api/v1/docs",
+    "description": "Generated from the OpenAPI document by `npm run postman`. Every API endpoint is included.\n\n1. `docker compose up -d --wait`, `npm run db:migrate`, `npm run db:seed:dev`, `npm run dev` (and `npm run dev:worker` for events, image processing and revalidation).\n2. Check the `baseUrl` collection variable (default http://localhost:4000, from PORT in .env).\n3. Run a request in **0 · Start here**, then anything else. Created ids are saved into collection variables automatically.\n\nAll demo accounts use the password `Demo-Restaurant-2026`. Docs UI: {{baseUrl}}/api/v1/docs",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -41,7 +41,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://localhost:4400"
+      "value": "http://localhost:4000"
     },
     {
       "key": "password",
@@ -4736,13 +4736,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T06:13:47.927Z",
+                  "value": "2026-12-07T07:21:58.390Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T06:13:47.927Z",
+                  "value": "2026-12-07T07:21:58.390Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -5039,13 +5039,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T06:13:47.927Z",
+                  "value": "2026-12-07T07:21:58.390Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T06:13:47.927Z",
+                  "value": "2026-12-07T07:21:58.390Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -5621,13 +5621,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-07T06:13:47.928Z",
+                  "value": "2026-12-07T07:21:58.391Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T06:13:47.928Z",
+                  "value": "2026-12-07T07:21:58.391Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -6840,7 +6840,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-07T06:13:47.929Z",
+                  "value": "2026-12-07T07:21:58.391Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -13261,13 +13261,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T06:13:47.930Z",
+                  "value": "2026-12-07T07:21:58.392Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T06:13:47.930Z",
+                  "value": "2026-12-07T07:21:58.392Z",
                   "disabled": true,
                   "description": "optional"
                 },
