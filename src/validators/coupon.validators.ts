@@ -71,11 +71,7 @@ export const createCouponBody = z
     }
     if (!datesInOrder(v))
       ctx.addIssue({ code: 'custom', path: ['validUntil'], message: 'must be after validFrom' });
-    if (
-      v.usageLimit != null &&
-      v.perCustomerLimit != null &&
-      v.perCustomerLimit > v.usageLimit
-    ) {
+    if (v.usageLimit != null && v.perCustomerLimit != null && v.perCustomerLimit > v.usageLimit) {
       ctx.addIssue({
         code: 'custom',
         path: ['perCustomerLimit'],

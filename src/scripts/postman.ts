@@ -168,7 +168,7 @@ function saveIds(method: string, path: string): string[] {
     );
   }
   if (is('POST', '/delivery-zones')) lines.push(...set('zoneId', 'b.id'));
-  // F27: the coupon created in "7c", and its version for the next change.
+  // F27: the coupon created in "7b", and its version for the next change.
   if (is('POST', '/coupons')) lines.push(...set('couponId', 'b.id'));
   if (/\/coupons(\/\{couponId\}(\/(activate|deactivate))?)?$/.test(path) && method !== 'GET') {
     lines.push(...set('couponVersion', 'b.version && String(b.version)'));
@@ -593,7 +593,11 @@ const BODIES: Record<string, unknown> = {
   // F27: with Demo Pizzeria's welcome coupon (10 %, from 100 kr.).
   'POST /api/v1/checkouts/quote': {
     groups: [
-      { restaurantId: '{{cartRestaurantId}}', fulfilment: 'delivery', couponCode: '{{couponCode}}' },
+      {
+        restaurantId: '{{cartRestaurantId}}',
+        fulfilment: 'delivery',
+        couponCode: '{{couponCode}}',
+      },
     ],
   },
   // expectedTotalOre comes from the quote: a different server total answers 409 PRICE_CHANGED.
@@ -625,7 +629,7 @@ const BODIES: Record<string, unknown> = {
     priority: 2,
   },
   [`POST ${Z}/test-point`]: { lat: 55.6795, lng: 12.5335 },
-  // F27: a second code next to the seeded VELKOMMEN10; deleted at the end of "7c".
+  // F27: a second code next to the seeded VELKOMMEN10; deleted at the end of "7b".
   [`POST ${C}`]: {
     code: 'postman-5',
     type: 'fixed',
@@ -978,9 +982,10 @@ function folderOf(path: string, op: Operation): string {
   if (tag === 'Checkout') return '2d · Checkout (customer)';
   if (tag === 'Auth' || tag === 'Me') return '1 · Auth';
   if (tag === 'Admin') return '8 · Admin (sign in as admin)';
-  if (path.includes('/coupons')) return '7c · Merchant · Coupons';
   if (path.includes('/menu')) return '7 · Merchant · Menu';
-  if (path.includes('/delivery-zones')) return '7b · Merchant · Delivery zones';
+  // F27: coupons ride in the zones folder, so they need no sign-in of their own.
+  if (path.includes('/delivery-zones') || path.includes('/coupons'))
+    return '7b · Merchant · Delivery zones & coupons';
   if (path.includes('/orders')) return '4b · Merchant · Orders';
   if (path.includes('/uploads')) return '6 · Merchant · Uploads';
   if (path.includes('-hours')) return '5 · Merchant · Opening hours';
@@ -1322,7 +1327,8 @@ const rank = (key: string) => {
   const zone = ZONE_ORDER.indexOf(key);
   if (zone >= 0) return zone;
   const coupon = COUPON_ORDER.indexOf(key);
-  if (coupon >= 0) return coupon;
+  // F27: coupons share the zones folder (its owner sign-in), after the zones.
+  if (coupon >= 0) return ZONE_ORDER.length + coupon;
   const cart = CART_ORDER.indexOf(key);
   if (cart >= 0) return cart;
   const checkout = CHECKOUT_ORDER.indexOf(key);
@@ -1452,10 +1458,12 @@ for (const [folder, list] of entries) {
     const quoteItem = sorted.find((e) => e.key === 'POST /api/v1/checkouts/quote')!.item as {
       event?: { listen: string; script: { exec: string[] } }[];
     };
-    quoteItem.event?.find((e) => e.listen === 'test')?.script.exec.push(
-      'const g0 = pm.response.json().groups[0];',
-      "pm.test('welcome coupon applies', () => { pm.expect(g0.coupon.code).to.eql('VELKOMMEN10'); pm.expect(g0.discountOre).to.be.above(0); pm.expect(g0.totalOre).to.eql(g0.itemsSubtotalOre + g0.deliveryFeeOre - g0.discountOre); });",
-    );
+    quoteItem.event
+      ?.find((e) => e.listen === 'test')
+      ?.script.exec.push(
+        'const g0 = pm.response.json().groups[0];',
+        "pm.test('welcome coupon applies', () => { pm.expect(g0.coupon.code).to.eql('VELKOMMEN10'); pm.expect(g0.discountOre).to.be.above(0); pm.expect(g0.totalOre).to.eql(g0.itemsSubtotalOre + g0.deliveryFeeOre - g0.discountOre); });",
+      );
     const items = pick(() => true);
     const at = items.indexOf(placeItem) + 1;
     const cancel = sorted.find((e) => e.key === 'POST /api/v1/orders/{orderId}/cancel')!.item;

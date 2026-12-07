@@ -157,6 +157,15 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
 - `GET /api/v1/search` adds `minPriceOre` / `maxPriceOre` and `sort=relevance|price_asc|price_desc`. Dishes carry `fromPriceOre`. With a price range, a restaurant needs a matching dish in it.
 - `GET /api/v1/restaurants` adds `minRating=1..5` (only shown ratings: ≥ 5 reviews in 12 months) and `sort=rating` (average, then review count, then ETA and distance; open restaurants still come first).
 
+## Coupons (F27)
+
+- Merchant (owner and manager, permission `coupon.manage`): `GET|POST /api/v1/merchant/restaurants/:restaurantId/coupons`, `GET|PATCH|DELETE …/coupons/:couponId`, `POST …/coupons/:couponId/activate|deactivate`. A coupon is `fixed` (`amountOre`) or `percent` (`percent`, optional `maxDiscountOre`), with optional `minSubtotalOre`, `validFrom`/`validUntil`, `usageLimit`, `perCustomerLimit`, `firstOrderOnly` and `fulfilment` (`any`, `delivery` or `pickup`). Codes are upper-cased, 3–32 of `A–Z 0–9 -`, and unique per restaurant (409 `COUPON_CODE_TAKEN`); at most 200 per restaurant. `PATCH` needs `version` (409 `VERSION_CONFLICT`). The code and kind are locked once the coupon has been used (409 `COUPON_LOCKED`). Delete is soft, so placed orders keep their coupon and the code can be reused. Every change is audited and emits `coupon.changed`.
+- Checkout: each group may carry `couponCode`, and it applies only to that restaurant. The discount comes off the food subtotal (items and options, never the delivery fee): fixed, or percent rounded half-up to whole øre, capped by `maxDiscountOre` and the subtotal. The quote shows `discountOre`, the net `totalOre`, and `coupon` or `couponError` per group. Placing with a refused code fails the whole checkout (all or nothing): 404 `COUPON_NOT_FOUND` (also for another restaurant's code), or 422 `COUPON_INACTIVE`, `COUPON_EXPIRED`, `COUPON_NOT_STARTED`, `COUPON_MIN_ORDER_NOT_MET`, `COUPON_FULFILMENT_NOT_ALLOWED`, `COUPON_USAGE_LIMIT_REACHED`, `COUPON_CUSTOMER_LIMIT_REACHED` or `COUPON_NOT_ELIGIBLE` (first order only).
+- The coupon row is locked while an order is placed, so limits hold under concurrency (tested: 20 parallel checkouts on a limit of 5 place exactly 5). Per-customer limits count by a hash of the verified phone, the same for customers and guests.
+- The order stores `discount_ore`, a `coupon_snapshot` (later edits never change it) and the net total. The payment's `amountDueOre`, and the online charge, are the discounted total. VAT: the discount is split across the order's VAT rates by largest remainder (D18), shown as negative lines merged into `vatBreakdown`.
+- The restaurant funds the discount (D16): commission stays 0. Reports, statements and CSV exports already show `discountsOre`.
+- A use is given back (`coupon_redemptions.released_at`, `used_count − 1`) when the order ends unfulfilled: rejected, expired, cancelled (by customer, restaurant or admin) or unpaid online (`payment_expired`). Completed and refunded orders keep their use.
+
 ## Cart (F12)
 
 - `GET /api/v1/cart`, `POST /cart/items`, `PATCH|DELETE /cart/items/:lineId`, `DELETE /cart/restaurants/:restaurantId`, `PUT /cart/restaurants/:restaurantId/prefs` (delivery/pickup, ASAP or a 15-minute slot, note), `GET /cart/restaurants/:restaurantId/slots`, `PUT /cart/address`, `POST /cart/merge`.
@@ -383,3 +392,4 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F24 POS integration                         | ✅ done |
 | F25 Online payments                         | ✅ done |
 | F26 Menu filters, price & rating            | ✅ done |
+| F27 Restaurant coupons                      | ✅ done |

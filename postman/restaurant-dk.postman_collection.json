@@ -5059,13 +5059,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T10:04:17.028Z",
+                  "value": "2026-12-07T10:14:09.209Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T10:04:17.028Z",
+                  "value": "2026-12-07T10:14:09.209Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -5362,13 +5362,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T10:04:17.028Z",
+                  "value": "2026-12-07T10:14:09.209Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T10:04:17.028Z",
+                  "value": "2026-12-07T10:14:09.209Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -5944,13 +5944,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-07T10:04:17.029Z",
+                  "value": "2026-12-07T10:14:09.213Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T10:04:17.029Z",
+                  "value": "2026-12-07T10:14:09.213Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -7163,7 +7163,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-07T10:04:17.030Z",
+                  "value": "2026-12-07T10:14:09.213Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -11169,7 +11169,7 @@
       ]
     },
     {
-      "name": "7b · Merchant · Delivery zones",
+      "name": "7b · Merchant · Delivery zones & coupons",
       "item": [
         {
           "name": "Sign in as owner",
@@ -11496,62 +11496,6 @@
               }
             }
           ]
-        }
-      ]
-    },
-    {
-      "name": "7c · Merchant · Coupons",
-      "item": [
-        {
-          "name": "Sign in as owner",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status 200', () => pm.response.to.have.status(200));",
-                  "if (pm.response.code === 200) pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"anyOf\":[{\"$ref\":\"#/definitions/Session\"},{\"type\":\"object\",\"properties\":{\"challenge\":{\"type\":\"string\",\"enum\":[\"totp\"]},\"challengeToken\":{\"type\":\"string\"}},\"required\":[\"challenge\",\"challengeToken\"]}],\"definitions\":{\"Session\":{\"type\":\"object\",\"properties\":{\"user\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"email\":{\"type\":[\"string\",\"null\"]},\"emailVerified\":{\"type\":\"boolean\"},\"phone\":{\"type\":[\"string\",\"null\"]},\"phoneVerified\":{\"type\":\"boolean\"},\"firstName\":{\"type\":[\"string\",\"null\"]},\"lastName\":{\"type\":[\"string\",\"null\"]},\"locale\":{\"type\":\"string\",\"enum\":[\"da\",\"en\"]},\"kind\":{\"type\":\"string\",\"enum\":[\"person\",\"device\"],\"description\":\"device = kitchen screen (F15)\"}},\"required\":[\"id\",\"email\",\"emailVerified\",\"phone\",\"phoneVerified\",\"firstName\",\"lastName\",\"locale\",\"kind\"]},\"admin\":{\"type\":[\"object\",\"null\"],\"properties\":{\"role\":{\"type\":\"string\",\"enum\":[\"super\",\"support\",\"sales\"]},\"mfa\":{\"type\":\"boolean\"}},\"required\":[\"role\",\"mfa\"]},\"memberships\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"merchantId\":{\"type\":\"string\",\"format\":\"uuid\"},\"merchantName\":{\"type\":\"string\"},\"merchantStatus\":{\"type\":\"string\",\"enum\":[\"applied\",\"verified\",\"rejected\",\"suspended\"]},\"isOwner\":{\"type\":\"boolean\"},\"restaurants\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"name\":{\"type\":\"string\"},\"roles\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"manager\",\"cashier\",\"kitchen\",\"driver\",\"owner\"]}}},\"required\":[\"id\",\"name\",\"roles\"]}}},\"required\":[\"merchantId\",\"merchantName\",\"merchantStatus\",\"isOwner\",\"restaurants\"]}}},\"required\":[\"user\",\"admin\",\"memberships\"]}}}));",
-                  "pm.test('logged in', () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "console.log('Signed in as owner', b.user && b.user.email);",
-                  "// Remember the demo restaurants for the merchant requests.",
-                  "const restaurants = (b.memberships || []).flatMap((m) => m.restaurants || []);",
-                  "const pizzeria = restaurants.find((r) => r.name === 'Demo Pizzeria') || restaurants[0];",
-                  "const burger = restaurants.find((r) => r.name === 'Demo Burger');",
-                  "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
-                  "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
-                  "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{password}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/auth/login",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "login"
-              ]
-            },
-            "description": "Signs in as the demo owner (cookie session; Postman keeps the cookies). Signing in as someone else replaces the session."
-          }
         },
         {
           "name": "The restaurant’s coupons",
@@ -13923,13 +13867,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T10:04:17.032Z",
+                  "value": "2026-12-07T10:14:09.215Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T10:04:17.032Z",
+                  "value": "2026-12-07T10:14:09.215Z",
                   "disabled": true,
                   "description": "optional"
                 },
