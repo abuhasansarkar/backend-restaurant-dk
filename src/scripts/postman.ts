@@ -139,6 +139,9 @@ function saveIds(method: string, path: string): string[] {
     lines.push(...set('providerId', '(b.items || [])[0] && b.items[0].providerId'));
   if (is('POST', '/me/addresses')) lines.push(...set('savedAddressId', 'b.id'));
   if (is('POST', '/me/push-subscriptions')) lines.push(...set('pushSubscriptionId', 'b.id'));
+  if (is('POST', '/me/exports')) lines.push(...set('exportId', 'b.id'));
+  if (is('GET', '/me/exports'))
+    lines.push(...set('exportId', '(b.items || [])[0] && b.items[0].id'));
   if (is('POST', '/delivery-zones')) lines.push(...set('zoneId', 'b.id'));
   if (path.startsWith('/api/v1/cart') && !path.endsWith('/slots')) {
     // The newest line and its restaurant, for the line and group requests.
@@ -341,6 +344,11 @@ const BODIES: Record<string, unknown> = {
   },
   // The customer: the owner signs in once per merchant folder and is near the login limit.
   'POST /api/v1/auth/login': { email: '{{customerEmail}}', password: '{{password}}' },
+  // F22 privacy (the demo customer's session).
+  'PUT /api/v1/me/consents': { analytics: true, marketing: false, version: '2026-12' },
+  'POST /api/v1/me/exports': { password: '{{password}}' },
+  // A placeholder on purpose: the demo answers 403 REAUTH_FAILED instead of deleting the demo customer.
+  'DELETE /api/v1/me': { password: 'type-your-password-here-to-really-delete' },
   'POST /api/v1/auth/admin/totp/verify': {
     challengeToken: '{{challengeToken}}',
     code: '{{totpCode}}',
@@ -662,6 +670,10 @@ const HEADERS: Record<string, { key: string; value: string }[]> = {
 
 /** Extra notes shown in Postman's request docs. */
 const NOTES: Record<string, string> = {
+  'DELETE /api/v1/me':
+    'Deletes the signed-in account for real when the password is right. The example sends a placeholder, so the demo answers 403 REAUTH_FAILED and the demo customer stays.',
+  'GET /api/v1/me/exports/{id}/download':
+    'Ready once the worker has made the file (run `npm run worker`); until then 409 EXPORT_NOT_READY.',
   [`GET ${R}/kitchen/queue`]:
     'Real-time: join the socket room `kitchen:{{restaurantId}}` and refetch this queue on every (re)connect. A kitchen screen login (paired device, see "4c") can use only the kitchen routes, the menu and its restaurant.',
   [`POST ${R}/kitchen/orders/{orderId}/acknowledge`]:
@@ -736,6 +748,7 @@ function pathVar(path: string, name: string): string {
   if (name !== 'id') return IDS[name] ?? name;
   if (path.includes('/merchant-applications/')) return 'applicationId';
   if (path.includes('/push-subscriptions/')) return 'pushSubscriptionId';
+  if (path.includes('/me/exports/')) return 'exportId';
   if (path.includes('/pos-devices/')) return 'posDeviceId';
   if (path.includes('/admin/checkouts/')) return 'checkoutId';
   if (path.includes('/admin/customers/')) return 'adminCustomerId';
@@ -1657,6 +1670,7 @@ const variables: Record<string, string> = {
   kitchenItemId: '',
   statementPeriod: '',
   adminCustomerId: '',
+  exportId: '',
   complaintId: '',
   complaintVersion: '1',
   cuisineCode: 'nordic-demo',

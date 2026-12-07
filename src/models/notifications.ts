@@ -50,6 +50,8 @@ export const notifications = pgTable(
       .on(t.userId, t.createdAt.desc())
       .where(sql`${t.channel} = 'in_app'`),
     index('notifications_status_idx').on(t.status, t.createdAt),
+    // F22 retention: messages are deleted after 12 months.
+    index('notifications_created_idx').on(t.createdAt),
   ],
 );
 

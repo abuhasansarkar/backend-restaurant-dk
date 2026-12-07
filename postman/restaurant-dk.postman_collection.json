@@ -238,6 +238,10 @@
       "value": ""
     },
     {
+      "key": "exportId",
+      "value": ""
+    },
+    {
       "key": "complaintId",
       "value": ""
     },
@@ -921,6 +925,152 @@
               "path": ["api", "v1", "me", "session"]
             },
             "description": "The signed-in user"
+          }
+        },
+        {
+          "name": "My consents (analytics cookies, marketing)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/consents",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "consents"]
+            },
+            "description": "The current choice per type; `false` until one is recorded."
+          }
+        },
+        {
+          "name": "Record consent choices (from the cookie banner or settings)",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"analytics\": true,\n  \"marketing\": false,\n  \"version\": \"2026-12\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/consents",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "consents"]
+            },
+            "description": "Each change is stored as a new row with the text `version`, so the history shows what was agreed to and when. Marketing also sets the customer flag."
+          }
+        },
+        {
+          "name": "Download my data: start an export",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = b.id; if (v) pm.collectionVariables.set('exportId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/exports",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "exports"]
+            },
+            "description": "Confirm with `password`, or with `otp`: an SMS code from `POST /auth/otp/request {phone: <your verified phone>, purpose: \"reauth\"}`. The file is made in the background (an email and an in-app message say when it is ready) and can be downloaded for 24 hours. It holds the profile, addresses, every checkout and order (also guest orders with your verified phone), complaints, consents, messages, sessions and staff memberships. One export per 60 minutes."
+          }
+        },
+        {
+          "name": "My recent exports (newest first, 10)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  { const v = (b.items || [])[0] && b.items[0].id; if (v) pm.collectionVariables.set('exportId', v); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/exports",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "exports"]
+            },
+            "description": "My recent exports (newest first, 10)"
+          }
+        },
+        {
+          "name": "An export: pending, ready, failed or expired",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/exports/{{exportId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "exports", "{{exportId}}"]
+            },
+            "description": "An export: pending, ready, failed or expired"
+          }
+        },
+        {
+          "name": "Download the export (JSON file)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/exports/{{exportId}}/download",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me", "exports", "{{exportId}}", "download"]
+            },
+            "description": "Stored encrypted; only you can download it, until it expires.\n\nReady once the worker has made the file (run `npm run worker`); until then 409 EXPORT_NOT_READY."
+          }
+        },
+        {
+          "name": "Delete my account",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"type-your-password-here-to-really-delete\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "me"]
+            },
+            "description": "Confirm with `password`, or with `otp`: an SMS code from `POST /auth/otp/request {phone: <your verified phone>, purpose: \"reauth\"}`. The account closes at once (every session ends) and the personal data is removed: name → \"Slettet bruger\", email, phone and password cleared, addresses, carts, messages and push subscriptions deleted. Orders stay for the restaurants' bookkeeping (amounts, items, dates) without name, phone, address or notes. Refused while an order or a delivery is in progress, for business owners and for admins.\n\nDeletes the signed-in account for real when the password is right. The example sends a placeholder, so the demo answers 403 REAUTH_FAILED and the demo customer stays."
           }
         },
         {
@@ -2646,13 +2796,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T21:08:53.942Z",
+                  "value": "2026-12-07T04:12:27.777Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T21:08:53.942Z",
+                  "value": "2026-12-07T04:12:27.777Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -2849,13 +2999,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T21:08:53.941Z",
+                  "value": "2026-12-07T04:12:27.777Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T21:08:53.941Z",
+                  "value": "2026-12-07T04:12:27.777Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -3092,13 +3242,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-06T21:08:53.942Z",
+                  "value": "2026-12-07T04:12:27.778Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T21:08:53.942Z",
+                  "value": "2026-12-07T04:12:27.778Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -4012,7 +4162,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-06T21:08:53.943Z",
+                  "value": "2026-12-07T04:12:27.778Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -8243,13 +8393,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-06T21:08:53.943Z",
+                  "value": "2026-12-07T04:12:27.779Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-06T21:08:53.943Z",
+                  "value": "2026-12-07T04:12:27.779Z",
                   "disabled": true,
                   "description": "optional"
                 },

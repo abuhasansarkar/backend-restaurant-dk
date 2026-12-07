@@ -17,3 +17,4 @@ export * from './delivery.js';
 export * from './notifications.js';
 export * from './reports.js';
 export * from './admin.js';
+export * from './privacy.js';

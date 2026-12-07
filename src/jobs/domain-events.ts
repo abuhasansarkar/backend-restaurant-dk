@@ -45,6 +45,11 @@ import {
   type NotificationEventDeps,
 } from './handlers/notification-events.handler.js';
 import { emitKitchenEvent } from './handlers/kitchen-events.handler.js';
+import {
+  handlePrivacyEvent,
+  PRIVACY_EVENT_TYPES,
+  type PrivacyEventDeps,
+} from './handlers/privacy-events.handler.js';
 import type { DomainEventJob } from './queues.js';
 
 export type DomainEventDeps = AuthEmailDeps &
@@ -55,7 +60,8 @@ export type DomainEventDeps = AuthEmailDeps &
   OrderEventDeps &
   StaffEventDeps &
   DeliveryEventDeps &
-  NotificationEventDeps;
+  NotificationEventDeps &
+  PrivacyEventDeps;
 
 /** Routes each domain event to its handlers. Handlers must be idempotent (at-least-once delivery). */
 export async function handleDomainEvent(
@@ -81,6 +87,8 @@ export async function handleDomainEvent(
     await handleStaffEvent(event, deps);
   } else if (DELIVERY_EVENT_TYPES.has(event.eventType)) {
     handleDeliveryEvent(event, deps);
+  } else if (PRIVACY_EVENT_TYPES.has(event.eventType)) {
+    await handlePrivacyEvent(event, deps);
   }
   // F18: customer, staff and driver messages, next to the event's own handler.
   await handleNotificationEvent(event, deps);

@@ -31,7 +31,8 @@ export const refreshTokens = pgTable(
   ],
 );
 
-export const OTP_PURPOSES = ['verify_phone', 'guest_checkout'] as const;
+/** reauth (F22): confirms deleting the account or exporting data, to the account's verified phone. */
+export const OTP_PURPOSES = ['verify_phone', 'guest_checkout', 'reauth'] as const;
 export type OtpPurpose = (typeof OTP_PURPOSES)[number];
 
 /** SMS one-time codes. Only an HMAC of the code is stored. */

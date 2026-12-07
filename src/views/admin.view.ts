@@ -56,7 +56,7 @@ export const checkoutOrderAdminView = (
     transactions: PaymentTransaction[];
   },
 ) => ({
-  ...merchantOrderView({ ...o, delivery: null }),
+  ...merchantOrderView({ ...o, delivery: null }, { unmasked: true }),
   restaurantId: o.order.restaurantId,
   assignments: o.assignments.map(assignmentAdminView),
   transactions: o.transactions.map(transactionView),

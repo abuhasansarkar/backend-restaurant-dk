@@ -467,6 +467,31 @@ export const TEMPLATES = {
       },
     },
   },
+  'account.export_ready': {
+    description: 'Customer: the data export is ready to download (F22)',
+    variables: ['name', 'until', 'link'],
+    sample: {
+      name: 'Anna',
+      until: '8. dec. kl. 14:30',
+      link: 'https://example.dk/konto/privatliv',
+    },
+    channels: {
+      email: {
+        da: {
+          subject: 'Dine data er klar til download',
+          body: 'Hej {{name}}\n\nDu bad om en kopi af dine data. Filen kan hentes til {{until}}:\n\n{{link}}\n\nHvis det ikke var dig, så skift din adgangskode.',
+        },
+        en: {
+          subject: 'Your data is ready to download',
+          body: 'Hi {{name}}\n\nYou asked for a copy of your data. You can download the file until {{until}}:\n\n{{link}}\n\nIf this was not you, change your password.',
+        },
+      },
+      in_app: {
+        da: { subject: 'Dine data er klar', body: 'Hent filen til {{until}}.' },
+        en: { subject: 'Your data is ready', body: 'Download the file until {{until}}.' },
+      },
+    },
+  },
 } as const satisfies Record<string, TemplateDef>;
 
 export type TemplateKey = keyof typeof TEMPLATES;

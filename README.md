@@ -237,6 +237,22 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
   - Each change is tagged with the session in the activity log, and the owners get an email and an in-app message.
   - Afterwards the routes answer 403 `SUPPORT_SESSION_EXPIRED`. End a session early with `DELETE /support-sessions/:id`.
 
+## Privacy & GDPR (F22)
+
+- `PII_REGISTRY` in `src/config/privacy.ts` lists every table and what happens to each personal column (deleted with the account, wiped, or kept with a reason) and how long it is kept. A unit test fails when a new table or a column that looks personal is not classified.
+- `GET|PUT /api/v1/me/consents`: analytics and marketing choices, stored as history with the consent text's version.
+- `POST /me/exports {password | otp}` → 202. The worker makes an encrypted JSON of everything about the account; it can be downloaded via `GET /me/exports/:id/download` for 24 h (an email and in-app message say when it is ready).
+- `DELETE /me {password | otp}`: closes the account and anonymises it. Name → "Slettet bruger"; contact data, addresses, messages and sessions removed; orders kept for bookkeeping without name, phone, address or notes. Refused while orders are open, for owners and for admins.
+- For `otp`, request a code with `POST /auth/otp/request {phone: <verified phone>, purpose: "reauth"}`.
+- Restaurants see a customer's phone and full address until 24 h after the order closed; after that, masked phone and street only.
+- The worker's hourly retention sweep:
+  - guest contact data after 12 months;
+  - messages after 12 months;
+  - published events after 30 days;
+  - unused guest push subscriptions after 90 days;
+  - expired exports;
+  - any unfinished deletion. ⚖️ The periods need legal confirmation.
+
 ## Structure (MVC)
 
 ```
@@ -294,4 +310,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F19 Kitchen (KDS) endpoints                 | ✅ done |
 | F20 Merchant reports                        | ✅ done |
 | F21 Admin back-office                       | ✅ done |
-| F22 Privacy & GDPR                          | next    |
+| F22 Privacy & GDPR                          | ✅ done |
+| F23 Reviews & favourites                    | next    |

@@ -12,6 +12,7 @@ import {
   setSessionCookies,
 } from '../utils/cookies.js';
 import { AppError, Errors } from '../utils/errors.js';
+import { normalizePhone } from '../utils/phone.js';
 import type {
   ForgotPasswordBody,
   LoginBody,
@@ -116,8 +117,22 @@ export function createAuthController({ config, authService, otpService, tokens, 
 
   const requestOtp: RequestHandler = async (req, res) => {
     const body = req.valid.body as OtpRequestBody;
-    if (body.purpose === 'verify_phone' && !req.auth) throw Errors.unauthorized();
+    if ((body.purpose === 'verify_phone' || body.purpose === 'reauth') && !req.auth) {
+      throw Errors.unauthorized();
+    }
     let locale = body.locale;
+    if (body.purpose === 'reauth') {
+      // F22: only to the account's own verified phone.
+      const user = await authService.getUser(req.auth!.userId);
+      if (
+        !user.phoneVerifiedAt ||
+        !user.phoneE164 ||
+        normalizePhone(body.phone) !== user.phoneE164
+      ) {
+        throw new AppError('PHONE_NOT_VERIFIED', 400, "Use your account's verified phone number");
+      }
+      locale ??= user.locale;
+    }
     if (!locale && req.auth) locale = (await authService.getUser(req.auth.userId)).locale;
     const result = await otpService.request({
       phone: body.phone,
@@ -145,6 +160,13 @@ export function createAuthController({ config, authService, otpService, tokens, 
       return;
     }
 
+    if (body.purpose === 'reauth') {
+      throw new AppError(
+        'OTP_PURPOSE_NOT_ALLOWED',
+        400,
+        'Send this code with the export or deletion it confirms',
+      );
+    }
     const phone = await otpService.verify(body);
     setGuestCookie(res, config, await tokens.signGuest({ phone }));
     res.json({ guest: { phone } });

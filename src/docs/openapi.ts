@@ -20,6 +20,7 @@ import './paths/notifications.docs.js';
 import './paths/kitchen.docs.js';
 import './paths/report.docs.js';
 import './paths/admin-backoffice.docs.js';
+import './paths/privacy.docs.js';
 import './paths/admin.docs.js';
 
 let cached: ReturnType<OpenApiGeneratorV31['generateDocument']> | undefined;

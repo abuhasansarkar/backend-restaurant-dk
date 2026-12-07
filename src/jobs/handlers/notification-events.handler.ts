@@ -33,6 +33,7 @@ import { toCopenhagenParts } from '../../utils/time.js';
 import { reasonText, type TemplateKey } from '../../views/notifications/templates.js';
 import type { DomainEventJob } from '../queues.js';
 import { SUPPORT_SESSION_STARTED } from '../../config/admin.js';
+import { PRIVACY_EVENTS } from '../../config/privacy.js';
 
 export { SUPPORT_SESSION_STARTED };
 
@@ -42,7 +43,8 @@ export { SUPPORT_SESSION_STARTED };
  * Auth, onboarding and staff-invite messages keep their own handlers (F02, F03, F05).
  */
 
-export type Audience = 'customer' | 'staff' | 'managers' | 'escalation' | 'driver' | 'owners';
+export type Audience =
+  'customer' | 'staff' | 'managers' | 'escalation' | 'driver' | 'owners' | 'account';
 
 export interface Route {
   templateKey: TemplateKey;
@@ -63,6 +65,7 @@ export const NOTIFICATION_EVENT_TYPES = new Set<string>([
   PAYMENT_EVENTS.paid,
   PAYMENT_EVENTS.refundRecorded,
   SUPPORT_SESSION_STARTED,
+  PRIVACY_EVENTS.exportReady,
 ]);
 
 const customer = (templateKey: TemplateKey, channels: NotificationChannel[]): Route => ({
@@ -129,6 +132,10 @@ export function routeEvent(eventType: string, p: Record<string, unknown>): Route
           audience: 'owners',
           channels: ['email', 'in_app'],
         },
+      ];
+    case PRIVACY_EVENTS.exportReady:
+      return [
+        { templateKey: 'account.export_ready', audience: 'account', channels: ['email', 'in_app'] },
       ];
     default:
       return [];
@@ -448,6 +455,50 @@ async function ownersOf(db: Db, merchantId: string): Promise<Person[]> {
   }));
 }
 
+/** F22: the account holder hears that their data export can be downloaded. */
+async function planExportReady(
+  db: Db,
+  event: DomainEventJob,
+  appPublicUrl: string,
+): Promise<PlannedNotification[]> {
+  const p = event.payload;
+  if (typeof p.userId !== 'string') return [];
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(and(eq(users.id, p.userId), eq(users.status, 'active')))
+    .limit(1);
+  if (!user) return [];
+  const until = typeof p.expiresAt === 'string' ? dateTime(new Date(p.expiresAt)) : '';
+  const url = '/account/privacy';
+  const payload = {
+    name: user.firstName ?? '',
+    until,
+    link: `${appPublicUrl}${user.locale === 'da' ? '' : '/en'}${url}`,
+    url,
+  };
+  const planned: PlannedNotification[] = [];
+  if (user.emailVerifiedAt && user.email) {
+    planned.push({
+      channel: 'email',
+      recipient: user.email,
+      userId: user.id,
+      templateKey: 'account.export_ready',
+      locale: user.locale,
+      payload,
+    });
+  }
+  planned.push({
+    channel: 'in_app',
+    recipient: pushKeyForUser(user.id),
+    userId: user.id,
+    templateKey: 'account.export_ready',
+    locale: user.locale,
+    payload,
+  });
+  return planned;
+}
+
 /** F21: the owners hear that support opened their restaurant. */
 async function planSupportSession(db: Db, event: DomainEventJob): Promise<PlannedNotification[]> {
   const p = event.payload;
@@ -494,6 +545,9 @@ export async function planNotifications(
   const routes = routeEvent(event.eventType, event.payload);
   if (!routes.length) return [];
   if (event.eventType === SUPPORT_SESSION_STARTED) return planSupportSession(db, event);
+  if (event.eventType === PRIVACY_EVENTS.exportReady) {
+    return planExportReady(db, event, appPublicUrl);
+  }
   const ctx = await contextFor(db, event, appPublicUrl);
   if (!ctx) return [];
   const restaurantId = ctx.order?.restaurantId ?? null;

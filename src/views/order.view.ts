@@ -1,14 +1,55 @@
 import type { PaymentTransaction } from '../models/delivery.js';
 import type { Payment } from '../models/orders.js';
 import type { MerchantOrderDetail, MerchantOrderParts } from '../services/order.service.js';
+import { CONTACT_VISIBLE_HOURS } from '../config/privacy.js';
+import type { RestaurantOrder } from '../models/orders.js';
+import { maskPhone } from '../utils/phone.js';
 import { orderView } from './checkout.view.js';
 
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
-/** What staff see: the customer view plus contact, internal note and lifecycle times. */
-export const merchantOrderView = (o: MerchantOrderParts) => ({
-  ...orderView(o),
-  contact: o.order.contact,
+/** D15 (F22): staff see the customer's phone and full address until 24 h after the order ended. */
+export function contactVisible(order: Pick<RestaurantOrder, 'closedAt'>, now = new Date()) {
+  return (
+    !order.closedAt || now.getTime() - order.closedAt.getTime() <= CONTACT_VISIBLE_HOURS * 3.6e6
+  );
+}
+
+/**
+ * What staff see: the customer view plus contact, internal note and lifecycle times. Past the
+ * visibility window the phone is masked, the address is the street only and the note is hidden;
+ * admins (support) see everything (`unmasked`).
+ */
+export const merchantOrderView = (
+  o: MerchantOrderParts,
+  opts: { now?: Date; unmasked?: boolean } = {},
+) => {
+  const base = orderView(o);
+  if (opts.unmasked || contactVisible(o.order, opts.now)) {
+    return staffFields(o, base, o.order.contact);
+  }
+  const a = o.order.address;
+  return staffFields(
+    o,
+    {
+      ...base,
+      address: a ? { street: a.street, postcode: a.postcode, city: a.city } : null,
+      note: null,
+    },
+    {
+      name: o.order.contact.name,
+      phone: o.order.contact.phone ? maskPhone(o.order.contact.phone) : '',
+    },
+  );
+};
+
+const staffFields = <T extends object>(
+  o: MerchantOrderParts,
+  base: T,
+  contact: { name: string; phone: string },
+) => ({
+  ...base,
+  contact,
   cancelNote: o.order.cancelNote,
   prepMinutes: o.order.prepMinutes,
   scheduled: o.order.scheduledFor !== null,
@@ -34,8 +75,8 @@ export const merchantPaymentView = (p: Payment) => ({
   paidAt: iso(p.paidAt),
 });
 
-export const merchantOrderDetailView = (d: MerchantOrderDetail) => ({
-  ...merchantOrderView(d),
+export const merchantOrderDetailView = (d: MerchantOrderDetail, now = new Date()) => ({
+  ...merchantOrderView(d, { now }),
   history: d.history.map((h) => ({
     from: h.fromStatus,
     to: h.toStatus,

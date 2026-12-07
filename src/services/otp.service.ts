@@ -154,7 +154,8 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
           .for('update');
 
         const boundToOtherUser =
-          input.purpose === 'verify_phone' && (!row?.userId || row.userId !== input.userId);
+          (input.purpose === 'verify_phone' || input.purpose === 'reauth') &&
+          (!row?.userId || row.userId !== input.userId);
         if (!row || row.attempts >= OTP_MAX_ATTEMPTS || boundToOtherUser) {
           return { ok: false as const, error: 'expired' as const };
         }

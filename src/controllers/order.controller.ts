@@ -74,7 +74,7 @@ export function createOrderController({
     const page = await orders.list(params(req).restaurantId, query);
     res.set('Cache-Control', 'private, no-store');
     res.json({
-      items: page.items.map(merchantOrderView),
+      items: page.items.map((o) => merchantOrderView(o)),
       nextCursor: page.next ? encodeOrderCursor(page.next.createdAt, page.next.id) : null,
     });
   };

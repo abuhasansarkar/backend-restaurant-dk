@@ -47,6 +47,9 @@ import { createReportService } from '../services/report.service.js';
 import { createDiscoveryService } from '../services/discovery.service.js';
 import { createOnboardingService } from '../services/onboarding.service.js';
 import { createOtpService } from '../services/otp.service.js';
+import { createPrivacyService } from '../services/privacy.service.js';
+import { createPrivacyController } from '../controllers/privacy.controller.js';
+import { privacyRoutes } from './privacy.routes.js';
 import { createRestaurantProfileService } from '../services/restaurant-profile.service.js';
 import { createRestaurantSetupService } from '../services/restaurant-setup.service.js';
 import { createTokenService } from '../services/token.service.js';
@@ -296,6 +299,20 @@ export function apiRoutes(deps: AppDeps): Router {
   router.use('/me', meRoutes(authController));
   router.use('/me/addresses', savedAddressRoutes(addressController));
   router.use('/me', meNotificationRoutes(notificationController));
+  router.use(
+    '/me',
+    privacyRoutes(
+      createPrivacyController(
+        createPrivacyService({
+          db: deps.db,
+          otp: otpService,
+          encryptionKey: config.auth.encryptionKey,
+        }),
+        config.auth,
+      ),
+      deps.redis,
+    ),
+  );
   router.get('/push/public-key', notificationController.publicKey);
   router.use(addressRoutes(addressController, deps.redis));
   router.use('/cart', cartRoutes(cartController));

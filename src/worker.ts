@@ -38,6 +38,7 @@ import { cleanupIdempotencyKeys } from './services/idempotency.service.js';
 import { runOrderLifecycle } from './services/order.service.js';
 import { runShiftAutoEnd } from './services/payment.service.js';
 import { createReportService } from './services/report.service.js';
+import { runRetentionSweep } from './services/privacy.service.js';
 import { createRealtimeEmitter } from './realtime/emitter.js';
 import { LIFECYCLE_SWEEP_MS } from './config/orders.js';
 import { MENU_REVALIDATE_DEBOUNCE_MS } from './config/menu.js';
@@ -132,6 +133,7 @@ const domainEventsWorker = new Worker<DomainEventJob>(
       realtime,
       notifier,
       appPublicUrl: authConfig.appPublicUrl,
+      encryptionKey: authConfig.encryptionKey,
       salesInbox: env.SALES_INBOX_EMAIL,
       revalidate:
         env.FRONTEND_REVALIDATE_URL && env.REVALIDATE_SECRET
@@ -285,6 +287,12 @@ function housekeeping() {
       if (r.generated) logger.info(r, 'Monthly statements generated');
     })
     .catch((err: unknown) => logger.error({ err }, 'Statement generation failed'));
+  // F22: retention (guest contact data, messages, old events, expired exports) and unfinished deletions.
+  runRetentionSweep(db)
+    .then((r) => {
+      if (Object.values(r).some((n) => n > 0)) logger.info(r, 'Retention sweep');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Retention sweep failed'));
 }
 housekeeping();
 const cleanupTimer = setInterval(housekeeping, CLEANUP_INTERVAL_MS);
