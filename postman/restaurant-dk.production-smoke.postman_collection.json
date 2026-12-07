@@ -249,6 +249,38 @@
               ]
             }
           }
+        },
+        {
+          "name": "The restaurant's menu (set the slug variable)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"$ref\":\"#/definitions/PublicMenu\",\"definitions\":{\"PublicMenu\":{\"type\":\"object\",\"properties\":{\"categories\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":[\"string\",\"null\"]},\"descriptionDa\":{\"type\":[\"string\",\"null\"]},\"descriptionEn\":{\"type\":[\"string\",\"null\"]},\"availableWindow\":{\"type\":[\"object\",\"null\"],\"properties\":{\"from\":{\"type\":\"string\"},\"until\":{\"type\":\"string\"}},\"required\":[\"from\",\"until\"]},\"items\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":[\"string\",\"null\"]},\"descriptionDa\":{\"type\":[\"string\",\"null\"]},\"descriptionEn\":{\"type\":[\"string\",\"null\"]},\"priceOre\":{\"type\":\"integer\"},\"dietaryFlags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"allergens\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\",\"enum\":[\"gluten\",\"crustaceans\",\"eggs\",\"fish\",\"peanuts\",\"soybeans\",\"milk\",\"nuts\",\"celery\",\"mustard\",\"sesame\",\"sulphites\",\"lupin\",\"molluscs\"]},\"level\":{\"type\":\"string\",\"enum\":[\"contains\",\"may_contain\"]},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":\"string\"}},\"required\":[\"code\",\"level\",\"nameDa\",\"nameEn\"]}},\"image\":{\"$ref\":\"#/definitions/Image\"},\"deliveryAllowed\":{\"type\":\"boolean\"},\"pickupAllowed\":{\"type\":\"boolean\"},\"variants\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":[\"string\",\"null\"]},\"priceOre\":{\"type\":\"integer\"},\"isDefault\":{\"type\":\"boolean\"}},\"required\":[\"id\",\"nameDa\",\"nameEn\",\"priceOre\",\"isDefault\"]}},\"modifierGroups\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":[\"string\",\"null\"]},\"minSelect\":{\"type\":\"integer\"},\"maxSelect\":{\"type\":\"integer\"},\"options\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":[\"string\",\"null\"]},\"priceDeltaOre\":{\"type\":\"integer\"}},\"required\":[\"id\",\"nameDa\",\"nameEn\",\"priceDeltaOre\"]}}},\"required\":[\"id\",\"nameDa\",\"nameEn\",\"minSelect\",\"maxSelect\",\"options\"]}},\"fromPriceOre\":{\"type\":\"integer\",\"description\":\"Only on filtered menus (F26): lowest variant price, or the base price without variants. Modifier prices never count.\"}},\"required\":[\"id\",\"nameDa\",\"nameEn\",\"descriptionDa\",\"descriptionEn\",\"priceOre\",\"dietaryFlags\",\"allergens\",\"image\",\"deliveryAllowed\",\"pickupAllowed\",\"variants\",\"modifierGroups\"]}}},\"required\":[\"id\",\"nameDa\",\"nameEn\",\"descriptionDa\",\"descriptionEn\",\"availableWindow\",\"items\"]}},\"combos\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/PublicCombo\"},\"description\":\"F28 (absent when there are none): combos whose every slot can be filled right now (sold-out or out-of-window parts are left out). Filters apply: a combo passes only if every possible part passes; the price range uses `fromPriceOre`.\"},\"notice\":{\"type\":\"object\",\"properties\":{\"da\":{\"type\":\"string\"},\"en\":{\"type\":\"string\"}},\"required\":[\"da\",\"en\"],\"description\":\"Only when `dietary` or `excludeAllergens` is used: the filters rely on the restaurant’s own declarations and are not a medical guarantee.\"}},\"required\":[\"categories\"]},\"Image\":{\"type\":[\"object\",\"null\"],\"properties\":{\"thumb\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"webp\":{\"type\":\"string\"},\"avif\":{\"type\":\"string\"},\"jpeg\":{\"type\":\"string\",\"description\":\"full only\"}},\"required\":[\"width\",\"height\",\"webp\",\"avif\"]},\"card\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"webp\":{\"type\":\"string\"},\"avif\":{\"type\":\"string\"},\"jpeg\":{\"type\":\"string\",\"description\":\"full only\"}},\"required\":[\"width\",\"height\",\"webp\",\"avif\"]},\"full\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"webp\":{\"type\":\"string\"},\"avif\":{\"type\":\"string\"},\"jpeg\":{\"type\":\"string\",\"description\":\"full only\"}},\"required\":[\"width\",\"height\",\"webp\",\"avif\"]}},\"required\":[\"thumb\",\"card\",\"full\"],\"description\":\"CDN URLs per variant (longest side 160 / 480 / 1200 px)\"},\"PublicCombo\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"categoryId\":{\"type\":[\"string\",\"null\"],\"format\":\"uuid\",\"description\":\"null = show it under \\\"Menuer\\\"\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":[\"string\",\"null\"]},\"descriptionDa\":{\"type\":[\"string\",\"null\"]},\"descriptionEn\":{\"type\":[\"string\",\"null\"]},\"priceOre\":{\"type\":\"integer\"},\"fromPriceOre\":{\"type\":\"integer\",\"description\":\"The price with the cheapest picks: price + the lowest supplements each slot needs\"},\"slots\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":[\"string\",\"null\"]},\"minSelect\":{\"type\":\"integer\"},\"maxSelect\":{\"type\":\"integer\"},\"allowRepeat\":{\"type\":\"boolean\"},\"choices\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"itemId\":{\"type\":\"string\",\"format\":\"uuid\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":[\"string\",\"null\"]},\"variant\":{\"type\":[\"object\",\"null\"],\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"nameDa\",\"nameEn\"]},\"supplementOre\":{\"type\":\"integer\"}},\"required\":[\"id\",\"itemId\",\"nameDa\",\"nameEn\",\"variant\",\"supplementOre\"]}}},\"required\":[\"id\",\"nameDa\",\"nameEn\",\"minSelect\",\"maxSelect\",\"allowRepeat\",\"choices\"]}},\"allergens\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"},\"level\":{\"type\":\"string\",\"enum\":[\"contains\",\"may_contain\"]},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":\"string\"}},\"required\":[\"code\",\"level\",\"nameDa\",\"nameEn\"]},\"description\":\"Union over every part that can be chosen (\\\"can contain, depending on your choices\\\"). The cart and order show the exact set.\"},\"allergensDependOnChoices\":{\"type\":\"boolean\"},\"dietaryFlags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Labels every possible part carries\"}},\"required\":[\"id\",\"categoryId\",\"nameDa\",\"nameEn\",\"descriptionDa\",\"descriptionEn\",\"priceOre\",\"fromPriceOre\",\"slots\",\"allergens\",\"allergensDependOnChoices\",\"dietaryFlags\"]}}}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/restaurants/{{slug}}/menu",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "restaurants",
+                "{{slug}}",
+                "menu"
+              ]
+            }
+          }
         }
       ]
     },
@@ -350,6 +382,96 @@
                 "v1",
                 "admin",
                 "audit-logs"
+              ]
+            }
+          }
+        },
+        {
+          "name": "DAC7 export needs a session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused: 401 UNAUTHORIZED', () => {",
+                  "  pm.expect([401]).to.include(pm.response.code);",
+                  "  pm.expect([\"UNAUTHORIZED\"]).to.include(pm.response.json().code);",
+                  "});",
+                  "pm.test('no file', () => pm.expect(pm.response.headers.get('content-type')).to.not.include('text/csv'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/exports/dac7?year=2025",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "exports",
+                "dac7"
+              ],
+              "query": [
+                {
+                  "key": "year",
+                  "value": "2025"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Outbox replay needs a session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused: 401 UNAUTHORIZED', () => {",
+                  "  pm.expect([401]).to.include(pm.response.code);",
+                  "  pm.expect([\"UNAUTHORIZED\"]).to.include(pm.response.json().code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Smoke test, must be refused\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/outbox/1/replay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "outbox",
+                "1",
+                "replay"
               ]
             }
           }

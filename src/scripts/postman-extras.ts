@@ -165,6 +165,13 @@ function smokeCollection(doc: OpenApiDoc) {
       '/api/v1/restaurants/{{slug}}',
       ok('GET', '/api/v1/restaurants/{slug}'),
     ),
+    // F26/F28: categories, items and (when the restaurant has any) combos.
+    req(
+      "The restaurant's menu (set the slug variable)",
+      'GET',
+      '/api/v1/restaurants/{{slug}}/menu',
+      ok('GET', '/api/v1/restaurants/{slug}/menu'),
+    ),
   ];
   const security = [
     req('My account needs a session', 'GET', '/api/v1/me/session', problem(401, ['UNAUTHORIZED'])),
@@ -179,6 +186,27 @@ function smokeCollection(doc: OpenApiDoc) {
       'GET',
       '/api/v1/admin/audit-logs',
       problem(401, ['UNAUTHORIZED']),
+    ),
+    // F29/F30: the most sensitive admin endpoints (bank details, event replay) refuse without a session.
+    req(
+      'DAC7 export needs a session',
+      'GET',
+      '/api/v1/admin/exports/dac7',
+      [
+        ...problem(401, ['UNAUTHORIZED']),
+        "pm.test('no file', () => pm.expect(pm.response.headers.get('content-type')).to.not.include('text/csv'));",
+      ],
+      { query: 'year=2025' },
+    ),
+    req(
+      'Outbox replay needs a session',
+      'POST',
+      '/api/v1/admin/outbox/1/replay',
+      problem(401, ['UNAUTHORIZED']),
+      {
+        header: [{ key: 'Content-Type', value: 'application/json' }],
+        body: json({ reason: 'Smoke test, must be refused' }),
+      },
     ),
     req(
       'Wrong password is refused (unknown account)',
