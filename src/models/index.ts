@@ -20,3 +20,4 @@ export * from './admin.js';
 export * from './privacy.js';
 export * from './reviews.js';
 export * from './pos.js';
+export * from './online-payments.js';

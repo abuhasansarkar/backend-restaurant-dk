@@ -286,11 +286,15 @@ const PAYMENT_TEXT: Record<Locale, Record<string, string>> = {
     pay_on_delivery: 'Du betaler ved levering.',
     pay_at_pickup: 'Du betaler ved afhentning.',
     mixed: 'Du betaler hver restaurant ved levering eller afhentning.',
+    online_card: 'Betalt online med kort.',
+    online_mobilepay: 'Betalt online.',
   },
   en: {
     pay_on_delivery: 'You pay on delivery.',
     pay_at_pickup: 'You pay at pickup.',
     mixed: 'You pay each restaurant on delivery or at pickup.',
+    online_card: 'Paid online by card.',
+    online_mobilepay: 'Paid online.',
   },
 };
 

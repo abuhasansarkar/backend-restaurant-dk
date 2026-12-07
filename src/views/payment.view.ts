@@ -1,3 +1,4 @@
+import { mobilePayName } from '../config/online-payments.js';
 import type { Refund } from '../models/delivery.js';
 import type { ExportRow, ShiftDetail, ShiftSummary } from '../services/payment.service.js';
 import { oreToKrCell, toCsv } from '../utils/csv.js';
@@ -88,6 +89,7 @@ export const PAYMENT_CSV_LABELS = {
       pay_on_delivery: 'Betaling ved levering',
       pay_at_pickup: 'Betaling ved afhentning',
       online_card: 'Online kort',
+      online_mobilepay: 'Online MobilePay',
     } as Record<string, string>,
     status: {
       unpaid: 'Ikke betalt',
@@ -128,6 +130,12 @@ export const PAYMENT_CSV_LABELS = {
   },
 };
 
+/** A payment method's export label; MobilePay is called Vipps from the rebrand date (F25). */
+export function methodLabel(lang: 'da' | 'en', method: string, at: Date): string {
+  const label = PAYMENT_CSV_LABELS[lang].method[method] ?? method;
+  return method === 'online_mobilepay' ? label.replace('MobilePay', mobilePayName(at)) : label;
+}
+
 /** The accountant's export: one row per order, Copenhagen local times, amounts in kroner. */
 export function paymentsCsv(rows: readonly ExportRow[], lang: 'da' | 'en'): string {
   const l = PAYMENT_CSV_LABELS[lang];
@@ -140,7 +148,7 @@ export function paymentsCsv(rows: readonly ExportRow[], lang: 'da' | 'en'): stri
       local(r.createdAt).time,
       r.orderNumber,
       l.fulfilment[r.fulfilment] ?? r.fulfilment,
-      l.method[r.method] ?? r.method,
+      methodLabel(lang, r.method, r.createdAt),
       l.status[r.status] ?? r.status,
       oreToKrCell(r.amountDueOre),
       oreToKrCell(r.amountPaidOre),

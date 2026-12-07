@@ -19,6 +19,10 @@ import {
   TerminalProviders,
 } from '../../src/integrations/pos/terminal-provider.js';
 import {
+  PaymentProviders,
+  SandboxPaymentProvider,
+} from '../../src/integrations/payments/payment-provider.js';
+import {
   MemoryObjectStorage,
   type ObjectStorage,
 } from '../../src/integrations/storage/object-storage.js';
@@ -29,6 +33,8 @@ export const REDIS_IMAGE = 'redis:7-alpine';
 export const TEST_ENCRYPTION_KEY = randomBytes(32);
 /** F24: the sandbox terminal adapter (provider "default") signs webhooks with this. */
 export const TEST_POS_SECRET = 'test-terminal-webhook-secret';
+/** F25: the sandbox PSP (provider "default") signs webhooks with this. */
+export const TEST_PAYMENTS_SECRET = 'test-payments-webhook-secret';
 
 export const testConfig = (overrides: Partial<AppConfig> = {}): AppConfig => ({
   nodeEnv: 'test',
@@ -54,6 +60,8 @@ export interface TestInfra {
     push: RecordingPushProvider;
     pos: TerminalProviders;
     posSandbox: SandboxTerminalProvider;
+    payments: PaymentProviders;
+    paymentsSandbox: SandboxPaymentProvider;
   };
   makeApp: (config?: Partial<AppConfig>, overrides?: Partial<Omit<AppDeps, 'config'>>) => Express;
   pgContainer: StartedPostgreSqlContainer;
@@ -73,6 +81,9 @@ export async function startTestInfra(): Promise<TestInfra> {
   await runMigrations(db);
   const redis = createRedis(redisContainer.getConnectionUrl(), 'test');
   const posSandbox = new SandboxTerminalProvider('default', TEST_POS_SECRET);
+  const paymentsSandbox = new SandboxPaymentProvider('default', TEST_PAYMENTS_SECRET, {
+    ledger: true,
+  });
   const deps = {
     pool,
     db,
@@ -86,6 +97,8 @@ export async function startTestInfra(): Promise<TestInfra> {
     push: new RecordingPushProvider(),
     pos: new TerminalProviders([posSandbox]),
     posSandbox,
+    payments: new PaymentProviders([paymentsSandbox]),
+    paymentsSandbox,
   };
 
   return {

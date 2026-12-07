@@ -172,9 +172,21 @@ describe('checkout validators', () => {
     expect(r.groups[0]!.note).toBeNull();
   });
 
-  it('refuses online payment (F25), a mismatched method and a restaurant twice', () => {
+  it('online methods pass validation (F25: availability is checked when placing); refuses a mismatched cash method and a restaurant twice', () => {
     expect(
       placeCheckoutBody.safeParse({ groups: [group({ paymentMethod: 'online_card' })] }).success,
+    ).toBe(true);
+    // One hosted payment page per checkout: one online method.
+    expect(
+      placeCheckoutBody.safeParse({
+        groups: [
+          group({ paymentMethod: 'online_card' }),
+          group({
+            restaurantId: '0190a8b2-7c1d-7e3f-8a4b-123456789abd',
+            paymentMethod: 'online_mobilepay',
+          }),
+        ],
+      }).success,
     ).toBe(false);
     expect(
       placeCheckoutBody.safeParse({ groups: [group({ paymentMethod: 'pay_at_pickup' })] }).success,

@@ -1,3 +1,4 @@
+import type { PaymentProviders } from './integrations/payments/payment-provider.js';
 import type pg from 'pg';
 import type { Redis } from 'ioredis';
 import type { AppConfig } from './config/app-config.js';
@@ -27,4 +28,6 @@ export interface AppDeps {
   push: PushProvider;
   /** F24: terminal vendor adapters (empty until a vendor is integrated; sandbox in development). */
   pos: TerminalProviders;
+  /** F25: online payment providers (empty = online payments off; sandbox in development). */
+  payments: PaymentProviders;
 }

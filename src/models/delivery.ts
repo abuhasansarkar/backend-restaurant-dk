@@ -124,6 +124,8 @@ export const PAYMENT_TRANSACTION_TYPES = [
   'terminal_collection',
   'refund_offline', // F17
   'adjustment', // F17
+  'online_payment', // F25
+  'refund_online', // F25
 ] as const;
 
 /**
@@ -175,15 +177,20 @@ export const refunds = pgTable(
     restaurantId: uuid('restaurant_id').notNull(),
     amountOre: integer('amount_ore').notNull(),
     reason: text('reason').notNull(),
-    handled: text('handled', { enum: ['offline'] })
+    /** `offline`: the restaurant paid back itself (F17); `provider`: refunded through the PSP (F25). */
+    handled: text('handled', { enum: ['offline', 'provider'] })
       .notNull()
       .default('offline'),
+    providerRefundId: text('provider_refund_id'),
     recordedBy: uuid('recorded_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
   (t) => [
     check('refunds_amount', sql`${t.amountOre} > 0`),
     index('refunds_payment_idx').on(t.paymentId),
+    uniqueIndex('refunds_provider_refund_uq')
+      .on(t.providerRefundId)
+      .where(sql`${t.providerRefundId} is not null`),
     index('refunds_restaurant_created_idx').on(t.restaurantId, t.createdAt),
   ],
 );

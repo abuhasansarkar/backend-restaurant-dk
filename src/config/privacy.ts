@@ -325,6 +325,10 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
   },
   payment_matches: { personal: {} },
   pos_credentials: { personal: {}, notPersonal: [] },
+  // Online payments (F25): PSP ids and amounts only; card data never reaches us (hosted pages).
+  payment_accounts: { personal: {} },
+  payment_sessions: { personal: {} },
+  webhook_events: { personal: {} },
   favorites: { personal: {} },
   support_sessions: { personal: {}, notPersonal: ['reason'] },
   app_settings: { personal: {} },

@@ -67,6 +67,7 @@ export const TERMINAL_STATUSES: readonly OrderStatus[] = [
   'cancelled_by_restaurant',
   'cancelled_by_admin',
   'expired',
+  'payment_expired', // F25
 ];
 
 /** Ends that cancel an unpaid COD payment (F14 §3 → F17). */
@@ -91,7 +92,10 @@ export function allowedTransition(
   fulfilment: Fulfilment,
 ): TransitionRule | null {
   if (actor === 'admin') {
-    return to === 'cancelled_by_admin' && !TERMINAL_STATUSES.includes(from)
+    // F25: an order waiting for its online payment is not an order yet (it expires by itself).
+    return to === 'cancelled_by_admin' &&
+      !TERMINAL_STATUSES.includes(from) &&
+      from !== 'awaiting_payment'
       ? { actor: 'admin', reasonRequired: true }
       : null;
   }

@@ -81,6 +81,30 @@ export function signSandboxPayload(secret: string, rawBody: string, at = new Dat
   return `t=${t},v1=${v1}`;
 }
 
+/**
+ * Checks a `t=…,v1=…` signature header against the raw body (constant time) and its age.
+ * Shared by the sandbox terminal (F24) and payment (F25) adapters.
+ */
+export function verifySandboxSignature(
+  secret: string,
+  rawBody: Buffer,
+  header: string | undefined,
+  toleranceSeconds: number,
+  now: Date,
+): boolean {
+  const parts = Object.fromEntries(
+    (header ?? '').split(',').map((p) => p.split('=', 2) as [string, string]),
+  );
+  const t = Number(parts.t);
+  const v1 = parts.v1 ?? '';
+  if (!Number.isInteger(t) || !/^[0-9a-f]{64}$/.test(v1)) return false;
+  if (Math.abs(now.getTime() / 1000 - t) > toleranceSeconds) return false;
+  const expected = createHmac('sha256', secret)
+    .update(Buffer.concat([Buffer.from(`${t}.`), rawBody]))
+    .digest();
+  return timingSafeEqual(expected, Buffer.from(v1, 'hex'));
+}
+
 interface SandboxTxJson {
   id: string;
   terminalId: string;
@@ -164,18 +188,14 @@ export class SandboxTerminalProvider implements TerminalProvider {
   }
 
   verifyWebhook(rawBody: Buffer, headers: Record<string, string | undefined>) {
-    const header = headers[SANDBOX_SIGNATURE_HEADER] ?? '';
-    const parts = Object.fromEntries(
-      header.split(',').map((p) => p.split('=', 2) as [string, string]),
+    const ok = verifySandboxSignature(
+      this.secret,
+      rawBody,
+      headers[SANDBOX_SIGNATURE_HEADER],
+      this.toleranceSeconds,
+      this.now(),
     );
-    const t = Number(parts.t);
-    const v1 = parts.v1 ?? '';
-    if (!Number.isInteger(t) || !/^[0-9a-f]{64}$/.test(v1)) return null;
-    if (Math.abs(this.now().getTime() / 1000 - t) > this.toleranceSeconds) return null;
-    const expected = createHmac('sha256', this.secret)
-      .update(Buffer.concat([Buffer.from(`${t}.`), rawBody]))
-      .digest();
-    if (!timingSafeEqual(expected, Buffer.from(v1, 'hex'))) return null;
+    if (!ok) return null;
     let body: { transactions?: unknown };
     try {
       body = JSON.parse(rawBody.toString('utf8')) as { transactions?: unknown };

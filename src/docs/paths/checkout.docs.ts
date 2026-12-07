@@ -5,10 +5,28 @@ import {
   myOrdersQuery,
   placeCheckoutBody,
 } from '../../validators/checkout.validators.js';
+import { PAYMENT_METHODS } from '../../models/orders.js';
+import { ONLINE_METHODS } from '../../integrations/payments/payment-provider.js';
+import { PAYMENT_SESSION_STATUSES } from '../../models/online-payments.js';
 import { problemResponse, registry } from '../registry.js';
 import { json } from './merchant.docs.js';
 
 // ---------- Schemas (F13) ----------
+
+export const PaymentSessionSchema = registry.register(
+  'PaymentSession',
+  z.object({
+    provider: z.string(),
+    sessionId: z.string().openapi({ description: "The provider's session id" }),
+    method: z.enum(ONLINE_METHODS),
+    status: z.enum(PAYMENT_SESSION_STATUSES),
+    url: z
+      .string()
+      .nullable()
+      .openapi({ description: "The provider's hosted payment page; null once closed" }),
+    expiresAt: z.iso.datetime(),
+  }),
+);
 
 const VatLineSchema = z.object({
   rateBp: z.number().int().openapi({ description: '2500 = 25 %' }),
@@ -69,7 +87,10 @@ const QuoteSchema = registry.register(
         minOrderOre: z.number().int().nullable(),
         etaMin: z.number().int().nullable(),
         etaMax: z.number().int().nullable(),
-        paymentMethods: z.array(z.enum(['pay_on_delivery', 'pay_at_pickup'])),
+        paymentMethods: z.array(z.enum(PAYMENT_METHODS)).openapi({
+          description:
+            'Cash on delivery or at pickup; plus `online_card` and `online_mobilepay` where the restaurant takes online payments (F25)',
+        }),
         issues: z.array(QuoteIssueSchema),
         orderable: z.boolean(),
       }),
@@ -183,7 +204,9 @@ registry.registerPath({
   path: '/api/v1/checkouts',
   tags: ['Checkout'],
   summary: 'Place the checkout: one order per restaurant, all or nothing',
-  description: `${who} Requires an \`Idempotency-Key\` header: a repeat with the same key and body returns the stored 201 (header \`Idempotent-Replayed: true\`). Every group is re-priced in one transaction; any blocking issue → 422 and nothing is placed. The purchased groups leave the cart. Limits (D10): 2 unfinished unpaid checkouts per customer/phone; first-time customers at most 1,000 kr per order. Rate limit: 10 per 10 minutes.`,
+  description: `${who} Requires an \`Idempotency-Key\` header: a repeat with the same key and body returns the stored 201 (header \`Idempotent-Replayed: true\`). Every group is re-priced in one transaction; any blocking issue → 422 and nothing is placed. The purchased groups leave the cart. Limits (D10, cash orders only): 2 unfinished unpaid checkouts per customer/phone; first-time customers at most 1,000 kr per order. Rate limit: 10 per 10 minutes.
+
+**Online payment (F25)**: \`online_card\` / \`online_mobilepay\` (one online method per checkout) where the platform switch is on and the restaurant's payment account has charges enabled (see the quote's \`paymentMethods\`), else 409 ONLINE_PAYMENT_UNAVAILABLE. Online orders are \`awaiting_payment\` and invisible to the restaurant until the payment provider confirms the payment; the response's \`paymentSession.url\` is the provider's hosted page (card data never reaches us). Unpaid after 30 minutes → \`payment_expired\`. After the redirect back, poll \`GET /checkouts/{checkoutId}/payment-status\`.`,
   request: {
     headers: z.object({
       'idempotency-key': z.string().min(8).max(100).openapi({ example: '7f9c2b6e-checkout-1' }),
@@ -191,11 +214,21 @@ registry.registerPath({
     body: json(placeCheckoutBody),
   },
   responses: {
-    201: { description: 'Placed', ...json(CheckoutSchema) },
+    201: {
+      description: 'Placed',
+      ...json(
+        CheckoutSchema.extend({
+          paymentSession: PaymentSessionSchema.nullable().optional().openapi({
+            description:
+              'Only with online orders: where to pay. null when the provider could not be reached (payment-status opens it later).',
+          }),
+        }),
+      ),
+    },
     400: problemResponse('VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, CONTACT_REQUIRED'),
     403: problemResponse('PHONE_NOT_VERIFIED, CUSTOMER_BLOCKED'),
     409: problemResponse(
-      'PRICE_CHANGED (groups[] with expected and new totals), COD_LIMIT_REACHED (reason MAX_OPEN_ORDERS or FIRST_ORDER_MAX), CART_RESTAURANT_LIMIT, IDEMPOTENCY_IN_PROGRESS',
+      'PRICE_CHANGED (groups[] with expected and new totals), COD_LIMIT_REACHED (reason MAX_OPEN_ORDERS or FIRST_ORDER_MAX), CART_RESTAURANT_LIMIT, IDEMPOTENCY_IN_PROGRESS, ONLINE_PAYMENT_UNAVAILABLE (`restaurantId`)',
     ),
     422: problemResponse(
       'CHECKOUT_INVALID (groups[] with restaurantId and issues[]), CART_EMPTY, IDEMPOTENCY_KEY_REUSED',

@@ -6,6 +6,7 @@ import {
   FIRST_ORDER_MAX_SETTING,
 } from './checkout.js';
 import { DELIVERY_SPEED_KMH, PICKUP_BROWSE_RADIUS_M } from './discovery.js';
+import { ONLINE_ENABLED_SETTING } from './online-payments.js';
 import { ACK_ESCALATION_MINUTES, AUTO_EXPIRE_MINUTES } from './orders.js';
 
 /*
@@ -71,6 +72,13 @@ export const SETTINGS = {
     max: 60,
     unit: 'km/h',
     description: 'Average travel speed for delivery ETAs (F11, F14)',
+  },
+  [ONLINE_ENABLED_SETTING]: {
+    default: 0,
+    min: 0,
+    max: 1,
+    unit: 'on/off',
+    description: 'Online card and MobilePay payments at checkout (F25; needs a payment provider)',
   },
 } as const satisfies Record<string, SettingSpec>;
 

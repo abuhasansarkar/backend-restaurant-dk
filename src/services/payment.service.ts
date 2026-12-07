@@ -22,7 +22,13 @@ import {
   type DriverShift,
   type Refund,
 } from '../models/delivery.js';
-import { payments, restaurantOrders, type Payment } from '../models/orders.js';
+import {
+  isOnlineMethod,
+  payments,
+  restaurantOrders,
+  visibleToRestaurant,
+  type Payment,
+} from '../models/orders.js';
 import { users } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { Errors } from '../utils/errors.js';
@@ -37,6 +43,7 @@ import {
   type SummaryQuery,
 } from '../validators/payment.validators.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
+import type { RefundInput } from './online-payment.service.js';
 import { OrderErrors, type StaffContext } from './order.service.js';
 import { enqueueEvent } from './outbox.service.js';
 import { PaymentErrors, recordCollection } from './payment-collect.js';
@@ -106,7 +113,8 @@ function orderRange(restaurantId: string, query: SummaryQuery, now: Date) {
   const end = copenhagenToUtc(addDays(to, 1), 0);
   const inRange = sql`o.restaurant_id = ${restaurantId}
     and o.created_at >= ${start.toISOString()}::timestamptz
-    and o.created_at < ${end.toISOString()}::timestamptz`;
+    and o.created_at < ${end.toISOString()}::timestamptz
+    and o.status not in ('awaiting_payment', 'payment_expired')`;
   return { from, to, inRange };
 }
 
@@ -132,7 +140,13 @@ async function lockOrderWithPayment(tx: DbOrTx, restaurantId: string, orderId: s
   const [order] = await tx
     .select()
     .from(restaurantOrders)
-    .where(and(eq(restaurantOrders.id, orderId), eq(restaurantOrders.restaurantId, restaurantId)))
+    .where(
+      and(
+        eq(restaurantOrders.id, orderId),
+        eq(restaurantOrders.restaurantId, restaurantId),
+        visibleToRestaurant(),
+      ),
+    )
     .limit(1)
     .for('update');
   if (!order) throw OrderErrors.notFound();
@@ -164,7 +178,14 @@ export async function runShiftAutoEnd(db: Db, now = new Date()) {
   return rows.length;
 }
 
-export function createPaymentService({ db }: { db: Db }) {
+export function createPaymentService({
+  db,
+  online,
+}: {
+  db: Db;
+  /** F25: refunds of online-paid orders go through the PSP. */
+  online?: { refund(input: RefundInput): Promise<Refund | null> };
+}) {
   async function shiftSummaries(where: SQL | undefined, limit = 200): Promise<ShiftSummary[]> {
     const rows = await db
       .select({
@@ -304,6 +325,24 @@ export function createPaymentService({ db }: { db: Db }) {
       audit: AuditContext,
       now = new Date(),
     ): Promise<Refund> {
+      // F25: an online-paid order is refunded through the PSP (same limits, same records).
+      const [method] = await db
+        .select({ method: payments.method })
+        .from(payments)
+        .where(
+          and(eq(payments.restaurantOrderId, orderId), eq(payments.restaurantId, ctx.restaurantId)),
+        )
+        .limit(1);
+      if (method && isOnlineMethod(method.method) && online) {
+        return (await online.refund({
+          orderId,
+          restaurantId: ctx.restaurantId,
+          amountOre: body.amountOre,
+          reason: body.reason,
+          audit: { ...audit, actorUserId: ctx.userId },
+          now,
+        }))!;
+      }
       return db.transaction(async (tx) => {
         const { order, payment } = await lockOrderWithPayment(tx, ctx.restaurantId, orderId);
         if (!REFUNDABLE.includes(payment.status)) {

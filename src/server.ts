@@ -15,6 +15,7 @@ import {
   createPushProvider,
   createSmsProvider,
   createTerminalProviders,
+  createPaymentProviders,
 } from './config/providers.js';
 import { createRedis } from './config/redis.js';
 import { attachRealtime } from './realtime/socket.js';
@@ -41,6 +42,7 @@ const app = createApp({
   mailer: createMailer(env),
   push: createPushProvider(env),
   pos: createTerminalProviders(env),
+  payments: createPaymentProviders(env),
 });
 const server = createServer(app);
 server.keepAliveTimeout = 65_000; // longer than typical load balancer idle timeout

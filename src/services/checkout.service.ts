@@ -13,9 +13,12 @@ import { cartItems, cartRestaurantPrefs, carts, type Cart } from '../models/cart
 import type { GeoPoint } from '../models/columns.js';
 import { menuItemAllergens } from '../models/menu.js';
 import { merchants, restaurants } from '../models/merchants.js';
+import { PaymentProviders } from '../integrations/payments/payment-provider.js';
 import {
   blockedPhones,
   checkouts,
+  COD_PAYMENT_METHODS,
+  isOnlineMethod,
   OPEN_ORDER_STATUSES,
   orderItemModifiers,
   orderItems,
@@ -41,6 +44,7 @@ import type {
 import { CartErrors, maxRestaurantsPerCheckout } from './cart.service.js';
 import { IdempotencyErrors } from './idempotency.service.js';
 import { loadOrderParts, orderEventPayload, type OrderWithParts } from './order-read.js';
+import { OnlinePaymentErrors, onlineRestaurants } from './online-payment.service.js';
 import { enqueueEvent } from './outbox.service.js';
 import {
   INFORMATIONAL_ISSUES,
@@ -114,7 +118,7 @@ export const CheckoutErrors = {
   contactRequired: () => new AppError('CONTACT_REQUIRED', 400, 'A contact name is required'),
 };
 
-const COD_METHODS = ['pay_on_delivery', 'pay_at_pickup'] as const;
+const COD_METHODS = COD_PAYMENT_METHODS;
 
 /** VAT included in a group: each line at its item's rate, the delivery fee at the standard rate. */
 export function groupVat(g: Pick<PricedGroup, 'lines' | 'deliveryFeeOre'>): VatLine[] {
@@ -141,6 +145,8 @@ export interface CheckoutQuote {
   groups: QuotedGroup[];
   totalOre: number;
   orderable: boolean;
+  /** F25: restaurants (of these groups) whose customers can pay online now. */
+  onlineRestaurantIds?: string[];
 }
 
 /** A placed checkout with everything needed for the receipt. */
@@ -181,7 +187,14 @@ export async function loadCheckoutDetails(db: DbOrTx, rows: Checkout[]): Promise
   }));
 }
 
-export function createCheckoutService({ db }: { db: Db }) {
+export function createCheckoutService({
+  db,
+  paymentProviders = new PaymentProviders(),
+}: {
+  db: Db;
+  /** F25: online payment providers (none = cash only). */
+  paymentProviders?: PaymentProviders;
+}) {
   async function findCart(tx: DbOrTx, actor: CheckoutActor, now: Date, lock: boolean) {
     const owner =
       actor.kind === 'customer'
@@ -404,7 +417,13 @@ export function createCheckoutService({ db }: { db: Db }) {
   return {
     /** Totals, VAT and issues for the chosen groups of the cart, exactly as placing would. */
     async quote(actor: CheckoutActor, body: CheckoutQuoteBody, now = new Date()) {
-      return (await prepare(db, actor, body, now, false)).quote;
+      const { quote } = await prepare(db, actor, body, now, false);
+      const online = await onlineRestaurants(
+        db,
+        paymentProviders,
+        quote.groups.map((g) => g.restaurantId),
+      );
+      return { ...quote, onlineRestaurantIds: [...online] };
     },
 
     /**
@@ -444,7 +463,18 @@ export function createCheckoutService({ db }: { db: Db }) {
             );
           }
 
-          await checkCodLimits(tx, actor, contact.phone, quote.groups);
+          // F25: online orders need the platform switch and the restaurant's payment account.
+          const onlineIds = body.groups
+            .filter((g) => isOnlineMethod(g.paymentMethod))
+            .map((g) => g.restaurantId);
+          if (onlineIds.length) {
+            const enabled = await onlineRestaurants(tx, paymentProviders, onlineIds);
+            const missing = onlineIds.find((id) => !enabled.has(id));
+            if (missing) throw OnlinePaymentErrors.unavailable(missing);
+          }
+          // D10 limits are about cash: online orders are paid before the restaurant sees them.
+          const codGroups = quote.groups.filter((g) => !onlineIds.includes(g.restaurantId));
+          if (codGroups.length) await checkCodLimits(tx, actor, contact.phone, codGroups);
 
           if (actor.kind === 'customer') {
             await tx.insert(customers).values({ userId: actor.userId }).onConflictDoNothing();
@@ -496,6 +526,7 @@ export function createCheckoutService({ db }: { db: Db }) {
             const m = merchantRows.find((x) => x.restaurantId === r.id)!;
             const orderNumber = await nextOrderNumber(tx, r.id, r.name);
             const delivery = request.fulfilment === 'delivery';
+            const online = isOnlineMethod(request.paymentMethod);
             const [order] = await tx
               .insert(restaurantOrders)
               .values({
@@ -505,6 +536,8 @@ export function createCheckoutService({ db }: { db: Db }) {
                 orderNumber,
                 fulfilment: request.fulfilment,
                 scheduledFor: request.scheduledFor ?? null,
+                // F25: hidden from the restaurant until the payment is verified.
+                status: online ? 'awaiting_payment' : 'placed',
                 contact,
                 restaurantSnapshot: {
                   name: r.name,
@@ -524,8 +557,9 @@ export function createCheckoutService({ db }: { db: Db }) {
                 totalOre: g.totalOre,
                 vatBreakdown: quoted.vat,
                 prepMinutes: r.currentPrepMinutes,
-                // ASAP orders are active at once; scheduled ones are released by F14.
-                releasedAt: request.scheduledFor ? null : now,
+                // ASAP orders are active at once; scheduled ones are released by F14; online
+                // ones when paid (F25).
+                releasedAt: request.scheduledFor || online ? null : now,
                 etaMin: g.etaMin,
                 etaMax: g.etaMax,
                 createdAt: now,
@@ -581,30 +615,36 @@ export function createCheckoutService({ db }: { db: Db }) {
               restaurantOrderId: order!.id,
               restaurantId: r.id,
               method: request.paymentMethod,
+              status: online ? 'pending' : 'unpaid',
               amountDueOre: g.totalOre,
               createdAt: now,
               updatedAt: now,
             });
             await tx.insert(orderStatusHistory).values({
               restaurantOrderId: order!.id,
-              toStatus: 'placed',
+              toStatus: order!.status,
               actorUserId: customerId,
               actorRole: actor.kind,
               createdAt: now,
             });
+            if (!online) {
+              await enqueueEvent(tx, {
+                aggregate: 'restaurant_order',
+                aggregateId: order!.id,
+                eventType: ORDER_EVENTS.placed,
+                payload: orderEventPayload(order!, null),
+              });
+            }
+          }
+          // With online orders the confirmation waits for the first verified payment (F25).
+          if (!onlineIds.length) {
             await enqueueEvent(tx, {
-              aggregate: 'restaurant_order',
-              aggregateId: order!.id,
-              eventType: ORDER_EVENTS.placed,
-              payload: orderEventPayload(order!, null),
+              aggregate: 'checkout',
+              aggregateId: checkout!.id,
+              eventType: ORDER_EVENTS.checkoutPlaced,
+              payload: { checkoutId: checkout!.id, orderIds, customerId },
             });
           }
-          await enqueueEvent(tx, {
-            aggregate: 'checkout',
-            aggregateId: checkout!.id,
-            eventType: ORDER_EVENTS.checkoutPlaced,
-            payload: { checkoutId: checkout!.id, orderIds, customerId },
-          });
 
           // The purchased groups leave the cart; other restaurants stay.
           await tx

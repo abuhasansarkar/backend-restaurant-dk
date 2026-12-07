@@ -11,6 +11,8 @@ import {
   templateParams,
 } from '../validators/notification.validators.js';
 import type { OrderController } from '../controllers/order.controller.js';
+import type { OnlinePaymentController } from '../controllers/online-payment.controller.js';
+import { adminRefundBody } from '../validators/online-payment.validators.js';
 import type { ReviewController } from '../controllers/review.controller.js';
 import * as revV from '../validators/review.validators.js';
 import { adminCancelBody, orderParams } from '../validators/order.validators.js';
@@ -36,6 +38,7 @@ export function adminRoutes(c: {
   notifications: NotificationController;
   ops: AdminOpsController;
   reviews: ReviewController;
+  onlinePayments: OnlinePaymentController;
 }): Router {
   const router = Router();
   const { ops } = c;
@@ -300,6 +303,14 @@ export function adminRoutes(c: {
     authorizeAdmin('admin.order.cancel'),
     validate({ params: orderParams, body: adminCancelBody }),
     c.orders.cancelByAdmin,
+  );
+
+  // Online payments (F25): support refunds an online-paid order through the PSP, with a reason.
+  router.post(
+    '/orders/:orderId/refunds',
+    authorizeAdmin('admin.payment.refund'),
+    validate({ params: orderParams, body: adminRefundBody }),
+    c.onlinePayments.adminRefund,
   );
 
   // Review moderation (F23): held and reported reviews; publish or hide, always with a reason.

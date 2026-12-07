@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { MERCHANT_TERMS_VERSION } from '../config/onboarding.js';
 import { buildOpenApiDocument } from '../docs/openapi.js';
+import { addTests, COLLECTION_CHECKS, type OpenApiDoc } from './postman-tests.js';
+import { writeExtras } from './postman-extras.js';
 import { DEMO } from './demo-data.js';
 
 /**
@@ -54,6 +56,7 @@ const COLLECTION_TEST = [
   "const csrf = pm.cookies.get('rdk_csrf');",
   "if (csrf) pm.collectionVariables.set('csrfToken', csrf);",
   "pm.test('no server error', () => pm.expect(pm.response.code).to.be.below(500));",
+  ...COLLECTION_CHECKS,
 ];
 
 const loginTest = (label: string) => [
@@ -72,7 +75,7 @@ const loginTest = (label: string) => [
 const TOTP_PRE = [
   '// Computes the TOTP code from the demo secret (RFC 6238, SHA-1, 30 s, 6 digits).',
   '// A code is accepted once, so after a recent admin sign-in this waits for the next one.',
-  "const secret = pm.collectionVariables.get('adminTotpSecret');",
+  "const secret = pm.variables.get('adminTotpSecret');",
   "const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';",
   "let bits = '';",
   "for (const c of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');",
@@ -191,7 +194,7 @@ function saveIds(method: string, path: string): string[] {
     lines.push(
       ...set(
         'staffMembershipId',
-        "((b.members || []).find((m) => m.email === pm.collectionVariables.get('driverEmail')) || {}).membershipId",
+        "((b.members || []).find((m) => m.email === pm.variables.get('driverEmail')) || {}).membershipId",
       ),
     );
   if (is('POST', '/staff/invites')) lines.push(...set('inviteId', 'b.id'));
@@ -263,7 +266,7 @@ function saveIds(method: string, path: string): string[] {
     lines.push(
       ...set(
         'adminCustomerId',
-        "((b.items || []).find((c) => c.email === pm.collectionVariables.get('customerEmail')) || {}).id",
+        "((b.items || []).find((c) => c.email === pm.variables.get('customerEmail')) || {}).id",
       ),
     );
   if (
@@ -290,7 +293,7 @@ function saveIds(method: string, path: string): string[] {
     lines.push(
       ...set(
         'adminUserId',
-        "((b.items || []).find((a) => a.email === pm.collectionVariables.get('adminEmail')) || {}).userId",
+        "((b.items || []).find((a) => a.email === pm.variables.get('adminEmail')) || {}).userId",
       ),
     );
   if (is('POST', '/admin/support-sessions')) lines.push(...set('supportSessionId', 'b.id'));
@@ -382,6 +385,11 @@ const BODIES: Record<string, unknown> = {
   'POST /api/v1/admin/reviews/{id}/publish': { reason: 'Eksempel: vist igen efter test' },
   // F24 terminal integration.
   'POST /api/v1/webhooks/pos/{provider}': { __raw: '{{webhookBody}}' },
+  'POST /api/v1/webhooks/payments/{provider}': { __raw: '{{paymentWebhookBody}}' },
+  'POST /api/v1/admin/orders/{orderId}/refunds': {
+    amountOre: 1000,
+    reason: 'Goodwill: the drink was missing (support)',
+  },
   'POST /api/v1/merchant/pos-devices/{posDeviceId}/connect': {
     terminalId: 'TID-DEMO-0001',
     restaurantId: '{{restaurantId}}',
@@ -713,8 +721,19 @@ const PRE: Record<string, string[]> = {
     '}] });',
     "pm.collectionVariables.set('webhookBody', body);",
     'const t = Math.floor(Date.now() / 1000);',
-    "const sig = CryptoJS.HmacSHA256(t + '.' + body, pm.collectionVariables.get('posSandboxSecret')).toString();",
+    "const sig = CryptoJS.HmacSHA256(t + '.' + body, pm.variables.get('posSandboxSecret')).toString();",
     "pm.request.headers.upsert({ key: 'x-terminal-signature', value: 't=' + t + ',v1=' + sig });",
+  ],
+  // F25: the sandbox provider reports the online checkout's page as paid, signed like a PSP.
+  'POST /api/v1/webhooks/payments/{provider}': [
+    'const body = JSON.stringify({',
+    "  id: 'evt-pm-' + Date.now(), type: 'session.completed', occurredAt: new Date().toISOString(),",
+    "  data: { sessionId: pm.collectionVariables.get('paymentSessionId') },",
+    '});',
+    "pm.collectionVariables.set('paymentWebhookBody', body);",
+    'const t = Math.floor(Date.now() / 1000);',
+    "const sig = CryptoJS.HmacSHA256(t + '.' + body, pm.variables.get('paymentsSandboxSecret')).toString();",
+    "pm.request.headers.upsert({ key: 'x-payment-signature', value: 't=' + t + ',v1=' + sig });",
   ],
 };
 
@@ -725,6 +744,16 @@ const HEADERS: Record<string, { key: string; value: string }[]> = {
 
 /** Extra notes shown in Postman's request docs. */
 const NOTES: Record<string, string> = {
+  'POST /api/v1/webhooks/payments/{provider}':
+    'Needs `PAYMENTS_SANDBOX_WEBHOOK_SECRET` in the API’s .env (see .env.example), equal to the collection variable `paymentsSandboxSecret`; without it there is no payment provider and this answers 404 (and online checkout 409). The pre-request script reports the page of the online checkout above (`paymentSessionId`) as paid: the order is released to the pizzeria.',
+  'GET /api/v1/checkouts/{checkoutId}/payment-status':
+    'What the web app asks after the redirect back from the payment page (`onlineCheckoutId`). `awaiting_payment` until the provider’s signed webhook arrives.',
+  'POST /api/v1/admin/orders/{orderId}/refunds':
+    'Refunds 10 kr of the online order paid in "2e" (`onlineOrderId`) through the sandbox provider. Cash orders answer 409 `PAYMENT_NOT_ONLINE`.',
+  [`GET ${R}/payment-account`]:
+    'The seed connected the Demo Pizzeria to the sandbox provider with charges enabled; `available` also needs the provider (`PAYMENTS_SANDBOX_WEBHOOK_SECRET`) and the platform setting `payments.online_enabled` (seeded on).',
+  [`POST ${R}/payment-account/onboarding-link`]:
+    'The provider’s hosted onboarding page (the sandbox URL goes nowhere). Without a provider configured: 409 `ONLINE_PAYMENT_UNAVAILABLE`.',
   'POST /api/v1/webhooks/pos/{provider}':
     'Needs `POS_SANDBOX_WEBHOOK_SECRET` in the API’s .env (see .env.example), equal to the collection variable `posSandboxSecret`; without it the sandbox adapter is off and this answers 404. The pre-request script builds a new transaction on the demo terminal and signs it.',
   'POST /api/v1/merchant/pos-devices/{posDeviceId}/connect':
@@ -819,6 +848,10 @@ function pathVar(path: string, name: string): string {
   // F23
   if (name === 'orderId' && /\/(review|reorder)$/.test(path)) return 'reviewOrderId';
   if (name === 'txId') return 'terminalTxId';
+  // F25: the online checkout placed in "2e".
+  if (name === 'checkoutId' && path.endsWith('/payment-status')) return 'onlineCheckoutId';
+  if (name === 'orderId' && path.endsWith('/admin/orders/{orderId}/refunds'))
+    return 'onlineOrderId';
   if (name === 'provider' && path.includes('/webhooks/')) return 'posProvider';
   if (name === 'id' && path.endsWith('/report')) return 'publicReviewId';
   if (name === 'id' && path.includes('/reviews/')) return 'reviewId';
@@ -888,6 +921,8 @@ function folderOf(path: string, op: Operation): string {
   const tag = op.tags?.[0] ?? 'Other';
   // Reports first (`/reports/drivers` is not the delivery folder).
   if (path.includes('/reports/')) return '4e · Merchant · Payments, cash & reports';
+  // F25: support's refund of an online order (not the restaurant's refund endpoint).
+  if (path === '/api/v1/admin/orders/{orderId}/refunds') return '8 · Admin (sign in as admin)';
   if (
     path.startsWith('/api/v1/delivery/') ||
     /\/drivers$|\/orders\/\{orderId\}\/(assign|unassign|delivery-retry|delivery-close)$/.test(path)
@@ -902,6 +937,9 @@ function folderOf(path: string, op: Operation): string {
   if (path.includes('/kitchen/')) return '4f · Kitchen display (KDS)';
   if (/\/staff|\/devices|\/device\//.test(path)) return '4c · Merchant · Staff';
   // F23: reviews, favourites and "order again" share the customer session of the notifications folder.
+  // F25: the customer pays an online order (signed sandbox webhook) in the customer's session.
+  if (path.startsWith('/api/v1/webhooks/payments/') || path.endsWith('/payment-status'))
+    return '2e · Notifications, reviews & favourites (customer)';
   // F24: the vendor webhook next to the matching queue it fills.
   if (path.startsWith('/api/v1/webhooks/') || path.includes('/terminal-transactions'))
     return '4e · Merchant · Payments, cash & reports';
@@ -1646,11 +1684,86 @@ for (const [folder, list] of entries) {
       by(`POST ${K}/acknowledge`),
     ]);
   } else if (folder.startsWith('2e ')) {
-    // The VAPID key is public; the rest belongs to the signed-in customer.
+    // The VAPID key is public; the rest belongs to the signed-in customer. F25 last: the customer
+    // pays a pickup order online; the sandbox provider's signed webhook releases it.
+    const online = (k: string) =>
+      k.includes('/webhooks/payments/') || k.endsWith('/payment-status');
+    const by = (key: string) => {
+      const found = sorted.find((e) => e.key === key);
+      if (!found) throw new Error(`Postman: no endpoint ${key}`);
+      return found.item as ReturnType<typeof request>;
+    };
+    const place = [...entries.entries()]
+      .find(([name]) => name.startsWith('2d '))![1]
+      .find((e) => e.key === 'POST /api/v1/checkouts')!.item as ReturnType<typeof request>;
+    const status = by('GET /api/v1/checkouts/{checkoutId}/payment-status');
     folders.set(folder, [
       ...pick((k) => k.endsWith('/push/public-key')),
       loginRequest('customer', 'customerEmail'),
-      ...pick((k) => !k.endsWith('/push/public-key')),
+      ...pick((k) => !k.endsWith('/push/public-key') && !online(k)),
+      pickCartItem,
+      {
+        name: 'Add the item to the cart (online order)',
+        request: {
+          method: 'POST',
+          header: [],
+          body: {
+            mode: 'raw',
+            raw: '{\n  "itemId": "{{cartItemId}}",\n  "optionIds": {{cartOptionIds}},\n  "qty": 1\n}',
+            options: { raw: { language: 'json' } },
+          },
+          url: {
+            raw: '{{baseUrl}}/api/v1/cart/items',
+            host: ['{{baseUrl}}'],
+            path: ['api', 'v1', 'cart', 'items'],
+          },
+        },
+      },
+      {
+        ...place,
+        name: 'Place a pickup order paid online (card)',
+        event: [
+          ...(place.event ?? []).filter((e) => e.listen === 'prerequest'),
+          {
+            listen: 'test',
+            script: {
+              type: 'text/javascript',
+              exec: [
+                'const b = pm.response.json();',
+                "pm.test('placed, waiting for payment', () => pm.expect(b.orders[0].status).to.eql('awaiting_payment'));",
+                "pm.collectionVariables.set('onlineCheckoutId', b.id);",
+                "pm.collectionVariables.set('onlineOrderId', b.orders[0].id);",
+                "if (b.paymentSession) pm.collectionVariables.set('paymentSessionId', b.paymentSession.sessionId);",
+              ],
+            },
+          },
+        ],
+        request: {
+          ...place.request,
+          body: {
+            mode: 'raw',
+            raw: JSON.stringify(
+              {
+                groups: [
+                  {
+                    restaurantId: '{{cartRestaurantId}}',
+                    fulfilment: 'pickup',
+                    paymentMethod: 'online_card',
+                  },
+                ],
+              },
+              null,
+              2,
+            ),
+            options: { raw: { language: 'json' } },
+          },
+          description:
+            'F25: needs `PAYMENTS_SANDBOX_WEBHOOK_SECRET` in the API’s .env (else 409 `ONLINE_PAYMENT_UNAVAILABLE`). The order waits as `awaiting_payment`, invisible to the pizzeria; `paymentSession.url` is the provider’s hosted page. Saves `onlineCheckoutId`, `onlineOrderId` and `paymentSessionId`.',
+        },
+      },
+      status,
+      by('POST /api/v1/webhooks/payments/{provider}'),
+      { ...status, name: 'Payment status after the webhook (paid)' },
     ]);
   } else if (folder.startsWith('3 ')) {
     folders.set(folder, [
@@ -1763,6 +1876,11 @@ const variables: Record<string, string> = {
   terminalOrderId: '',
   webhookBody: '{}',
   posSandboxSecret: 'dev-terminal-sandbox-secret',
+  onlineCheckoutId: '',
+  onlineOrderId: '',
+  paymentSessionId: '',
+  paymentWebhookBody: '{}',
+  paymentsSandboxSecret: 'dev-payments-sandbox-secret',
   publicReviewId: '',
   reviewOrderId: '',
   reviewId: '',
@@ -1815,7 +1933,24 @@ const collection = {
   ],
 };
 
+const unmatched = addTests(collection.item, doc as unknown as OpenApiDoc);
+if (unmatched.length) throw new Error(`No documented operation for: ${unmatched.join(', ')}`);
+
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, `${JSON.stringify(collection, null, 2)}\n`);
 const endpoints = Object.values(doc.paths).reduce((n, ops) => n + Object.keys(ops).length, 0);
 console.log(`Wrote ${OUT} (${endpoints} endpoints, plus sign-in requests).`);
+const extras = writeExtras(doc as unknown as OpenApiDoc, {
+  baseUrl,
+  password: DEMO.password,
+  emails: Object.fromEntries(
+    ['admin', 'owner', 'manager', 'cashier', 'kitchen', 'driver', 'customer'].map((r) => [
+      `${r}Email`,
+      email(r),
+    ]),
+  ),
+  adminTotpSecret: DEMO.adminTotpSecret,
+  posSandboxSecret: variables.posSandboxSecret!,
+  paymentsSandboxSecret: variables.paymentsSandboxSecret!,
+});
+for (const path of extras) console.log(`Wrote ${path}`);

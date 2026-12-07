@@ -2,7 +2,7 @@ import { LOCALES } from '../models/users.js';
 import { z } from 'zod';
 import { GROUP_NOTE_MAX, SCHEDULE_DAYS_AHEAD, SLOT_MINUTES } from '../config/cart.js';
 import { FULFILMENTS } from '../models/cart.js';
-import { PAYMENT_METHODS } from '../models/orders.js';
+import { COD_PAYMENT_METHODS, isOnlineMethod, PAYMENT_METHODS } from '../models/orders.js';
 
 const scheduledFor = z.coerce
   .date()
@@ -38,8 +38,11 @@ export const checkoutQuoteBody = z
   .strict();
 export type CheckoutQuoteBody = z.infer<typeof checkoutQuoteBody>;
 
-/** MVP: pay the restaurant on delivery or at pickup (F17); online payment is F25. */
-const MVP_METHODS = ['pay_on_delivery', 'pay_at_pickup'] as const;
+/**
+ * Pay the restaurant on delivery or at pickup (F17), or online by card or MobilePay (F25: only
+ * where the platform and the restaurant's payment account allow it; checked when placing).
+ */
+const COD_METHODS: readonly string[] = COD_PAYMENT_METHODS;
 
 export const placeCheckoutBody = z
   .object({
@@ -68,15 +71,11 @@ export const placeCheckoutBody = z
             expectedTotalOre: z.number().int().min(0).optional(),
           })
           .strict()
-          .refine((g) => (MVP_METHODS as readonly string[]).includes(g.paymentMethod), {
-            message: 'online payment is not available yet',
-            path: ['paymentMethod'],
-          })
           .refine(
             (g) =>
               g.paymentMethod ===
                 (g.fulfilment === 'delivery' ? 'pay_on_delivery' : 'pay_at_pickup') ||
-              !(MVP_METHODS as readonly string[]).includes(g.paymentMethod),
+              !COD_METHODS.includes(g.paymentMethod),
             {
               message: 'pay_on_delivery goes with delivery, pay_at_pickup with pickup',
               path: ['paymentMethod'],
@@ -85,7 +84,12 @@ export const placeCheckoutBody = z
       )
       .min(1)
       .max(10)
-      .refine(uniqueRestaurants, 'a restaurant appears twice'),
+      .refine(uniqueRestaurants, 'a restaurant appears twice')
+      // One hosted payment page per checkout: one online method for all its online orders.
+      .refine(
+        (groups) => new Set(groups.map((g) => g.paymentMethod).filter(isOnlineMethod)).size <= 1,
+        'use the same online payment method for every restaurant',
+      ),
   })
   .strict();
 export type PlaceCheckoutBody = z.infer<typeof placeCheckoutBody>;

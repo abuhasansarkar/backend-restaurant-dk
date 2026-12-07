@@ -122,6 +122,13 @@ const envSchema = z.object({
    */
   POS_SANDBOX_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
 
+  // --- Online payments (F25) ---
+  /**
+   * Development and tests only: a sandbox PSP stands in for the undecided provider (D11) under
+   * provider name "default", with webhooks signed by this secret. Unset = no online payments.
+   */
+  PAYMENTS_SANDBOX_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
+
   /** Check new passwords against Have I Been Pwned (k-anonymity range API). */
   HIBP_ENABLED: envBool().transform((v) => v ?? false),
 });
@@ -175,6 +182,13 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       code: 'custom',
       path: ['POS_SANDBOX_WEBHOOK_SECRET'],
       message: 'the sandbox terminal provider cannot be used in production',
+    });
+  }
+  if (env.PAYMENTS_SANDBOX_WEBHOOK_SECRET) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['PAYMENTS_SANDBOX_WEBHOOK_SECRET'],
+      message: 'the sandbox payment provider cannot be used in production',
     });
   }
   if (env.CVR_PROVIDER === 'fake') {

@@ -24,6 +24,7 @@ import {
   restaurantOrders,
   type OrderStatus,
   type RestaurantOrder,
+  visibleToRestaurant,
 } from '../models/orders.js';
 import { deliveryZones } from '../models/zones.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
@@ -284,7 +285,11 @@ export function createOrderService({ db }: { db: Db }) {
   async function staffOrder(tx: DbOrTx, ctx: StaffContext, orderId: string) {
     const order = await lockOrder(
       tx,
-      and(eq(restaurantOrders.id, orderId), eq(restaurantOrders.restaurantId, ctx.restaurantId)),
+      and(
+        eq(restaurantOrders.id, orderId),
+        eq(restaurantOrders.restaurantId, ctx.restaurantId),
+        visibleToRestaurant(),
+      ),
     );
     if (!order) throw OrderErrors.notFound();
     return order;
@@ -323,7 +328,7 @@ export function createOrderService({ db }: { db: Db }) {
   return {
     /** active · scheduled (complete lists) · completed (paged, newest first). */
     async list(restaurantId: string, query: MerchantOrdersQuery) {
-      const mine = eq(restaurantOrders.restaurantId, restaurantId);
+      const mine = and(eq(restaurantOrders.restaurantId, restaurantId), visibleToRestaurant());
       const range = and(
         query.from ? gte(restaurantOrders.createdAt, query.from) : undefined,
         query.to ? lte(restaurantOrders.createdAt, query.to) : undefined,
@@ -387,7 +392,11 @@ export function createOrderService({ db }: { db: Db }) {
         .select()
         .from(restaurantOrders)
         .where(
-          and(eq(restaurantOrders.id, orderId), eq(restaurantOrders.restaurantId, restaurantId)),
+          and(
+            eq(restaurantOrders.id, orderId),
+            eq(restaurantOrders.restaurantId, restaurantId),
+            visibleToRestaurant(),
+          ),
         )
         .limit(1);
       if (!order) throw OrderErrors.notFound();

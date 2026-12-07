@@ -23,6 +23,7 @@ exports[`admin permission table > matches the reviewed admin matrix 1`] = `
     "admin.audit.read",
     "admin.support.session",
     "admin.review.moderate",
+    "admin.payment.refund",
   ],
   "support": [
     "admin.dashboard.read",
@@ -35,6 +36,7 @@ exports[`admin permission table > matches the reviewed admin matrix 1`] = `
     "admin.audit.read",
     "admin.support.session",
     "admin.review.moderate",
+    "admin.payment.refund",
   ],
 }
 `;
@@ -119,6 +121,7 @@ exports[`merchant permission table > matches the reviewed role × permission mat
     "cash.reconcile",
     "cash.adjust",
     "terminal.reconcile",
+    "payment.account.manage",
     "delivery.manage",
     "delivery.own",
     "delivery.resolve",

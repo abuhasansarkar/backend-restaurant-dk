@@ -37,8 +37,8 @@ const ALLOWED: [OrderStatus, OrderStatus, TransitionActor, ('delivery' | 'pickup
   ['delivery_failed', 'ready', 'staff'], // retry after a failed delivery (F16)
   ['picked_up', 'completed', 'system'],
   ['delivered', 'completed', 'system'],
-  // Admins cancel anything unfinished.
-  ...ORDER_STATUSES.filter((s) => !TERMINAL_STATUSES.includes(s)).map(
+  // Admins cancel anything unfinished, except an online order still waiting for its payment (F25).
+  ...ORDER_STATUSES.filter((s) => !TERMINAL_STATUSES.includes(s) && s !== 'awaiting_payment').map(
     (s) => [s, 'cancelled_by_admin', 'admin'] as [OrderStatus, OrderStatus, TransitionActor],
   ),
 ];

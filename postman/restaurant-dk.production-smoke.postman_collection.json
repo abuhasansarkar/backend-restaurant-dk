@@ -1,0 +1,603 @@
+{
+  "info": {
+    "name": "Restaurant DK API · production smoke (read-only)",
+    "description": "Read-only checks that are safe against any environment, production included: health, security headers, public pages, response times and that protected routes refuse anonymous callers.\nIt signs nobody in and changes no data. Pick an environment (local, staging or production) and set `slug` to a live restaurant.\n\nNewman: `npx newman run postman/restaurant-dk.production-smoke.postman_collection.json -e postman/environments/production.postman_environment.json`",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "(() => {",
+          "if (pm.info.requestName === 'CORS: another site is not allowed') return;",
+          "const maxMs = Number(pm.variables.get('maxResponseMs') || 3000);",
+          "pm.test('responds within ' + maxMs + ' ms', () => pm.expect(pm.response.responseTime).to.be.below(maxMs));",
+          "pm.test('has a request id', () => pm.expect(pm.response.headers.get('x-request-id')).to.be.a('string').and.not.empty);",
+          "pm.test('security headers', () => pm.expect(pm.response.headers.get('x-content-type-options')).to.eql('nosniff'));",
+          "if (pm.response.code >= 400) {",
+          "  pm.test('errors are problem documents with a code', () => {",
+          "    pm.expect(pm.response.headers.get('content-type')).to.include('application/problem+json');",
+          "    pm.expect(pm.response.json().code).to.be.a('string');",
+          "  });",
+          "}",
+          "})();"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4000"
+    },
+    {
+      "key": "slug",
+      "value": "demo-pizzeria"
+    },
+    {
+      "key": "smokeLat",
+      "value": "55.6731"
+    },
+    {
+      "key": "smokeLng",
+      "value": "12.5615"
+    },
+    {
+      "key": "maxResponseMs",
+      "value": "1500"
+    },
+    {
+      "key": "docsEnabled",
+      "value": "false"
+    }
+  ],
+  "item": [
+    {
+      "name": "1 · Health",
+      "item": [
+        {
+          "name": "Liveness",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('alive', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('ok'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/live",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "live"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Readiness (database, Redis, storage)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('ready', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('ok'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "ready"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 · Public API",
+      "item": [
+        {
+          "name": "Cuisines",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/Cuisine\"}}},\"required\":[\"items\"],\"definitions\":{\"Cuisine\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":\"string\"}},\"required\":[\"code\",\"nameDa\",\"nameEn\"]}}}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cuisines",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cuisines"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Banners",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"title\":{\"type\":\"string\"},\"titleEn\":{\"type\":[\"string\",\"null\"]},\"imageUrl\":{\"type\":\"string\"},\"linkUrl\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"title\",\"titleEn\",\"imageUrl\",\"linkUrl\"]}}},\"required\":[\"items\"]}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banners",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "banners"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Restaurants for an address",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"$ref\":\"#/definitions/RestaurantList\",\"definitions\":{\"RestaurantList\":{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/RestaurantCard\"}},\"total\":{\"type\":\"integer\"},\"nextCursor\":{\"type\":[\"string\",\"null\"]},\"suggestPickup\":{\"type\":\"boolean\",\"description\":\"Nobody delivers here, but restaurants offer pickup nearby\"}},\"required\":[\"items\",\"total\",\"nextCursor\",\"suggestPickup\"]},\"RestaurantCard\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"slug\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"logo\":{\"$ref\":\"#/definitions/Image\"},\"cover\":{\"$ref\":\"#/definitions/Image\"},\"cuisines\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":\"string\"}},\"required\":[\"code\",\"nameDa\",\"nameEn\"]}},\"rating\":{\"type\":[\"object\",\"null\"],\"properties\":{\"average\":{\"type\":\"number\"},\"count\":{\"type\":\"integer\"}},\"required\":[\"average\",\"count\"],\"description\":\"F23: from 5 reviews in the last 12 months; null below\"},\"distanceM\":{\"type\":\"integer\",\"description\":\"Straight line from the customer\"},\"status\":{\"type\":\"object\",\"properties\":{\"open\":{\"type\":\"boolean\",\"description\":\"Taking orders now for the requested mode\"},\"closesAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"},\"nextOpenAt\":{\"type\":[\"string\",\"null\"],\"format\":\"date-time\"}},\"required\":[\"open\",\"closesAt\",\"nextOpenAt\"]},\"mode\":{\"type\":\"string\",\"enum\":[\"delivery\",\"pickup\"]},\"modes\":{\"type\":\"object\",\"properties\":{\"delivery\":{\"type\":\"boolean\"},\"pickup\":{\"type\":\"boolean\"}},\"required\":[\"delivery\",\"pickup\"],\"description\":\"What the restaurant offers at this point\"},\"deliveryFeeOre\":{\"type\":[\"integer\",\"null\"],\"description\":\"Delivery mode only\"},\"minOrderOre\":{\"type\":[\"integer\",\"null\"],\"description\":\"Delivery mode only; compared with the items subtotal\"},\"etaMin\":{\"type\":\"integer\"},\"etaMax\":{\"type\":\"integer\"},\"badges\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"free_delivery\"]}}},\"required\":[\"id\",\"slug\",\"name\",\"logo\",\"cover\",\"cuisines\",\"rating\",\"distanceM\",\"status\",\"mode\",\"modes\",\"deliveryFeeOre\",\"minOrderOre\",\"etaMin\",\"etaMax\",\"badges\"]},\"Image\":{\"type\":[\"object\",\"null\"],\"properties\":{\"thumb\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"webp\":{\"type\":\"string\"},\"avif\":{\"type\":\"string\"},\"jpeg\":{\"type\":\"string\",\"description\":\"full only\"}},\"required\":[\"width\",\"height\",\"webp\",\"avif\"]},\"card\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"webp\":{\"type\":\"string\"},\"avif\":{\"type\":\"string\"},\"jpeg\":{\"type\":\"string\",\"description\":\"full only\"}},\"required\":[\"width\",\"height\",\"webp\",\"avif\"]},\"full\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"webp\":{\"type\":\"string\"},\"avif\":{\"type\":\"string\"},\"jpeg\":{\"type\":\"string\",\"description\":\"full only\"}},\"required\":[\"width\",\"height\",\"webp\",\"avif\"]}},\"required\":[\"thumb\",\"card\",\"full\"],\"description\":\"CDN URLs per variant (longest side 160 / 480 / 1200 px)\"}}}));",
+                  "pm.test('not cached', () => pm.expect(pm.response.headers.get('cache-control')).to.include('no-store'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/restaurants?lat={{smokeLat}}&lng={{smokeLng}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "restaurants"
+              ],
+              "query": [
+                {
+                  "key": "lat",
+                  "value": "{{smokeLat}}"
+                },
+                {
+                  "key": "lng",
+                  "value": "{{smokeLng}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "A restaurant page (set the slug variable)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('body matches the API docs', () => pm.response.to.have.jsonSchema({\"allOf\":[{\"$ref\":\"#/definitions/PublicRestaurant\"},{\"type\":\"object\",\"properties\":{\"eligibility\":{\"$ref\":\"#/definitions/RestaurantEligibility\"}}}],\"definitions\":{\"PublicRestaurant\":{\"type\":\"object\",\"properties\":{\"logo\":{\"$ref\":\"#/definitions/Image\"},\"cover\":{\"$ref\":\"#/definitions/Image\"},\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"slug\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"descriptionDa\":{\"type\":[\"string\",\"null\"]},\"descriptionEn\":{\"type\":[\"string\",\"null\"]},\"phone\":{\"type\":[\"string\",\"null\"]},\"address\":{\"type\":[\"object\",\"null\"],\"properties\":{\"street\":{\"type\":\"string\"},\"postcode\":{\"type\":\"string\"},\"city\":{\"type\":\"string\"}},\"required\":[\"street\",\"postcode\",\"city\"]},\"location\":{\"type\":[\"object\",\"null\"],\"properties\":{\"lat\":{\"type\":\"number\"},\"lng\":{\"type\":\"number\"}},\"required\":[\"lat\",\"lng\"]},\"deliveryEnabled\":{\"type\":\"boolean\"},\"pickupEnabled\":{\"type\":\"boolean\"},\"prepMinutes\":{\"type\":\"integer\"},\"acceptScheduledWhenPaused\":{\"type\":\"boolean\"},\"cuisines\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/Cuisine\"}},\"rating\":{\"type\":[\"object\",\"null\"],\"properties\":{\"average\":{\"type\":\"number\"},\"count\":{\"type\":\"integer\"}},\"required\":[\"average\",\"count\"],\"description\":\"F23: from 5 reviews in the last 12 months; null below\"},\"openingHours\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/OpeningInterval\"}},\"specialHours\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/definitions/SpecialHours\"}},\"status\":{\"$ref\":\"#/definitions/RestaurantComputedStatus\"}},\"required\":[\"logo\",\"cover\",\"id\",\"slug\",\"name\",\"descriptionDa\",\"descriptionEn\",\"phone\",\"address\",\"location\",\"deliveryEnabled\",\"pickupEnabled\",\"prepMinutes\",\"acceptScheduledWhenPaused\",\"cuisines\",\"rating\",\"openingHours\",\"specialHours\",\"status\"]},\"RestaurantEligibility\":{\"type\":\"object\",\"properties\":{\"delivery\":{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"},\"reason\":{\"type\":[\"string\",\"null\"],\"enum\":[\"DELIVERY_DISABLED\",\"OUT_OF_AREA\",null]},\"deliveryFeeOre\":{\"type\":[\"integer\",\"null\"]},\"minOrderOre\":{\"type\":[\"integer\",\"null\"]},\"etaMin\":{\"type\":[\"integer\",\"null\"]},\"etaMax\":{\"type\":[\"integer\",\"null\"]}},\"required\":[\"ok\",\"reason\",\"deliveryFeeOre\",\"minOrderOre\",\"etaMin\",\"etaMax\"]},\"pickup\":{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"},\"reason\":{\"type\":[\"string\",\"null\"],\"enum\":[\"PICKUP_DISABLED\",null]},\"distanceM\":{\"type\":[\"integer\",\"null\"]},\"etaMin\":{\"type\":[\"integer\",\"null\"]},\"etaMax\":{\"type\":[\"integer\",\"null\"]}},\"required\":[\"ok\",\"reason\",\"distanceM\",\"etaMin\",\"etaMax\"]}},\"required\":[\"delivery\",\"pickup\"]},\"Image\":{\"type\":[\"object\",\"null\"],\"properties\":{\"thumb\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"webp\":{\"type\":\"string\"},\"avif\":{\"type\":\"string\"},\"jpeg\":{\"type\":\"string\",\"description\":\"full only\"}},\"required\":[\"width\",\"height\",\"webp\",\"avif\"]},\"card\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"webp\":{\"type\":\"string\"},\"avif\":{\"type\":\"string\"},\"jpeg\":{\"type\":\"string\",\"description\":\"full only\"}},\"required\":[\"width\",\"height\",\"webp\",\"avif\"]},\"full\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"webp\":{\"type\":\"string\"},\"avif\":{\"type\":\"string\"},\"jpeg\":{\"type\":\"string\",\"description\":\"full only\"}},\"required\":[\"width\",\"height\",\"webp\",\"avif\"]}},\"required\":[\"thumb\",\"card\",\"full\"],\"description\":\"CDN URLs per variant (longest side 160 / 480 / 1200 px)\"},\"Cuisine\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"},\"nameDa\":{\"type\":\"string\"},\"nameEn\":{\"type\":\"string\"}},\"required\":[\"code\",\"nameDa\",\"nameEn\"]},\"OpeningInterval\":{\"type\":\"object\",\"properties\":{\"weekday\":{\"type\":\"integer\",\"description\":\"ISO weekday, 1 = Monday\"},\"service\":{\"type\":\"string\",\"enum\":[\"all\",\"delivery\",\"pickup\"]},\"opensAt\":{\"type\":\"string\"},\"closesAt\":{\"type\":\"string\",\"description\":\"Not after opensAt = crosses midnight\"}},\"required\":[\"weekday\",\"service\",\"opensAt\",\"closesAt\"]},\"SpecialHours\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"format\":\"uuid\"},\"date\":{\"type\":\"string\"},\"service\":{\"type\":\"string\",\"enum\":[\"all\",\"delivery\",\"pickup\"]},\"closed\":{\"type\":\"boolean\"},\"opensAt\":{\"type\":[\"string\",\"null\"]},\"closesAt\":{\"type\":[\"string\",\"null\"]},\"note\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"date\",\"service\",\"closed\",\"opensAt\",\"closesAt\",\"note\"]},\"RestaurantComputedStatus\":{\"type\":\"object\",\"properties\":{\"state\":{\"type\":\"string\",\"enum\":[\"open\",\"closed\",\"paused\",\"hidden\"]},\"pausedUntil\":{\"type\":[\"string\",\"null\"],\"description\":\"ISO 8601 UTC\"},\"delivery\":{\"$ref\":\"#/definitions/ServiceStatus\"},\"pickup\":{\"$ref\":\"#/definitions/ServiceStatus\"},\"nextOpenAt\":{\"type\":[\"string\",\"null\"],\"description\":\"ISO 8601 UTC\"}},\"required\":[\"state\",\"pausedUntil\",\"delivery\",\"pickup\",\"nextOpenAt\"]},\"ServiceStatus\":{\"type\":[\"object\",\"null\"],\"properties\":{\"open\":{\"type\":\"boolean\"},\"acceptingOrders\":{\"type\":\"boolean\",\"description\":\"ASAP orders possible now: open, not paused, before last order\"},\"closesAt\":{\"type\":[\"string\",\"null\"],\"description\":\"ISO 8601 UTC\"},\"lastOrderAt\":{\"type\":[\"string\",\"null\"],\"description\":\"ISO 8601 UTC\"},\"nextOpenAt\":{\"type\":[\"string\",\"null\"],\"description\":\"ISO 8601 UTC\"}},\"required\":[\"open\",\"acceptingOrders\",\"closesAt\",\"lastOrderAt\",\"nextOpenAt\"],\"description\":\"null when the service is disabled\"}}}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/restaurants/{{slug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "restaurants",
+                "{{slug}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 · Security",
+      "item": [
+        {
+          "name": "My account needs a session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused: 401 UNAUTHORIZED', () => {",
+                  "  pm.expect([401]).to.include(pm.response.code);",
+                  "  pm.expect([\"UNAUTHORIZED\"]).to.include(pm.response.json().code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "session"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Merchant API needs a session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused: 401 UNAUTHORIZED', () => {",
+                  "  pm.expect([401]).to.include(pm.response.code);",
+                  "  pm.expect([\"UNAUTHORIZED\"]).to.include(pm.response.json().code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "me"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Admin API needs a session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused: 401 UNAUTHORIZED', () => {",
+                  "  pm.expect([401]).to.include(pm.response.code);",
+                  "  pm.expect([\"UNAUTHORIZED\"]).to.include(pm.response.json().code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/audit-logs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "audit-logs"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Wrong password is refused (unknown account)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused: 401 or 429 INVALID_CREDENTIALS|RATE_LIMITED', () => {",
+                  "  pm.expect([401,429]).to.include(pm.response.code);",
+                  "  pm.expect([\"INVALID_CREDENTIALS\",\"RATE_LIMITED\"]).to.include(pm.response.json().code);",
+                  "});",
+                  "pm.test('sets no session', () => pm.expect(pm.cookies.has('rdk_access')).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"smoke-test@nonexistent.invalid\",\n  \"password\": \"not-the-password-123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Checkout without an Idempotency-Key is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused: 400 IDEMPOTENCY_KEY_REQUIRED', () => {",
+                  "  pm.expect([400]).to.include(pm.response.code);",
+                  "  pm.expect([\"IDEMPOTENCY_KEY_REQUIRED\"]).to.include(pm.response.json().code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/checkouts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "checkouts"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Unsigned payment webhook is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused: 400 or 404 WEBHOOK_INVALID|NOT_FOUND', () => {",
+                  "  pm.expect([400,404]).to.include(pm.response.code);",
+                  "  pm.expect([\"WEBHOOK_INVALID\",\"NOT_FOUND\"]).to.include(pm.response.json().code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"evt_smoke\",\n  \"type\": \"payment.succeeded\",\n  \"data\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/webhooks/payments/default",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "webhooks",
+                "payments",
+                "default"
+              ]
+            }
+          }
+        },
+        {
+          "name": "CORS: another site is not allowed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('origin not echoed', () => pm.expect(pm.response.headers.get('access-control-allow-origin')).to.not.eql('https://evil.example'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "https://evil.example"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "POST"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/me/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "session"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Unknown route is a 404 problem",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused: 404 NOT_FOUND', () => {",
+                  "  pm.expect([404]).to.include(pm.response.code);",
+                  "  pm.expect([\"NOT_FOUND\"]).to.include(pm.response.json().code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/smoke-no-such-route",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "smoke-no-such-route"
+              ]
+            }
+          }
+        },
+        {
+          "name": "API docs only where enabled",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const on = String(pm.variables.get('docsEnabled')) === 'true';",
+                  "pm.test(on ? 'docs served' : 'docs hidden', () => pm.response.to.have.status(on ? 200 : 404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/openapi.json",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "openapi.json"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

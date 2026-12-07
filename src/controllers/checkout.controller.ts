@@ -14,6 +14,8 @@ import {
   type PlaceCheckoutBody,
 } from '../validators/checkout.validators.js';
 import { checkoutQuoteView, checkoutView } from '../views/checkout.view.js';
+import { paymentSessionView } from '../views/online-payment.view.js';
+import type { OnlinePaymentService } from '../services/online-payment.service.js';
 
 const PLACE_ROUTE = 'POST /checkouts';
 
@@ -40,9 +42,12 @@ export const idempotencyScope = (actor: CheckoutActor) =>
 export function createCheckoutController({
   checkouts,
   idempotency,
+  online,
 }: {
   checkouts: CheckoutService;
   idempotency: IdempotencyService;
+  /** F25: opens the PSP's payment page for online orders. */
+  online?: Pick<OnlinePaymentService, 'ensureSession'>;
 }) {
   const quote: RequestHandler = async (req, res) => {
     const actor = actorOf(req) ?? {
@@ -77,10 +82,19 @@ export function createCheckoutController({
     const scope = idempotencyScope(actor);
     const result = await idempotency.run(
       { scope, key, route: PLACE_ROUTE, requestHash: sha256(stableStringify(body)) },
-      async () => ({
-        status: 201,
-        body: checkoutView(await checkouts.place(actor, body, { scope, key })),
-      }),
+      async () => {
+        const detail = await checkouts.place(actor, body, { scope, key });
+        const awaiting = detail.orders.some((o) => o.order.status === 'awaiting_payment');
+        // A PSP hiccup leaves `paymentSession` null: GET …/payment-status opens it later.
+        const session = awaiting && online ? await online.ensureSession(detail.checkout.id) : null;
+        return {
+          status: 201,
+          // Only checkouts with online orders have a payment page.
+          body: awaiting
+            ? { ...checkoutView(detail), paymentSession: paymentSessionView(session) }
+            : checkoutView(detail),
+        };
+      },
     );
     res.set('Cache-Control', 'private, no-store');
     if (result.replayed) res.set('Idempotent-Replayed', 'true');

@@ -14,7 +14,7 @@ const issueView = (i: CheckoutIssue) => ({
   ...(i.nextOpenAt !== undefined ? { nextOpenAt: iso(i.nextOpenAt) } : {}),
 });
 
-const quotedGroupView = (g: QuotedGroup) => {
+const quotedGroupView = (g: QuotedGroup, online: ReadonlySet<string>) => {
   const p = g.priced;
   return {
     restaurant: {
@@ -58,7 +58,11 @@ const quotedGroupView = (g: QuotedGroup) => {
     etaMin: p?.etaMin ?? null,
     etaMax: p?.etaMax ?? null,
     paymentMethods: p
-      ? [p.prefs.fulfilment === 'delivery' ? 'pay_on_delivery' : 'pay_at_pickup']
+      ? [
+          p.prefs.fulfilment === 'delivery' ? 'pay_on_delivery' : 'pay_at_pickup',
+          // F25: where the restaurant's payment account takes online payments.
+          ...(online.has(g.restaurantId) ? ['online_card', 'online_mobilepay'] : []),
+        ]
       : [],
     issues: g.issues.map(issueView),
     orderable: g.orderable,
@@ -66,7 +70,7 @@ const quotedGroupView = (g: QuotedGroup) => {
 };
 
 export const checkoutQuoteView = (q: CheckoutQuote) => ({
-  groups: q.groups.map(quotedGroupView),
+  groups: q.groups.map((g) => quotedGroupView(g, new Set(q.onlineRestaurantIds ?? []))),
   totalOre: q.totalOre,
   orderable: q.orderable,
 });

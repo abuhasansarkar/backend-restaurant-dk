@@ -46,6 +46,7 @@ import {
 } from './handlers/notification-events.handler.js';
 import { emitKitchenEvent } from './handlers/kitchen-events.handler.js';
 import { handlePosEvent } from './handlers/pos-events.handler.js';
+import { handlePaymentEvent, type PaymentEventDeps } from './handlers/payment-events.handler.js';
 import {
   handlePrivacyEvent,
   PRIVACY_EVENT_TYPES,
@@ -62,7 +63,8 @@ export type DomainEventDeps = AuthEmailDeps &
   StaffEventDeps &
   DeliveryEventDeps &
   NotificationEventDeps &
-  PrivacyEventDeps;
+  PrivacyEventDeps &
+  PaymentEventDeps;
 
 /** Routes each domain event to its handlers. Handlers must be idempotent (at-least-once delivery). */
 export async function handleDomainEvent(
@@ -95,4 +97,6 @@ export async function handleDomainEvent(
   await handleNotificationEvent(event, deps);
   // F24: terminal payments are matched to imported terminal transactions.
   await handlePosEvent(event, deps);
+  // F25: online-paid orders that end without delivery are refunded through the PSP.
+  await handlePaymentEvent(event, deps);
 }

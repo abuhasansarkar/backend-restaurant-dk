@@ -143,9 +143,11 @@ const BUSINESS_DAY = sql.raw(
 );
 
 function ordersIn(restaurantId: string, start: Date, end: Date): SQL {
+  // F25: online orders never paid were never the restaurant's.
   return sql`o.restaurant_id = ${restaurantId}
     and o.created_at >= ${start.toISOString()}::timestamptz
-    and o.created_at < ${end.toISOString()}::timestamptz`;
+    and o.created_at < ${end.toISOString()}::timestamptz
+    and o.status not in ('awaiting_payment', 'payment_expired')`;
 }
 
 const LOST = sql.raw(LOST_STATUSES.map((s) => `'${s}'`).join(', '));

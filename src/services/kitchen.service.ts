@@ -16,6 +16,7 @@ import {
   restaurantOrders,
   type OrderItemProgress,
   type RestaurantOrder,
+  visibleToRestaurant,
 } from '../models/orders.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors } from '../utils/errors.js';
@@ -132,7 +133,13 @@ export function createKitchenService({ db, orders }: { db: Db; orders: OrderServ
     const [order] = await db
       .select()
       .from(restaurantOrders)
-      .where(and(eq(restaurantOrders.id, orderId), eq(restaurantOrders.restaurantId, restaurantId)))
+      .where(
+        and(
+          eq(restaurantOrders.id, orderId),
+          eq(restaurantOrders.restaurantId, restaurantId),
+          visibleToRestaurant(),
+        ),
+      )
       .limit(1);
     if (!order) throw Errors.notFound('Order');
     const [t] = await ticketsFor(db, [order]);
@@ -145,7 +152,11 @@ export function createKitchenService({ db, orders }: { db: Db; orders: OrderServ
       .select()
       .from(restaurantOrders)
       .where(
-        and(eq(restaurantOrders.id, orderId), eq(restaurantOrders.restaurantId, ctx.restaurantId)),
+        and(
+          eq(restaurantOrders.id, orderId),
+          eq(restaurantOrders.restaurantId, ctx.restaurantId),
+          visibleToRestaurant(),
+        ),
       )
       .limit(1)
       .for('update');
@@ -259,6 +270,7 @@ export function createKitchenService({ db, orders }: { db: Db; orders: OrderServ
             and(
               eq(restaurantOrders.id, orderId),
               eq(restaurantOrders.restaurantId, ctx.restaurantId),
+              visibleToRestaurant(),
             ),
           )
           .limit(1)

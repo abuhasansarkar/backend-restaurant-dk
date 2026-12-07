@@ -765,6 +765,21 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'terminal.reconcile',
   },
+  // --- Online payments (F25): the restaurant's PSP account (owner) ---
+  {
+    id: 'paymentAccount.get',
+    method: 'get',
+    path: '/restaurants/:restaurantId/payment-account',
+    scope: 'restaurant',
+    permission: 'payment.account.manage',
+  },
+  {
+    id: 'paymentAccount.onboardingLink',
+    method: 'post',
+    path: '/restaurants/:restaurantId/payment-account/onboarding-link',
+    scope: 'restaurant',
+    permission: 'payment.account.manage',
+  },
   // --- Reviews (F23): read and reply only. No row may change, hide or delete a review. ---
   {
     id: 'review.list',

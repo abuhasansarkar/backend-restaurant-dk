@@ -18,6 +18,9 @@ import { checkouts, orderItems, payments, restaurantOrders } from '../models/ord
 import { reviews } from '../models/reviews.js';
 import { paymentTransactions } from '../models/delivery.js';
 import { terminalTransactions } from '../models/pos.js';
+import { paymentAccounts } from '../models/online-payments.js';
+import { appSettings } from '../models/platform.js';
+import { ONLINE_ENABLED_SETTING } from '../config/online-payments.js';
 import { refreshRatingStats } from '../services/review.service.js';
 import { posDevices, soldTerminals } from '../models/onboarding.js';
 import { staffDevices } from '../models/staff.js';
@@ -109,6 +112,7 @@ const MENU_GROUPS = [
 
 /** F24: the demo terminal's id at the (sandbox) vendor. */
 const DEMO_TERMINAL_ID = 'TID-DEMO-0001';
+const DEMO_PAYMENT_ACCOUNT_ID = 'sbx_acct_demo_pizzeria';
 
 /** F23: demo reviewers, so the pizzeria shows a rating (5 reviews, average 4.2). */
 const REVIEWERS = [
@@ -317,6 +321,22 @@ async function seedReviews(
     maskedPan: '•••• 4242',
     source: 'import',
   });
+
+  // F25: the pizzeria finished onboarding at the sandbox payment provider, and online payments
+  // are switched on locally. They show at checkout only when PAYMENTS_SANDBOX_WEBHOOK_SECRET is
+  // set (the sandbox provider); Postman's "Online payments" folder pays with a signed webhook.
+  await db.insert(paymentAccounts).values({
+    restaurantId: input.restaurant.id,
+    provider: 'default',
+    accountId: DEMO_PAYMENT_ACCOUNT_ID,
+    status: 'enabled',
+    chargesEnabled: true,
+    payoutsEnabled: true,
+  });
+  await db
+    .insert(appSettings)
+    .values({ key: ONLINE_ENABLED_SETTING, value: 1 })
+    .onConflictDoUpdate({ target: appSettings.key, set: { value: 1 } });
 }
 
 async function reset(db: Db, redis: Redis) {

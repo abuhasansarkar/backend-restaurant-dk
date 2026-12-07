@@ -56,6 +56,11 @@ import * as revV from '../validators/review.validators.js';
 import { reviewRoutes } from './review.routes.js';
 import { createTerminalService } from '../services/terminal.service.js';
 import { createTerminalController } from '../controllers/terminal.controller.js';
+import { createOnlinePaymentController } from '../controllers/online-payment.controller.js';
+import { createOnlinePaymentService } from '../services/online-payment.service.js';
+import * as opv from '../validators/online-payment.validators.js';
+import { PAYMENT_WEBHOOK_RATE_LIMIT } from '../config/online-payments.js';
+import { checkoutParams } from '../validators/checkout.validators.js';
 import * as tv from '../validators/terminal.validators.js';
 import { WEBHOOK_RATE_LIMIT } from '../config/pos.js';
 import { createRestaurantProfileService } from '../services/restaurant-profile.service.js';
@@ -237,9 +242,20 @@ export function apiRoutes(deps: AppDeps): Router {
     publicUrl,
   });
   const idempotency = createIdempotencyService({ db: deps.db });
+  const checkoutService = createCheckoutService({ db: deps.db, paymentProviders: deps.payments });
+  const onlinePayments = createOnlinePaymentService({
+    db: deps.db,
+    providers: deps.payments,
+    appPublicUrl: config.auth.appPublicUrl,
+  });
+  const onlinePaymentController = createOnlinePaymentController({
+    online: onlinePayments,
+    checkouts: checkoutService,
+  });
   const checkoutController = createCheckoutController({
-    checkouts: createCheckoutService({ db: deps.db }),
+    checkouts: checkoutService,
     idempotency,
+    online: onlinePayments,
   });
   const orderService = createOrderService({ db: deps.db });
   const orderController = createOrderController({ orders: orderService, idempotency });
@@ -250,7 +266,7 @@ export function apiRoutes(deps: AppDeps): Router {
     reports: createReportService({ db: deps.db }),
   });
   const paymentController = createPaymentController({
-    payments: createPaymentService({ db: deps.db }),
+    payments: createPaymentService({ db: deps.db, online: onlinePayments }),
     orders: orderService,
     idempotency,
   });
@@ -607,6 +623,8 @@ export function apiRoutes(deps: AppDeps): Router {
         validate({ query: merchantActivityQuery }),
         auditController.merchantActivity,
       ],
+      'paymentAccount.get': [onlinePaymentController.account],
+      'paymentAccount.onboardingLink': [onlinePaymentController.onboardingLink],
       'review.list': [validate({ query: revV.reviewListQuery }), reviewController.merchantList],
       'review.reply': [
         validate({ params: revV.merchantReviewParams, body: revV.replyBody }),
@@ -625,6 +643,23 @@ export function apiRoutes(deps: AppDeps): Router {
     }),
     validate({ params: tv.webhookParams }),
     terminalController.webhook,
+  );
+  // F25: PSP webhooks (raw body; 400 when the signature or body is invalid, 200 for replays).
+  router.post(
+    '/webhooks/payments/:provider',
+    rateLimit(deps.redis, {
+      keyPrefix: 'webhook:payments',
+      ...PAYMENT_WEBHOOK_RATE_LIMIT,
+      key: (req) => `${req.params.provider ?? ''}:${req.ip ?? 'unknown'}`,
+    }),
+    validate({ params: opv.paymentWebhookParams }),
+    onlinePaymentController.webhook,
+  );
+  // F25: after the redirect back from the PSP (customer or guest of the checkout).
+  router.get(
+    '/checkouts/:checkoutId/payment-status',
+    validate({ params: checkoutParams }),
+    onlinePaymentController.paymentStatus,
   );
   router.use(
     publicRoutes(
@@ -662,6 +697,7 @@ export function apiRoutes(deps: AppDeps): Router {
       notifications: notificationController,
       ops: adminOpsController,
       reviews: reviewController,
+      onlinePayments: onlinePaymentController,
     }),
   );
 

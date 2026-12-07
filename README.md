@@ -274,6 +274,16 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Owners and managers work the rest in `GET /merchant/restaurants/:rid/terminal-transactions?matched=false`, which suggests matching orders, with `…/:txId/match {orderId}` and `…/:txId/unmatch`.
 - The demo seed connects the demo terminal and leaves one card payment to match by hand.
 
+## Online payments (F25)
+
+- Card and MobilePay/Vipps through a payment provider (PSP) adapter (`src/integrations/payments/payment-provider.ts`). The provider is not chosen yet (D11), so development uses a **sandbox provider** `default`. To enable it, set `PAYMENTS_SANDBOX_WEBHOOK_SECRET` in `.env` (see `.env.example`; not allowed in production).
+- Online methods also need the platform setting `payments.online_enabled = 1` (off by default) and a restaurant account with charges enabled. Owners connect it with `POST /api/v1/merchant/restaurants/:rid/payment-account/onboarding-link` and check it with `GET …/payment-account`. Cash on delivery and at pickup work as before.
+- Each restaurant order is its own charge on the restaurant's own account. There is no platform fee, and card data never reaches the API (hosted pages).
+- Online orders wait as `awaiting_payment`, invisible to the restaurant, until the provider's signed webhook (`POST /api/v1/webhooks/payments/:provider`) confirms payment. Unpaid after 30 minutes → `payment_expired`. Customers poll `GET /api/v1/checkouts/:id/payment-status` after the redirect.
+- Refunds go through the provider: the restaurant's refund endpoint for online orders, and `POST /api/v1/admin/orders/:id/refunds` for support. Rejected or cancelled paid orders are refunded automatically.
+- The worker expires unpaid orders every minute and reconciles against the provider nightly; mismatches are flagged for review.
+- The demo seed gives Demo Pizzeria an enabled sandbox account.
+
 ## Structure (MVC)
 
 ```
@@ -334,4 +344,4 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F22 Privacy & GDPR                          | ✅ done |
 | F23 Reviews & favourites                    | ✅ done |
 | F24 POS integration                         | ✅ done |
-| F25 Online payments                         | next    |
+| F25 Online payments                         | ✅ done |

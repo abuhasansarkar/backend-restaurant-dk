@@ -13,6 +13,7 @@ import {
   createPushProvider,
   createSmsProvider,
   createTerminalProviders,
+  createPaymentProviders,
 } from './config/providers.js';
 import { CHANNEL_PRIORITY } from './config/notifications.js';
 import { createRedis } from './config/redis.js';
@@ -37,6 +38,8 @@ import { clearExpiredSoldOut } from './services/menu.service.js';
 import { cleanupExpiredCarts } from './services/cart.service.js';
 import { cleanupIdempotencyKeys } from './services/idempotency.service.js';
 import { runOrderLifecycle } from './services/order.service.js';
+import { maybeReconcile, runPaymentExpiry } from './services/online-payment.service.js';
+import { PAYMENT_EXPIRY_INTERVAL_MS } from './config/online-payments.js';
 import { runShiftAutoEnd } from './services/payment.service.js';
 import { createReportService } from './services/report.service.js';
 import { runRetentionSweep } from './services/privacy.service.js';
@@ -127,11 +130,15 @@ const relayTimer = setInterval(() => {
     });
 }, RELAY_INTERVAL_MS);
 
+// F25: online payment providers (refunds, expiry, reconciliation).
+const paymentProviders = createPaymentProviders(env);
+
 const domainEventsWorker = new Worker<DomainEventJob>(
   QUEUES.domainEvents,
   async (job) => {
     await handleDomainEvent(job.data, {
       db,
+      payments: paymentProviders,
       mailer,
       sms,
       realtime,
@@ -297,6 +304,13 @@ function housekeeping() {
       if (Object.values(r).some((n) => n > 0)) logger.info(r, 'Retention sweep');
     })
     .catch((err: unknown) => logger.error({ err }, 'Retention sweep failed'));
+  // F25: nightly reconciliation of online payments against the PSP (once a day after 03:00).
+  maybeReconcile(db, queueConnection, paymentProviders)
+    .then((r) => {
+      if (r)
+        logger.info({ checked: r.checked, mismatches: r.mismatches.length }, 'Payments reconciled');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Payment reconciliation failed'));
   // F23: ratings cover the last 12 months, so old reviews drop out even without new ones.
   refreshAllRatingStats(db).catch((err: unknown) => logger.error({ err }, 'Rating refresh failed'));
 }
@@ -345,6 +359,21 @@ const lifecycleTimer = setInterval(() => {
     });
 }, LIFECYCLE_SWEEP_MS);
 
+// F25: online orders unpaid when their payment page closed → payment_expired.
+let expiryRunning = false;
+const paymentExpiryTimer = setInterval(() => {
+  if (expiryRunning || stopped || !paymentProviders.names.length) return;
+  expiryRunning = true;
+  runPaymentExpiry(db, paymentProviders)
+    .then((r) => {
+      if (r.expired || r.sessions) logger.info(r, 'Online payments expired');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Payment expiry failed'))
+    .finally(() => {
+      expiryRunning = false;
+    });
+}, PAYMENT_EXPIRY_INTERVAL_MS);
+
 logger.info('Worker started');
 
 onShutdown(async () => {
@@ -354,6 +383,7 @@ onShutdown(async () => {
   clearInterval(autoResumeTimer);
   clearInterval(lifecycleTimer);
   clearInterval(terminalImportTimer);
+  clearInterval(paymentExpiryTimer);
   await Promise.all([domainEventsWorker.close(), imageWorker.close(), notificationsWorker.close()]);
   await Promise.all([domainEvents.close(), imageQueue.close(), notificationsQueue.close()]);
   await pool.end();

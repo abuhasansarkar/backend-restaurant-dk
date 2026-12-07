@@ -31,6 +31,10 @@ import {
   SandboxTerminalProvider,
   TerminalProviders,
 } from '../integrations/pos/terminal-provider.js';
+import {
+  PaymentProviders,
+  SandboxPaymentProvider,
+} from '../integrations/payments/payment-provider.js';
 import type { Env } from './env.js';
 
 /** Chooses external-service adapters from configuration. */
@@ -104,6 +108,15 @@ export function createTerminalProviders(env: Env): TerminalProviders {
   return new TerminalProviders(
     env.POS_SANDBOX_WEBHOOK_SECRET
       ? [new SandboxTerminalProvider('default', env.POS_SANDBOX_WEBHOOK_SECRET)]
+      : [],
+  );
+}
+
+/** F25: online payment providers. Only the sandbox exists until the PSP is chosen (D11). */
+export function createPaymentProviders(env: Env): PaymentProviders {
+  return new PaymentProviders(
+    env.PAYMENTS_SANDBOX_WEBHOOK_SECRET
+      ? [new SandboxPaymentProvider('default', env.PAYMENTS_SANDBOX_WEBHOOK_SECRET)]
       : [],
   );
 }

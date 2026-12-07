@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { notInArray, sql } from 'drizzle-orm';
 import {
   boolean,
   check,
@@ -35,6 +35,9 @@ export const ORDER_STATUSES = [
   'cancelled_by_restaurant',
   'cancelled_by_admin',
   'expired',
+  // F25: online orders wait for a verified payment before the restaurant sees them.
+  'awaiting_payment',
+  'payment_expired',
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
@@ -49,6 +52,12 @@ export const OPEN_ORDER_STATUSES = [
   'delivery_failed',
 ] as const satisfies readonly OrderStatus[];
 
+/** F25: online orders before (or without) a verified payment: never shown to restaurants. */
+export const HIDDEN_ORDER_STATUSES = [
+  'awaiting_payment',
+  'payment_expired',
+] as const satisfies readonly OrderStatus[];
+
 export const PAYMENT_METHODS = [
   'pay_on_delivery',
   'pay_at_pickup',
@@ -56,6 +65,11 @@ export const PAYMENT_METHODS = [
   'online_mobilepay',
 ] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export const COD_PAYMENT_METHODS = ['pay_on_delivery', 'pay_at_pickup'] as const;
+export const ONLINE_PAYMENT_METHODS = ['online_card', 'online_mobilepay'] as const;
+export type OnlinePaymentMethod = (typeof ONLINE_PAYMENT_METHODS)[number];
+export const isOnlineMethod = (m: string): m is OnlinePaymentMethod =>
+  (ONLINE_PAYMENT_METHODS as readonly string[]).includes(m);
 
 export const PAYMENT_STATUSES = [
   'unpaid',
@@ -295,6 +309,10 @@ export const payments = pgTable(
     needsReview: boolean('needs_review').notNull().default(false),
     /** Refunded by the restaurant outside the platform (F17); never more than paid. */
     amountRefundedOre: integer('amount_refunded_ore').notNull().default(0),
+    /** F25: the PSP's charge (online methods) and the hosted session it belongs to. */
+    providerPaymentId: text('provider_payment_id'),
+    /** → payment_sessions (no FK object here: that module imports this one). */
+    paymentSessionId: uuid('payment_session_id'),
     paidAt: timestamp('paid_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -302,6 +320,10 @@ export const payments = pgTable(
   (t) => [
     uniqueIndex('payments_order_uq').on(t.restaurantOrderId),
     index('payments_restaurant_status_idx').on(t.restaurantId, t.status),
+    uniqueIndex('payments_provider_payment_uq')
+      .on(t.provider, t.providerPaymentId)
+      .where(sql`${t.providerPaymentId} is not null`),
+    index('payments_session_idx').on(t.paymentSessionId),
     check(
       'payments_amounts',
       sql`${t.amountDueOre} >= 0 and ${t.amountPaidOre} >= 0 and ${t.amountPaidOre} <= ${t.amountDueOre}`,
@@ -362,6 +384,10 @@ export const blockedPhones = pgTable('blocked_phones', {
   createdBy: uuid('created_by'),
   createdAt: createdAt(),
 });
+
+/** F25: a restaurant (staff, kitchen, drivers) never sees online orders before their payment. */
+export const visibleToRestaurant = () =>
+  notInArray(restaurantOrders.status, [...HIDDEN_ORDER_STATUSES]);
 
 export type Checkout = typeof checkouts.$inferSelect;
 export type RestaurantOrder = typeof restaurantOrders.$inferSelect;

@@ -30,6 +30,7 @@ export const MERCHANT_PERMISSIONS = [
   'cash.reconcile', // driver shifts: expected vs handed-in cash (F17)
   'cash.adjust', // owner only: corrections after a shift is reconciled (F17)
   'terminal.reconcile', // terminal transactions: review, match, unmatch (F24)
+  'payment.account.manage', // owner only: the online payment account (PSP onboarding, F25)
   'delivery.manage', // assign drivers, see all tasks of the restaurant
   'delivery.own', // a driver's own tasks and shifts
   'delivery.resolve', // after a failed delivery: retry or close as failed (F16)
@@ -60,6 +61,7 @@ export const ADMIN_PERMISSIONS = [
   'admin.audit.read',
   'admin.support.session', // "act as support" in one restaurant's merchant screens (F21)
   'admin.review.moderate', // publish or hide reviews, with a reason (F23)
+  'admin.payment.refund', // refund an online-paid order through the PSP, with a reason (F25)
 ] as const;
 
 export type MerchantPermission = (typeof MERCHANT_PERMISSIONS)[number];
@@ -91,6 +93,7 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'cash.reconcile': ['manager'],
   'cash.adjust': [],
   'terminal.reconcile': ['manager'],
+  'payment.account.manage': [],
   'delivery.manage': ['manager', 'cashier'],
   'delivery.own': ['driver'],
   'delivery.resolve': ['manager'],
@@ -121,6 +124,7 @@ const ADMIN_GRANTS: Record<AdminPermission, readonly AdminRole[]> = {
   'admin.audit.read': ['super', 'support'],
   'admin.support.session': ['super', 'support'],
   'admin.review.moderate': ['super', 'support'],
+  'admin.payment.refund': ['super', 'support'],
 };
 
 /**

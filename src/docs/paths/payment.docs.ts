@@ -50,14 +50,17 @@ const ShiftDetailSchema = ShiftCashSchema.extend({
   ),
 });
 
-const RefundSchema = registry.register(
+export const RefundSchema = registry.register(
   'Refund',
   z.object({
     id: z.uuid(),
     orderId: z.uuid(),
     amountOre: z.number().int(),
     reason: z.string(),
-    handled: z.enum(['offline']),
+    handled: z.enum(['offline', 'provider']).openapi({
+      description:
+        '`offline`: paid back by the restaurant itself; `provider`: through the payment provider (online orders, F25)',
+    }),
     recordedBy: z.uuid().nullable(),
     createdAt: z.iso.datetime(),
   }),
@@ -136,7 +139,7 @@ path(
 );
 path(
   'payment.refund',
-  'Record an offline refund (the restaurant paid the customer back)',
+  'Refund an order (offline record, or through the payment provider for online orders)',
   { params: ov.merchantOrderParams, headers: idempotencyHeader, body: json(pv.refundBody) },
   {
     201: {
@@ -146,10 +149,10 @@ path(
   },
   {
     409: problemResponse(
-      'PAYMENT_STATE_CONFLICT (not paid), REFUND_EXCEEDS_PAID (`refundableOre`)',
+      'PAYMENT_STATE_CONFLICT (not paid), REFUND_EXCEEDS_PAID (`refundableOre`), PAYMENT_NOT_ONLINE',
     ),
   },
-  'A record only: the money is returned outside the platform. Several partial refunds are allowed up to the amount paid; the payment becomes `partially_refunded` or `refunded`. Audited.',
+  'Cash and terminal orders: a record only, the money is returned outside the platform. Online-paid orders (F25): refunded through the payment provider on the restaurant’s own account (502 PAYMENT_PROVIDER_ERROR if it cannot be reached; retry with the same key). Several partial refunds are allowed up to the amount paid; the payment becomes `partially_refunded` or `refunded`. Audited.',
 );
 path(
   'payment.shifts',
