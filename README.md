@@ -37,6 +37,31 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Email links (verify email, password reset) arrive in Mailpit (http://localhost:8025); SMS codes are printed in the API log; uploads need MinIO and a form-data POST to the presigned URL.
 - The demo data is for local use only: the script refuses `NODE_ENV=production`.
 
+### Automated API tests (Postman / Newman)
+
+`npm run postman` writes three things to `postman/`:
+
+| File                                                               | What it is                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `restaurant-dk.postman_collection.json`                            | Every endpoint, in flow order. Each request checks its exact status (planned error steps check their status and error code), and JSON responses are validated against the schema in the API docs. It creates and changes data: local or staging only. |
+| `restaurant-dk.production-smoke.postman_collection.json`           | Read-only, safe against production: health, public pages (with schema checks), security headers, anonymous callers refused, signed webhooks, CORS, unknown routes, docs hidden.                                                                       |
+| `environments/{local,staging,production}.postman_environment.json` | `baseUrl`, `maxResponseMs`, `docsEnabled`, `slug` and the test credentials and sandbox secrets. Secrets are filled in only for local: set the staging ones in Postman, or pass them with `--env-var`.                                                 |
+
+Every response is also checked for: a response time under `maxResponseMs`, an `x-request-id` header, `x-content-type-options: nosniff`, and errors sent as `application/problem+json` with a `code`.
+
+The full collection sends about 300 requests from one IP, so run the API with a higher global limit for it (`RATE_LIMIT_POINTS=2000`), with both sandbox secrets set to the values in the local environment, on fresh demo data:
+
+```bash
+npm run db:seed:dev -- --reset
+RATE_LIMIT_POINTS=2000 POS_SANDBOX_WEBHOOK_SECRET=dev-terminal-sandbox-secret \
+  PAYMENTS_SANDBOX_WEBHOOK_SECRET=dev-payments-sandbox-secret npm run dev
+npx newman run postman/restaurant-dk.postman_collection.json -e postman/environments/local.postman_environment.json
+npx newman run postman/restaurant-dk.production-smoke.postman_collection.json \
+  -e postman/environments/production.postman_environment.json --env-var baseUrl=https://api.example.dk --env-var slug=<a live restaurant>
+```
+
+The checkout steps need open restaurants: run the full collection while Demo Pizzeria is open (or widen its opening hours locally). Planned error steps (an invalid emailed token, a wrong SMS code, …) are listed in `src/scripts/postman-tests.ts`; every other request must succeed.
+
 ## Scripts
 
 | Script                               | What it does                                                                                                                                             |
