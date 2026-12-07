@@ -29,6 +29,7 @@ export const MERCHANT_PERMISSIONS = [
   'payment.manage', // offline refunds; payment corrections on delivery orders (F17)
   'cash.reconcile', // driver shifts: expected vs handed-in cash (F17)
   'cash.adjust', // owner only: corrections after a shift is reconciled (F17)
+  'terminal.reconcile', // terminal transactions: review, match, unmatch (F24)
   'delivery.manage', // assign drivers, see all tasks of the restaurant
   'delivery.own', // a driver's own tasks and shifts
   'delivery.resolve', // after a failed delivery: retry or close as failed (F16)
@@ -89,6 +90,7 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'payment.manage': ['manager'],
   'cash.reconcile': ['manager'],
   'cash.adjust': [],
+  'terminal.reconcile': ['manager'],
   'delivery.manage': ['manager', 'cashier'],
   'delivery.own': ['driver'],
   'delivery.resolve': ['manager'],

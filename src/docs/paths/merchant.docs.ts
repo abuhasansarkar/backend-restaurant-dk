@@ -130,7 +130,7 @@ registry.registerPath({
 
 // ---------- Onboarding, terminals and restaurants (F05) ----------
 
-const PosDeviceSchema = registry.register(
+export const PosDeviceSchema = registry.register(
   'PosDevice',
   z.object({
     id: z.uuid(),
@@ -138,6 +138,8 @@ const PosDeviceSchema = registry.register(
     serialNo: z.string(),
     status: z.enum(POS_DEVICE_STATUSES),
     restaurantId: z.uuid().nullable(),
+    terminalId: z.string().nullable().openapi({ description: 'F24: set by "connect"' }),
+    connected: z.boolean(),
     verifiedAt: z.string().nullable(),
     createdAt: z.string(),
   }),

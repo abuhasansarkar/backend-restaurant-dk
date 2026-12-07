@@ -115,6 +115,13 @@ const envSchema = z.object({
   ADDRESS_FALLBACK_API_URL: z.preprocess(emptyToUndefined, z.url().optional()),
   ADDRESS_FALLBACK_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
 
+  // --- POS terminal integration (F24) ---
+  /**
+   * Development and tests only: a sandbox adapter stands in for the undecided terminal vendor
+   * (D2) under provider name "default", with webhooks signed by this secret. Unset = no adapter.
+   */
+  POS_SANDBOX_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
+
   /** Check new passwords against Have I Been Pwned (k-anonymity range API). */
   HIBP_ENABLED: envBool().transform((v) => v ?? false),
 });
@@ -161,6 +168,13 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       code: 'custom',
       path: ['SMS_PROVIDER'],
       message: 'the console SMS provider cannot be used in production',
+    });
+  }
+  if (env.POS_SANDBOX_WEBHOOK_SECRET) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['POS_SANDBOX_WEBHOOK_SECRET'],
+      message: 'the sandbox terminal provider cannot be used in production',
     });
   }
   if (env.CVR_PROVIDER === 'fake') {

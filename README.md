@@ -265,6 +265,15 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - `POST /orders/:orderId/reorder` copies an order's lines into the cart; lines that can no longer be ordered come back in `reorder.skipped`.
 - The demo seed adds 5 reviews to Demo Pizzeria (rating 4.2), plus a completed order for the demo customer to review in Postman.
 
+## POS terminal integration (F24)
+
+- Terminal vendors plug in as adapters (`src/integrations/pos/terminal-provider.ts`). The vendor is not chosen yet (D2), so development uses a **sandbox adapter** for provider `default`. To enable it, set `POS_SANDBOX_WEBHOOK_SECRET` in `.env` (see `.env.example`; not allowed in production). Without an adapter everything works as before, with staff recording "paid by terminal".
+- Owners connect a verified terminal: `POST /api/v1/merchant/pos-devices/:id/connect {terminalId, restaurantId, credentials?}`. Credentials are stored encrypted.
+- Transactions arrive by signed webhook (`POST /api/v1/webhooks/pos/:provider`) and by the worker's import every 10 minutes. Each one is stored once.
+- They are matched to orders paid by terminal: by reference (order number or receipt reference), or by the same amount within ±10 minutes of when staff recorded the payment. Amounts never change.
+- Owners and managers work the rest in `GET /merchant/restaurants/:rid/terminal-transactions?matched=false`, which suggests matching orders, with `…/:txId/match {orderId}` and `…/:txId/unmatch`.
+- The demo seed connects the demo terminal and leaves one card payment to match by hand.
+
 ## Structure (MVC)
 
 ```
@@ -324,4 +333,5 @@ One Docker image, three commands: `node dist/server.js` (API), `node dist/worker
 | F21 Admin back-office                       | ✅ done |
 | F22 Privacy & GDPR                          | ✅ done |
 | F23 Reviews & favourites                    | ✅ done |
-| F24 POS integration                         | next    |
+| F24 POS integration                         | ✅ done |
+| F25 Online payments                         | next    |

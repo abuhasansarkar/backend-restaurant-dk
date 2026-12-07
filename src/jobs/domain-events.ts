@@ -45,6 +45,7 @@ import {
   type NotificationEventDeps,
 } from './handlers/notification-events.handler.js';
 import { emitKitchenEvent } from './handlers/kitchen-events.handler.js';
+import { handlePosEvent } from './handlers/pos-events.handler.js';
 import {
   handlePrivacyEvent,
   PRIVACY_EVENT_TYPES,
@@ -92,4 +93,6 @@ export async function handleDomainEvent(
   }
   // F18: customer, staff and driver messages, next to the event's own handler.
   await handleNotificationEvent(event, deps);
+  // F24: terminal payments are matched to imported terminal transactions.
+  await handlePosEvent(event, deps);
 }

@@ -8,6 +8,7 @@ import type { Mailer } from './integrations/email/mailer.js';
 import type { PasswordBreachChecker } from './integrations/passwords/breach-checker.js';
 import type { PushProvider } from './integrations/push/push-provider.js';
 import type { SmsProvider } from './integrations/sms/sms-provider.js';
+import type { TerminalProviders } from './integrations/pos/terminal-provider.js';
 import type { ObjectStorage } from './integrations/storage/object-storage.js';
 
 /** Everything the HTTP app needs, injected so tests can pass real containers or fakes. */
@@ -24,4 +25,6 @@ export interface AppDeps {
   /** Admin test sends of notification templates (F18); events are sent by the worker. */
   mailer: Mailer;
   push: PushProvider;
+  /** F24: terminal vendor adapters (empty until a vendor is integrated; sandbox in development). */
+  pos: TerminalProviders;
 }

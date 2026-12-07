@@ -54,6 +54,10 @@ import { createReviewService } from '../services/review.service.js';
 import { createReviewController } from '../controllers/review.controller.js';
 import * as revV from '../validators/review.validators.js';
 import { reviewRoutes } from './review.routes.js';
+import { createTerminalService } from '../services/terminal.service.js';
+import { createTerminalController } from '../controllers/terminal.controller.js';
+import * as tv from '../validators/terminal.validators.js';
+import { WEBHOOK_RATE_LIMIT } from '../config/pos.js';
 import { createRestaurantProfileService } from '../services/restaurant-profile.service.js';
 import { createRestaurantSetupService } from '../services/restaurant-setup.service.js';
 import { createTokenService } from '../services/token.service.js';
@@ -220,6 +224,13 @@ export function apiRoutes(deps: AppDeps): Router {
     config: config.auth,
     publicUrl,
   });
+  const terminalController = createTerminalController(
+    createTerminalService({
+      db: deps.db,
+      providers: deps.pos,
+      encryptionKey: config.auth.encryptionKey,
+    }),
+  );
   const reviewController = createReviewController({
     reviews: createReviewService({ db: deps.db }),
     carts: cartService,
@@ -340,6 +351,16 @@ export function apiRoutes(deps: AppDeps): Router {
       'onboarding.myApplication': onboardingController.myApplication,
       'pos.list': onboardingController.listPos,
       'pos.claim': [validate({ body: posClaimBody }), onboardingController.claimPos],
+      'pos.connect': [
+        validate({ params: tv.posDeviceParams, body: tv.connectBody }),
+        terminalController.connect,
+      ],
+      'terminalTx.list': [validate({ query: tv.terminalTxQuery }), terminalController.list],
+      'terminalTx.match': [
+        validate({ params: tv.terminalTxParams, body: tv.matchBody }),
+        terminalController.match,
+      ],
+      'terminalTx.unmatch': [validate({ params: tv.terminalTxParams }), terminalController.unmatch],
       'restaurant.create': [
         validate({ body: createRestaurantBody }),
         onboardingController.createRestaurant,
@@ -594,6 +615,17 @@ export function apiRoutes(deps: AppDeps): Router {
     }),
   );
   router.use(reviewRoutes(reviewController, deps.redis));
+  // F24: terminal vendor webhooks (raw body, signature checked by the provider's adapter).
+  router.post(
+    '/webhooks/pos/:provider',
+    rateLimit(deps.redis, {
+      keyPrefix: 'webhook:pos',
+      ...WEBHOOK_RATE_LIMIT,
+      key: (req) => `${req.params.provider ?? ''}:${req.ip ?? 'unknown'}`,
+    }),
+    validate({ params: tv.webhookParams }),
+    terminalController.webhook,
+  );
   router.use(
     publicRoutes(
       restaurantController,

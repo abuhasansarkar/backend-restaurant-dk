@@ -12,6 +12,7 @@ import {
   createObjectStorage,
   createPushProvider,
   createSmsProvider,
+  createTerminalProviders,
 } from './config/providers.js';
 import { CHANNEL_PRIORITY } from './config/notifications.js';
 import { createRedis } from './config/redis.js';
@@ -40,6 +41,8 @@ import { runShiftAutoEnd } from './services/payment.service.js';
 import { createReportService } from './services/report.service.js';
 import { runRetentionSweep } from './services/privacy.service.js';
 import { refreshAllRatingStats } from './services/review.service.js';
+import { runTerminalImport } from './services/terminal.service.js';
+import { IMPORT_INTERVAL_MINUTES } from './config/pos.js';
 import { createRealtimeEmitter } from './realtime/emitter.js';
 import { LIFECYCLE_SWEEP_MS } from './config/orders.js';
 import { MENU_REVALIDATE_DEBOUNCE_MS } from './config/menu.js';
@@ -297,6 +300,22 @@ function housekeeping() {
   // F23: ratings cover the last 12 months, so old reviews drop out even without new ones.
   refreshAllRatingStats(db).catch((err: unknown) => logger.error({ err }, 'Rating refresh failed'));
 }
+// F24: terminal transaction import (vendors with a reporting API), then automatic matching.
+const terminalProviders = createTerminalProviders(env);
+let importRunning = false;
+function terminalImport() {
+  if (importRunning || stopped || !terminalProviders.names.length) return;
+  importRunning = true;
+  runTerminalImport(db, terminalProviders, authConfig.encryptionKey)
+    .then((r) => {
+      if (r.stored || r.failed) logger.info(r, 'Terminal import');
+    })
+    .catch((err: unknown) => logger.error({ err }, 'Terminal import failed'))
+    .finally(() => {
+      importRunning = false;
+    });
+}
+const terminalImportTimer = setInterval(terminalImport, IMPORT_INTERVAL_MINUTES * 60_000);
 housekeeping();
 const cleanupTimer = setInterval(housekeeping, CLEANUP_INTERVAL_MS);
 
@@ -334,6 +353,7 @@ onShutdown(async () => {
   clearInterval(cleanupTimer);
   clearInterval(autoResumeTimer);
   clearInterval(lifecycleTimer);
+  clearInterval(terminalImportTimer);
   await Promise.all([domainEventsWorker.close(), imageWorker.close(), notificationsWorker.close()]);
   await Promise.all([domainEvents.close(), imageQueue.close(), notificationsQueue.close()]);
   await pool.end();

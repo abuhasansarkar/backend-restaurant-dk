@@ -19,6 +19,9 @@ export const posDeviceView = (d: PosDevice) => ({
   serialNo: d.serialNo,
   status: d.status,
   restaurantId: d.restaurantId,
+  /** F24: the vendor's terminal id once connected; transactions are imported only then. */
+  terminalId: d.terminalId,
+  connected: d.terminalId !== null,
   verifiedAt: d.verifiedAt?.toISOString() ?? null,
   createdAt: d.createdAt.toISOString(),
 });

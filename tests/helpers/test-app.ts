@@ -15,6 +15,10 @@ import { MemoryMailer } from '../../src/integrations/email/mailer.js';
 import { RecordingPushProvider } from '../../src/integrations/push/push-provider.js';
 import { ConsoleSmsProvider } from '../../src/integrations/sms/sms-provider.js';
 import {
+  SandboxTerminalProvider,
+  TerminalProviders,
+} from '../../src/integrations/pos/terminal-provider.js';
+import {
   MemoryObjectStorage,
   type ObjectStorage,
 } from '../../src/integrations/storage/object-storage.js';
@@ -23,6 +27,8 @@ export const POSTGIS_IMAGE = 'postgis/postgis:17-3.5';
 export const REDIS_IMAGE = 'redis:7-alpine';
 
 export const TEST_ENCRYPTION_KEY = randomBytes(32);
+/** F24: the sandbox terminal adapter (provider "default") signs webhooks with this. */
+export const TEST_POS_SECRET = 'test-terminal-webhook-secret';
 
 export const testConfig = (overrides: Partial<AppConfig> = {}): AppConfig => ({
   nodeEnv: 'test',
@@ -46,6 +52,8 @@ export interface TestInfra {
     address: FakeAddressProvider;
     mailer: MemoryMailer;
     push: RecordingPushProvider;
+    pos: TerminalProviders;
+    posSandbox: SandboxTerminalProvider;
   };
   makeApp: (config?: Partial<AppConfig>, overrides?: Partial<Omit<AppDeps, 'config'>>) => Express;
   pgContainer: StartedPostgreSqlContainer;
@@ -64,6 +72,7 @@ export async function startTestInfra(): Promise<TestInfra> {
   const db = createDb(pool);
   await runMigrations(db);
   const redis = createRedis(redisContainer.getConnectionUrl(), 'test');
+  const posSandbox = new SandboxTerminalProvider('default', TEST_POS_SECRET);
   const deps = {
     pool,
     db,
@@ -75,6 +84,8 @@ export async function startTestInfra(): Promise<TestInfra> {
     address: new FakeAddressProvider(),
     mailer: new MemoryMailer(),
     push: new RecordingPushProvider(),
+    pos: new TerminalProviders([posSandbox]),
+    posSandbox,
   };
 
   return {

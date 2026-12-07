@@ -157,6 +157,13 @@ function saveIds(method: string, path: string): string[] {
       ),
     );
   if (is('POST', '/review')) lines.push(...set('reviewId', 'b.id'));
+  // F24: the seeded open transaction (the one with suggestions) and the order to match it to.
+  if (is('GET', '/terminal-transactions')) {
+    lines.push(
+      'const open = (b.items || []).find((t) => (t.suggestions || []).length > 0);',
+      "if (open) { pm.collectionVariables.set('terminalTxId', open.id); pm.collectionVariables.set('terminalOrderId', open.suggestions[0].orderId); }",
+    );
+  }
   if (is('POST', '/delivery-zones')) lines.push(...set('zoneId', 'b.id'));
   if (path.startsWith('/api/v1/cart') && !path.endsWith('/slots')) {
     // The newest line and its restaurant, for the line and group requests.
@@ -373,6 +380,14 @@ const BODIES: Record<string, unknown> = {
   [`POST ${R}/reviews/{reviewId}/reply`]: { reply: 'Tak for de pæne ord – vi ses igen!' },
   'POST /api/v1/admin/reviews/{id}/hide': { reason: 'Eksempel: skjult under test' },
   'POST /api/v1/admin/reviews/{id}/publish': { reason: 'Eksempel: vist igen efter test' },
+  // F24 terminal integration.
+  'POST /api/v1/webhooks/pos/{provider}': { __raw: '{{webhookBody}}' },
+  'POST /api/v1/merchant/pos-devices/{posDeviceId}/connect': {
+    terminalId: 'TID-DEMO-0001',
+    restaurantId: '{{restaurantId}}',
+    credentials: { apiKey: 'sandbox-demo-key' },
+  },
+  [`POST ${R}/terminal-transactions/{txId}/match`]: { orderId: '{{terminalOrderId}}' },
   // F22 privacy (the demo customer's session).
   'PUT /api/v1/me/consents': { analytics: true, marketing: false, version: '2026-12' },
   'POST /api/v1/me/exports': { password: '{{password}}' },
@@ -690,6 +705,17 @@ const PRE: Record<string, string[]> = {
   'POST /api/v1/checkouts': [
     "pm.collectionVariables.set('idempotencyKey', 'pm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));",
   ],
+  // F24: a new sandbox transaction on the demo terminal, signed like the vendor would sign it.
+  'POST /api/v1/webhooks/pos/{provider}': [
+    'const body = JSON.stringify({ transactions: [{',
+    "  id: 'pm-' + Date.now(), terminalId: 'TID-DEMO-0001', amountOre: 12345, method: 'card',",
+    "  status: 'approved', occurredAt: new Date().toISOString(), maskedPan: '•••• 1881',",
+    '}] });',
+    "pm.collectionVariables.set('webhookBody', body);",
+    'const t = Math.floor(Date.now() / 1000);',
+    "const sig = CryptoJS.HmacSHA256(t + '.' + body, pm.collectionVariables.get('posSandboxSecret')).toString();",
+    "pm.request.headers.upsert({ key: 'x-terminal-signature', value: 't=' + t + ',v1=' + sig });",
+  ],
 };
 
 /** Extra request headers per endpoint. */
@@ -699,6 +725,14 @@ const HEADERS: Record<string, { key: string; value: string }[]> = {
 
 /** Extra notes shown in Postman's request docs. */
 const NOTES: Record<string, string> = {
+  'POST /api/v1/webhooks/pos/{provider}':
+    'Needs `POS_SANDBOX_WEBHOOK_SECRET` in the API’s .env (see .env.example), equal to the collection variable `posSandboxSecret`; without it the sandbox adapter is off and this answers 404. The pre-request script builds a new transaction on the demo terminal and signs it.',
+  'POST /api/v1/merchant/pos-devices/{posDeviceId}/connect':
+    'Connects the verified demo terminal (`posDeviceId`, saved by the terminal list) to the sandbox vendor. Without `POS_SANDBOX_WEBHOOK_SECRET` in the API’s .env this answers 409 `POS_PROVIDER_UNSUPPORTED` (no vendor integration yet).',
+  [`GET ${R}/terminal-transactions`]:
+    'The seed has one open card payment of 75 kr, 25 minutes after a terminal-paid order (too far apart to match automatically). Saves it as `terminalTxId` and its first suggestion as `terminalOrderId`. `matched=false` is the manual queue.',
+  [`POST ${R}/terminal-transactions/{txId}/unmatch`]:
+    'Undoes the match above; the transaction stays in the queue and is not matched automatically again.',
   'POST /api/v1/orders/{orderId}/review':
     'Reviews the demo customer’s completed order from the seed (`reviewOrderId`, saved by "My orders"). A second run answers 409 `REVIEW_EXISTS` until the demo data is reset. A comment with a phone number, email, link or swear word waits for an admin (`status: pending`).',
   'POST /api/v1/reviews/{id}/report':
@@ -784,6 +818,8 @@ function pathVar(path: string, name: string): string {
   if (name === 'userId' && path.includes('/admin/admin-users/')) return 'adminUserId';
   // F23
   if (name === 'orderId' && /\/(review|reorder)$/.test(path)) return 'reviewOrderId';
+  if (name === 'txId') return 'terminalTxId';
+  if (name === 'provider' && path.includes('/webhooks/')) return 'posProvider';
   if (name === 'id' && path.endsWith('/report')) return 'publicReviewId';
   if (name === 'id' && path.includes('/reviews/')) return 'reviewId';
   if (name !== 'id') return IDS[name] ?? name;
@@ -866,6 +902,9 @@ function folderOf(path: string, op: Operation): string {
   if (path.includes('/kitchen/')) return '4f · Kitchen display (KDS)';
   if (/\/staff|\/devices|\/device\//.test(path)) return '4c · Merchant · Staff';
   // F23: reviews, favourites and "order again" share the customer session of the notifications folder.
+  // F24: the vendor webhook next to the matching queue it fills.
+  if (path.startsWith('/api/v1/webhooks/') || path.includes('/terminal-transactions'))
+    return '4e · Merchant · Payments, cash & reports';
   if (tag === 'Notifications' || tag === 'Reviews' || path.endsWith('/reorder'))
     return '2e · Notifications, reviews & favourites (customer)';
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
@@ -1510,6 +1549,11 @@ for (const [folder, list] of entries) {
       by(`GET ${R}/reports/statements`),
       by(`GET ${R}/reports/statements/{period}`),
       by(`GET ${R}/reports/statements/{period}.pdf`),
+      // Terminal integration (F24): a signed sandbox webhook, then the matching queue.
+      by('POST /api/v1/webhooks/pos/{provider}'),
+      by(`GET ${R}/terminal-transactions`),
+      by(`POST ${R}/terminal-transactions/{txId}/match`),
+      by(`POST ${R}/terminal-transactions/{txId}/unmatch`),
     ];
     const used = new Set<Item>([...flow, list]);
     const missing = sorted.filter((e) => !used.has(e.item)).map((e) => e.key);
@@ -1714,6 +1758,11 @@ const variables: Record<string, string> = {
   statementPeriod: '',
   adminCustomerId: '',
   exportId: '',
+  terminalTxId: '',
+  posProvider: 'default',
+  terminalOrderId: '',
+  webhookBody: '{}',
+  posSandboxSecret: 'dev-terminal-sandbox-secret',
   publicReviewId: '',
   reviewOrderId: '',
   reviewId: '',

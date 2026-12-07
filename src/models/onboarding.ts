@@ -71,6 +71,10 @@ export const posDevices = pgTable(
       .on(t.provider, t.serialNo)
       .where(sql`${t.status} <> 'rejected'`),
     index('pos_devices_merchant_idx').on(t.merchantId),
+    // F24: a vendor terminal id is connected to one device (transactions are routed by it).
+    uniqueIndex('pos_devices_provider_terminal_uq')
+      .on(t.provider, t.terminalId)
+      .where(sql`${t.terminalId} is not null and ${t.status} <> 'rejected'`),
   ],
 );
 

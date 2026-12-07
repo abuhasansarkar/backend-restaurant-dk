@@ -94,6 +94,13 @@ export const MERCHANT_ROUTES = [
     permission: 'merchant.settings.write',
   },
   {
+    id: 'pos.connect',
+    method: 'post',
+    path: '/pos-devices/:posDeviceId/connect',
+    scope: 'merchant',
+    permission: 'merchant.settings.write',
+  },
+  {
     id: 'restaurant.create',
     method: 'post',
     path: '/restaurants',
@@ -735,6 +742,28 @@ export const MERCHANT_ROUTES = [
     path: '/restaurants/:restaurantId/reports/statements/:period',
     scope: 'restaurant',
     permission: 'report.export',
+  },
+  // --- Terminal transactions (F24): the matching queue ---
+  {
+    id: 'terminalTx.list',
+    method: 'get',
+    path: '/restaurants/:restaurantId/terminal-transactions',
+    scope: 'restaurant',
+    permission: 'terminal.reconcile',
+  },
+  {
+    id: 'terminalTx.match',
+    method: 'post',
+    path: '/restaurants/:restaurantId/terminal-transactions/:txId/match',
+    scope: 'restaurant',
+    permission: 'terminal.reconcile',
+  },
+  {
+    id: 'terminalTx.unmatch',
+    method: 'post',
+    path: '/restaurants/:restaurantId/terminal-transactions/:txId/unmatch',
+    scope: 'restaurant',
+    permission: 'terminal.reconcile',
   },
   // --- Reviews (F23): read and reply only. No row may change, hide or delete a review. ---
   {

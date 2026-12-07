@@ -242,6 +242,26 @@
       "value": ""
     },
     {
+      "key": "terminalTxId",
+      "value": ""
+    },
+    {
+      "key": "posProvider",
+      "value": "default"
+    },
+    {
+      "key": "terminalOrderId",
+      "value": ""
+    },
+    {
+      "key": "webhookBody",
+      "value": "{}"
+    },
+    {
+      "key": "posSandboxSecret",
+      "value": "dev-terminal-sandbox-secret"
+    },
+    {
       "key": "publicReviewId",
       "value": ""
     },
@@ -3017,13 +3037,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T04:46:31.411Z",
+                  "value": "2026-12-07T05:11:02.685Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T04:46:31.411Z",
+                  "value": "2026-12-07T05:11:02.686Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -3160,6 +3180,28 @@
             },
             "description": "Create a restaurant (draft). The merchant must be verified.\n\n**Permissions:** `merchant.settings.write`"
           }
+        },
+        {
+          "name": "Connect a terminal to the vendor integration",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"terminalId\": \"TID-DEMO-0001\",\n  \"restaurantId\": \"{{restaurantId}}\",\n  \"credentials\": {\n    \"apiKey\": \"sandbox-demo-key\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/pos-devices/{{posDeviceId}}/connect",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "merchant", "pos-devices", "{{posDeviceId}}", "connect"]
+            },
+            "description": "Owner only, for a verified terminal. Stores the vendor terminal id (transactions are routed by it), the restaurant it is used in, and optionally vendor credentials (encrypted; never shown again). Calling it again changes the connection. Transactions are imported every 10 minutes and pushed by webhooks.\n\n**Permissions:** `merchant.settings.write`\n\nConnects the verified demo terminal (`posDeviceId`, saved by the terminal list) to the sandbox vendor. Without `POS_SANDBOX_WEBHOOK_SECRET` in the API’s .env this answers 409 `POS_PROVIDER_UNSUPPORTED` (no vendor integration yet)."
+          }
         }
       ]
     },
@@ -3220,13 +3262,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T04:46:31.411Z",
+                  "value": "2026-12-07T05:11:02.685Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T04:46:31.411Z",
+                  "value": "2026-12-07T05:11:02.685Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -3521,13 +3563,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-07T04:46:31.412Z",
+                  "value": "2026-12-07T05:11:02.687Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T04:46:31.412Z",
+                  "value": "2026-12-07T05:11:02.687Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -4441,7 +4483,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-07T04:46:31.413Z",
+                  "value": "2026-12-07T05:11:02.687Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -5633,6 +5675,148 @@
               ]
             },
             "description": "The same figures as the JSON statement: legal name, CVR, gross, fees (0), commission (0,00 kr.), net and the VAT breakdown. Danish unless `lang=en`.\n\n**Permissions:** `report.export`\n\nThe statement as PDF: use **Send and Download** (or the preview). The demo restaurants joined three months ago, so the months show zero sales unless you place orders and wait for the month to close."
+          }
+        },
+        {
+          "name": "Terminal vendor webhook",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = JSON.stringify({ transactions: [{",
+                  "  id: 'pm-' + Date.now(), terminalId: 'TID-DEMO-0001', amountOre: 12345, method: 'card',",
+                  "  status: 'approved', occurredAt: new Date().toISOString(), maskedPan: '•••• 1881',",
+                  "}] });",
+                  "pm.collectionVariables.set('webhookBody', body);",
+                  "const t = Math.floor(Date.now() / 1000);",
+                  "const sig = CryptoJS.HmacSHA256(t + '.' + body, pm.collectionVariables.get('posSandboxSecret')).toString();",
+                  "pm.request.headers.upsert({ key: 'x-terminal-signature', value: 't=' + t + ',v1=' + sig });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{{webhookBody}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/webhooks/pos/{{posProvider}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "webhooks", "pos", "{{posProvider}}"]
+            },
+            "description": "Transactions pushed by the terminal vendor. The body is checked byte for byte by the vendor's adapter (signature); unknown providers answer 404. Transactions of terminals no merchant connected are ignored. The same transaction twice (webhook and import) is stored once; a later status (refunded) updates it, and a refunded transaction that was matched flags its payment for review. Open transactions are matched right away.\n\nUntil the vendor is chosen, development uses the sandbox adapter (provider `default`, `POS_SANDBOX_WEBHOOK_SECRET`): header `x-terminal-signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of \"<t>.<body>\">`, at most 5 minutes old; body `{\"transactions\": [{id, terminalId, amountOre, method, status, occurredAt, reference?, maskedPan?}]}`.\n\nNeeds `POS_SANDBOX_WEBHOOK_SECRET` in the API’s .env (see .env.example), equal to the collection variable `posSandboxSecret`; without it the sandbox adapter is off and this answers 404. The pre-request script builds a new transaction on the demo terminal and signs it."
+          }
+        },
+        {
+          "name": "Terminal transactions (the matching queue)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300 && pm.response.text()) {",
+                  "  const b = pm.response.json();",
+                  "  const open = (b.items || []).find((t) => (t.suggestions || []).length > 0);",
+                  "  if (open) { pm.collectionVariables.set('terminalTxId', open.id); pm.collectionVariables.set('terminalOrderId', open.suggestions[0].orderId); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/terminal-transactions?",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "terminal-transactions"
+              ],
+              "query": [
+                {
+                  "key": "matched",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                },
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true,
+                  "description": "optional"
+                }
+              ]
+            },
+            "description": "Newest first, 50 per page. `matched=false` is the manual queue. Matched automatically: the vendor reference is the order number or the receipt reference staff typed (exact), or exactly one order with a terminal payment of the same amount recorded within ±10 minutes (heuristic). Matching never changes amounts.\n\n**Permissions:** `terminal.reconcile`\n\nThe seed has one open card payment of 75 kr, 25 minutes after a terminal-paid order (too far apart to match automatically). Saves it as `terminalTxId` and its first suggestion as `terminalOrderId`. `matched=false` is the manual queue."
+          }
+        },
+        {
+          "name": "Match a transaction to an order",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": \"{{terminalOrderId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/terminal-transactions/{{terminalTxId}}/match",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "terminal-transactions",
+                "{{terminalTxId}}",
+                "match"
+              ]
+            },
+            "description": "Send the order (`orderId`) or its payment (`paymentId`). The order must have a terminal payment recorded by staff with at least this amount not yet confirmed; one order can have several transactions (split payment). Audited.\n\n**Permissions:** `terminal.reconcile`"
+          }
+        },
+        {
+          "name": "Undo a match",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/terminal-transactions/{{terminalTxId}}/unmatch",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "merchant",
+                "restaurants",
+                "{{restaurantId}}",
+                "terminal-transactions",
+                "{{terminalTxId}}",
+                "unmatch"
+              ]
+            },
+            "description": "For a wrong automatic or manual match. The transaction goes back to the queue and is not matched automatically again. Audited.\n\n**Permissions:** `terminal.reconcile`\n\nUndoes the match above; the transaction stays in the queue and is not matched automatically again."
           }
         }
       ]
@@ -8762,13 +8946,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-07T04:46:31.414Z",
+                  "value": "2026-12-07T05:11:02.689Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-07T04:46:31.414Z",
+                  "value": "2026-12-07T05:11:02.689Z",
                   "disabled": true,
                   "description": "optional"
                 },

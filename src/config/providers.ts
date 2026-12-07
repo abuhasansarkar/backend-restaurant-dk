@@ -27,6 +27,10 @@ import {
   WebPushProvider,
   type PushProvider,
 } from '../integrations/push/push-provider.js';
+import {
+  SandboxTerminalProvider,
+  TerminalProviders,
+} from '../integrations/pos/terminal-provider.js';
 import type { Env } from './env.js';
 
 /** Chooses external-service adapters from configuration. */
@@ -93,4 +97,13 @@ export function createPushProvider(env: Env): PushProvider {
     return new WebPushProvider(env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY, env.VAPID_SUBJECT);
   }
   return new RecordingPushProvider(null);
+}
+
+/** F24: terminal vendor adapters. Only the sandbox exists until the vendor is chosen (D2). */
+export function createTerminalProviders(env: Env): TerminalProviders {
+  return new TerminalProviders(
+    env.POS_SANDBOX_WEBHOOK_SECRET
+      ? [new SandboxTerminalProvider('default', env.POS_SANDBOX_WEBHOOK_SECRET)]
+      : [],
+  );
 }

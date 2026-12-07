@@ -19,3 +19,4 @@ export * from './reports.js';
 export * from './admin.js';
 export * from './privacy.js';
 export * from './reviews.js';
+export * from './pos.js';

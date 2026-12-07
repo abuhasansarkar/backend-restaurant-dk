@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { hash } from '@node-rs/argon2';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { authConfigFromEnv } from '../config/app-config.js';
 import { createDb, createPool, type Db } from '../config/db.js';
@@ -16,6 +16,8 @@ import { merchants, restaurants, type StaffRole } from '../models/merchants.js';
 import { menuItems } from '../models/menu.js';
 import { checkouts, orderItems, payments, restaurantOrders } from '../models/orders.js';
 import { reviews } from '../models/reviews.js';
+import { paymentTransactions } from '../models/delivery.js';
+import { terminalTransactions } from '../models/pos.js';
 import { refreshRatingStats } from '../services/review.service.js';
 import { posDevices, soldTerminals } from '../models/onboarding.js';
 import { staffDevices } from '../models/staff.js';
@@ -105,6 +107,9 @@ const MENU_GROUPS = [
   },
 ];
 
+/** F24: the demo terminal's id at the (sandbox) vendor. */
+const DEMO_TERMINAL_ID = 'TID-DEMO-0001';
+
 /** F23: demo reviewers, so the pizzeria shows a rating (5 reviews, average 4.2). */
 const REVIEWERS = [
   {
@@ -148,6 +153,7 @@ async function seedReviews(
   input: {
     restaurant: { id: string; name: string };
     merchant: { cvr: string; legalName: string };
+    merchantId: string;
     customerId: string;
     customerPhone: string;
     ownerId: string;
@@ -170,7 +176,14 @@ async function seedReviews(
     city: null,
   };
   const vatOre = Math.round(dish.basePriceOre - dish.basePriceOre / (1 + dish.vatRateBp / 10_000));
-  const order = async (userId: string, name: string, phone: string, n: number, daysAgo: number) => {
+  const order = async (
+    userId: string,
+    name: string,
+    phone: string,
+    n: number,
+    daysAgo: number,
+    collection: 'cash' | 'terminal' = 'cash',
+  ) => {
     const at = new Date(Date.now() - daysAgo * 86_400_000);
     await db.insert(customers).values({ userId }).onConflictDoNothing();
     const [checkout] = await db
@@ -218,18 +231,31 @@ async function seedReviews(
       vatRateBp: dish.vatRateBp,
       vatOre,
     });
-    await db.insert(payments).values({
-      restaurantOrderId: o!.id,
-      restaurantId: input.restaurant.id,
-      method: 'pay_at_pickup',
-      status: 'paid',
-      amountDueOre: dish.basePriceOre,
-      amountPaidOre: dish.basePriceOre,
-      paidConfirmedBy: 'cashier',
-      collectionMethod: 'cash',
-      paidAt: at,
-    });
-    return { order: o!, at };
+    const [pay] = await db
+      .insert(payments)
+      .values({
+        restaurantOrderId: o!.id,
+        restaurantId: input.restaurant.id,
+        method: 'pay_at_pickup',
+        status: 'paid',
+        amountDueOre: dish.basePriceOre,
+        amountPaidOre: dish.basePriceOre,
+        paidConfirmedBy: 'cashier',
+        collectionMethod: collection,
+        paidAt: at,
+      })
+      .returning();
+    if (collection === 'terminal') {
+      // F24: what the cashier recorded; the terminal transaction is matched to it.
+      await db.insert(paymentTransactions).values({
+        paymentId: pay!.id,
+        restaurantId: input.restaurant.id,
+        type: 'terminal_collection',
+        amountOre: dish.basePriceOre,
+        createdAt: at,
+      });
+    }
+    return { order: o!, at, amountOre: dish.basePriceOre };
   };
 
   let n = 900;
@@ -265,8 +291,32 @@ async function seedReviews(
     });
   }
   // The demo customer: completed yesterday, no review yet.
-  await order(input.customerId, 'Kunde', input.customerPhone, n, 1);
+  await order(input.customerId, 'Kunde', input.customerPhone, n++, 1);
   await refreshRatingStats(db, input.restaurant.id);
+
+  // F24: the demo terminal is connected to the pizzeria. An order paid by terminal two hours ago,
+  // and its terminal transaction 25 minutes later (too far for automatic matching): the manager
+  // matches it by hand in Postman ("Terminal transactions").
+  await db
+    .update(posDevices)
+    .set({ restaurantId: input.restaurant.id, terminalId: DEMO_TERMINAL_ID })
+    .where(
+      and(eq(posDevices.merchantId, input.merchantId), eq(posDevices.serialNo, 'SN-DEMO-0001')),
+    );
+  const paid = await order(input.customerId, 'Kunde', input.customerPhone, n, 2 / 24, 'terminal');
+  await db.insert(terminalTransactions).values({
+    provider: 'default',
+    providerTxId: 'demo-tx-0001',
+    merchantId: input.merchantId,
+    restaurantId: input.restaurant.id,
+    terminalId: DEMO_TERMINAL_ID,
+    amountOre: paid.amountOre,
+    method: 'card',
+    status: 'approved',
+    occurredAt: new Date(paid.at.getTime() + 25 * 60_000),
+    maskedPan: '•••• 4242',
+    source: 'import',
+  });
 }
 
 async function reset(db: Db, redis: Redis) {
@@ -539,6 +589,7 @@ async function main() {
     await seedReviews(db, {
       restaurant: { id: pizzeria.id, name: 'Demo Pizzeria' },
       merchant: { cvr: merchant!.cvr, legalName: merchant!.legalName },
+      merchantId: merchant!.id,
       customerId: customer.id,
       customerPhone: DEMO.customerPhone,
       ownerId: owner.id,

@@ -313,6 +313,18 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
     notPersonal: ['reason'],
   },
   restaurant_rating_stats: { personal: {} },
+  // POS terminal integration (F24): the restaurant's own card transactions, no customer link.
+  terminal_transactions: {
+    personal: {
+      masked_pan: {
+        onAccountDeletion: 'keep',
+        retention: BOOKKEEPING,
+        why: 'last digits of the card only; part of the restaurant’s payment records',
+      },
+    },
+  },
+  payment_matches: { personal: {} },
+  pos_credentials: { personal: {}, notPersonal: [] },
   favorites: { personal: {} },
   support_sessions: { personal: {}, notPersonal: ['reason'] },
   app_settings: { personal: {} },
