@@ -402,6 +402,7 @@ async function reset(db: Db, redis: Redis) {
     .where(
       inArray(users.email, [
         email('admin'),
+        ...DEMO.extraAdmins.map((a) => email(a.local)),
         email('owner'),
         email('customer'),
         // Created by accepting the Postman staff invite (F15).
@@ -528,6 +529,15 @@ async function main() {
       role: 'super',
       totpSecretEnc: encrypt(authConfigFromEnv(env).encryptionKey, DEMO.adminTotpSecret),
     });
+    for (const extra of DEMO.extraAdmins) {
+      const u = await newUser(extra.local, extra.firstName);
+      await db.update(users).set({ lastName: 'Admin' }).where(eq(users.id, u.id));
+      await db.insert(adminUsers).values({
+        userId: u.id,
+        role: extra.role,
+        totpSecretEnc: encrypt(authConfigFromEnv(env).encryptionKey, extra.totpSecret),
+      });
+    }
 
     // Customer.
     const customer = await newUser('customer', 'Kunde');
@@ -696,7 +706,8 @@ async function main() {
 Demo data created. Password for every account: ${DEMO.password}
 
   admin (super, TOTP)   ${email('admin')}
-  owner                 ${email('owner')}
+${DEMO.extraAdmins.map((a) => `  ${`${a.local} (${a.role}, TOTP)`.padEnd(22)}${email(a.local)}`).join('\n')}
+  owner                ${email('owner')}
   manager / cashier / kitchen / driver   ${STAFF.map((r) => email(r)).join(', ')}
   customer              ${email('customer')}   phone ${DEMO.customerPhone} (verified)   saved address: ${home}
 
@@ -707,6 +718,7 @@ Demo data created. Password for every account: ${DEMO.password}
 
 Admin TOTP (the Postman collection computes it; or add to an authenticator app):
   ${otpauthUrl(DEMO.adminTotpSecret, email('admin'))}
+${DEMO.extraAdmins.map((a) => `  ${otpauthUrl(a.totpSecret, email(a.local))}`).join('\n')}
 `);
   } finally {
     await pool.end();
