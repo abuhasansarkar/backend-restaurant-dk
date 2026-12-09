@@ -27,6 +27,8 @@ API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/li
 ```bash
 npm run db:seed:dev            # demo accounts, a live "Demo Pizzeria" with a menu, a draft "Demo Burger"
 npm run db:seed:dev -- --reset # start over (also clears local auth rate limits)
+npm run db:seed:food           # 8 live demo restaurants with menus and dish photos from ../food-images
+npm run db:seed:food -- --always-open   # open all day (testing at night); --normal-hours = 10–23 again
 npm run postman                # regenerates postman/restaurant-dk.postman_collection.json from the OpenAPI docs
 ```
 
@@ -402,6 +404,34 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
 - Refunds go through the provider: the restaurant's refund endpoint for online orders, and `POST /api/v1/admin/orders/:id/refunds` for support. Rejected or cancelled paid orders are refunded automatically.
 - The worker expires unpaid orders every minute and reconciles against the provider nightly; mismatches are flagged for review.
 - The demo seed gives Demo Pizzeria an enabled sandbox account.
+
+## Production gaps closed (migration 0029)
+
+- **Customer problem reports (C11).** `GET/POST /api/v1/orders/:orderId/complaints`.
+  - Customers and guests (by checkout phone) can report up to 14 days after the order, with one open case per order.
+  - The message must be 10–2000 characters, and each customer or phone can send 5 reports an hour.
+  - Each report opens an admin complaint with `source: customer`.
+- **Admin invitations (SA02).** Super admins use `/api/v1/admin/admin-invites` (list, invite, resend, revoke).
+  - The worker emails `/admin-invite?token=` (valid 72 h).
+  - The invitee calls `POST /auth/admin-invite/enrol`, which returns a TOTP secret, then `POST /auth/admin-invite/accept` with a code and password. These routes use the same IP allow-list as /admin.
+- **Maintenance mode (SA03).** Setting `platform.maintenance = 1`.
+  - `POST /checkouts` then answers 503 `MAINTENANCE` with `Retry-After`.
+  - Public `GET /api/v1/status` returns `{maintenance}` and is cached for 15 s.
+- **Notification preferences (M20).** `GET/PUT /api/v1/me/notification-preferences` with `{escalationSms, newOrderPush}`.
+  - The worker respects them.
+  - If every recipient of an escalation opts out, all of them still get it.
+- **Platform-wide lists.**
+  - `GET /admin/pos-devices` (AD12).
+  - `GET /admin/payments/sessions` and `GET /admin/payments/accounts` (SA08, `admin.payment.read`).
+  - `GET /admin/statements` (SA09, `admin.statement.read`).
+- **Merchant filters.**
+  - Orders: `?q=&fulfilment=&payment=` (P03).
+  - Terminal transactions: `?from=&to=` (P06).
+  - Reviews: `?rating=&unanswered=` (M15).
+  - Activity: `?actor=` (M19).
+- **Merchant changes.**
+  - Rename a kitchen screen: `PATCH /merchant/restaurants/:rid/devices/:deviceId` (M14).
+  - Refunds take an optional `method` (P07).
 
 ## Structure (MVC)
 

@@ -30,6 +30,10 @@ const CardSchema = registry.register(
       .nullable()
       .openapi({ description: 'F23: from 5 reviews in the last 12 months; null below' }),
     distanceM: z.number().int().openapi({ description: 'Straight line from the customer' }),
+    location: z
+      .object({ lat: z.number(), lng: z.number() })
+      .nullable()
+      .openapi({ description: 'The restaurant (pickup point), for the map view' }),
     status: z.object({
       open: z.boolean().openapi({ description: 'Taking orders now for the requested mode' }),
       closesAt: z.iso.datetime().nullable(),

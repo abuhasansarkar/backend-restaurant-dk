@@ -16,6 +16,8 @@ export function cardView(c: DiscoveryCard, url: PublicUrl) {
     cuisines: c.cuisines,
     rating: c.rating ?? null,
     distanceM: c.distanceM,
+    /** The pickup point (a public business address) for the map view. */
+    location: r.location ? { lat: r.location.lat, lng: r.location.lng } : null,
     status: {
       /** Taking orders now for the requested mode. */
       open: c.service?.acceptingOrders === true,
