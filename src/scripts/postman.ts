@@ -1141,6 +1141,38 @@ const loginRequest = (label: string, emailVar: string) => ({
   },
 });
 
+/** One-step admin sign-in: works only with DEV_SKIP_ADMIN_TOTP=true (local development). */
+const devAdminLogin = (label: string, emailVar: string) => ({
+  name: `Sign in as ${label} (dev, no TOTP)`,
+  event: [
+    {
+      listen: 'test',
+      script: {
+        type: 'text/javascript',
+        exec: [
+          "pm.test('admin session (needs DEV_SKIP_ADMIN_TOTP=true)', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().admin).to.be.an('object'); });",
+          `console.log('Signed in as ${label}', pm.response.json().user && pm.response.json().user.email);`,
+        ],
+      },
+    },
+  ],
+  request: {
+    method: 'POST',
+    header: [],
+    body: {
+      mode: 'raw',
+      raw: JSON.stringify({ email: `{{${emailVar}}}`, password: '{{password}}' }, null, 2),
+      options: { raw: { language: 'json' } },
+    },
+    url: {
+      raw: '{{baseUrl}}/api/v1/auth/login',
+      host: ['{{baseUrl}}'],
+      path: ['api', 'v1', 'auth', 'login'],
+    },
+    description: `Signs in as the demo ${label} in one step. Needs \`DEV_SKIP_ADMIN_TOTP=true\` in the backend \`.env\` (local development only, refused in production); without it the API answers with a TOTP challenge — use "Sign in as admin — step 1/2" instead.`,
+  },
+});
+
 const startHere = {
   name: '0 · Start here (sign in)',
   description:
@@ -1152,6 +1184,9 @@ const startHere = {
     loginRequest('kitchen', 'kitchenEmail'),
     loginRequest('driver', 'driverEmail'),
     loginRequest('customer', 'customerEmail'),
+    devAdminLogin('super admin', 'superAdminEmail'),
+    devAdminLogin('support admin', 'supportAdminEmail'),
+    devAdminLogin('sales admin', 'salesAdminEmail'),
     {
       name: 'Sign in as admin — step 1 (password)',
       event: [
@@ -1160,8 +1195,11 @@ const startHere = {
           script: {
             type: 'text/javascript',
             exec: [
-              "pm.test('TOTP challenge', () => pm.expect(pm.response.json().challenge).to.eql('totp'));",
-              "pm.collectionVariables.set('challengeToken', pm.response.json().challengeToken);",
+              "pm.test('signed in or TOTP challenge', () => pm.response.to.have.status(200));",
+              'const b = pm.response.json();',
+              '// With DEV_SKIP_ADMIN_TOTP=true (local only) the session starts here and step 2 is skipped.',
+              "pm.collectionVariables.set('challengeToken', b.challenge === 'totp' ? b.challengeToken : '');",
+              "if (b.admin) console.log('Admin session without TOTP (DEV_SKIP_ADMIN_TOTP)', b.user && b.user.email);",
             ],
           },
         },
@@ -1179,13 +1217,27 @@ const startHere = {
           host: ['{{baseUrl}}'],
           path: ['api', 'v1', 'auth', 'login'],
         },
-        description: 'Admins always need a second step. Run step 2 right after this.',
+        description:
+          'Admins need a second step (TOTP), run step 2 right after this. With `DEV_SKIP_ADMIN_TOTP=true` in the backend `.env` (local development only) this request already signs in and step 2 skips itself.',
       },
     },
     {
       name: 'Sign in as admin — step 2 (TOTP, computed automatically)',
       event: [
-        { listen: 'prerequest', script: { type: 'text/javascript', exec: TOTP_PRE } },
+        {
+          listen: 'prerequest',
+          script: {
+            type: 'text/javascript',
+            exec: [
+              "if (!pm.collectionVariables.get('challengeToken')) {",
+              "  console.log('No TOTP challenge (DEV_SKIP_ADMIN_TOTP): already signed in, skipping step 2');",
+              '  pm.execution.skipRequest();',
+              '} else {',
+              ...TOTP_PRE.map((l) => `  ${l}`),
+              '}',
+            ],
+          },
+        },
         {
           listen: 'test',
           script: {
@@ -2042,6 +2094,9 @@ const variables: Record<string, string> = {
   baseUrl,
   password: DEMO.password,
   adminEmail: email('admin'),
+  superAdminEmail: email(DEMO.extraAdmins[0].local),
+  supportAdminEmail: email(DEMO.extraAdmins[1].local),
+  salesAdminEmail: email(DEMO.extraAdmins[2].local),
   ownerEmail: email('owner'),
   managerEmail: email('manager'),
   cashierEmail: email('cashier'),

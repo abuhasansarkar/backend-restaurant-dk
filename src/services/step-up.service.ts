@@ -23,9 +23,19 @@ export const StepUpErrors = {
  * the sign-in (`admin_users.totp_last_step`), so the code used to sign in cannot be reused: wait
  * for the next one.
  */
-export function createStepUpService({ db, encryptionKey }: { db: Db; encryptionKey: Buffer }) {
+export function createStepUpService({
+  db,
+  encryptionKey,
+  skip = false,
+}: {
+  db: Db;
+  encryptionKey: Buffer;
+  /** DEV_SKIP_ADMIN_TOTP (local development only). */
+  skip?: boolean;
+}) {
   return {
     async verify(userId: string, code: string | undefined, ctx: AuditContext): Promise<void> {
+      if (skip) return;
       if (!code) throw StepUpErrors.required();
       const [admin] = await db
         .select()

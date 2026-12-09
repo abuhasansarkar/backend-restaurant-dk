@@ -716,7 +716,7 @@ ${DEMO.extraAdmins.map((a) => `  ${`${a.local} (${a.role}, TOTP)`.padEnd(22)}${e
   Demo Burger  (draft)  ${burger.id}
   Unclaimed POS terminal for an application: serial SN-DEMO-0002, invoice INV-DEMO-0002, CVR ${DEMO.applyCvr}
 
-Admin TOTP (the Postman collection computes it; or add to an authenticator app):
+Admin TOTP (skipped when DEV_SKIP_ADMIN_TOTP=true; otherwise Postman computes it, or add to an authenticator app):
   ${otpauthUrl(DEMO.adminTotpSecret, email('admin'))}
 ${DEMO.extraAdmins.map((a) => `  ${otpauthUrl(a.totpSecret, email(a.local))}`).join('\n')}
 `);

@@ -798,7 +798,11 @@ export function apiRoutes(deps: AppDeps): Router {
       onlinePayments: onlinePaymentController,
       dac7: createDac7Controller({
         dac7: createDac7Service({ db: deps.db, encryptionKey: config.auth.encryptionKey }),
-        stepUp: createStepUpService({ db: deps.db, encryptionKey: config.auth.encryptionKey }),
+        stepUp: createStepUpService({
+          db: deps.db,
+          encryptionKey: config.auth.encryptionKey,
+          skip: config.auth.skipAdminTotp ?? false,
+        }),
       }),
       outbox: createOutboxController({ outbox: createOutboxAdminService({ db: deps.db }) }),
       monitoring: createAdminMonitoringController({

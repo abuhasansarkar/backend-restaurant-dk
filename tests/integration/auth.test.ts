@@ -10,7 +10,12 @@ import { outbox } from '../../src/models/platform.js';
 import { adminUsers, users } from '../../src/models/users.js';
 import { encrypt, sha256 } from '../../src/utils/crypto.js';
 import { generateTotpSecret, timeStep, totpCode } from '../../src/utils/totp.js';
-import { startTestInfra, TEST_ENCRYPTION_KEY, type TestInfra } from '../helpers/test-app.js';
+import {
+  startTestInfra,
+  TEST_ENCRYPTION_KEY,
+  testConfig,
+  type TestInfra,
+} from '../helpers/test-app.js';
 
 let infra: TestInfra;
 let app: Express;
@@ -706,6 +711,21 @@ describe('admin login with TOTP', () => {
     });
     expect(replay.status).toBe(401);
     expect(replay.body.code).toBe('TOTP_INVALID');
+  });
+
+  it('DEV_SKIP_ADMIN_TOTP signs admins in without the code (local development only)', async () => {
+    const { email } = await createAdmin();
+    const base = testConfig();
+    const devApp = infra.makeApp({ auth: { ...base.auth, skipAdminTotp: true } });
+    const client = new Client(devApp);
+    const login = await client.post('/api/v1/auth/login', { email, password: PASSWORD });
+    expect(login.status).toBe(200);
+    expect(login.body.challenge).toBeUndefined();
+    expect(login.body.admin).toEqual({ role: 'super', mfa: true });
+    expect(client.cookies.has('rdk_access')).toBe(true);
+    // The admin API accepts the session.
+    const stats = await client.get('/api/v1/admin/metrics/live');
+    expect(stats.status).toBe(200);
   });
 
   it('rejects a forged or expired challenge token', async () => {

@@ -246,6 +246,22 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
       }
       if (user.status === 'blocked') throw Err.blocked();
 
+      if (adminRole && config.skipAdminTotp) {
+        // DEV_SKIP_ADMIN_TOTP (local development only): a full admin session without the code.
+        return db.transaction(async (tx) => {
+          await usersRepository.update(tx, user.id, { lastLoginAt: new Date() });
+          await recordAudit(tx, auditCtx(meta, user.id, `admin:${adminRole}`), {
+            action: AUTH_AUDIT.login,
+            entity: 'user',
+            entityId: user.id,
+            reason: 'dev_skip_totp',
+          });
+          return {
+            kind: 'session' as const,
+            ...(await issueSession(tx, user, { mfa: true, meta })),
+          };
+        });
+      }
       if (adminRole) {
         return { kind: 'mfa_challenge', challengeToken: await tokens.signMfaChallenge(user.id) };
       }

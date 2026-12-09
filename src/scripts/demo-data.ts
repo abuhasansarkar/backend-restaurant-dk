@@ -16,6 +16,12 @@ export const DEMO = {
       firstName: 'Support',
       totpSecret: 'VYQDSO3A3GHICJZWVOEVI76E4ZACKISW',
     },
+    {
+      local: 'sales',
+      role: 'sales',
+      firstName: 'Sales',
+      totpSecret: '7ZCAFDZ7DMP7E5LOC6Y3CH7MWIMP3H3B',
+    },
   ],
   domain: 'demo.test',
   merchantCvr: '12345674',

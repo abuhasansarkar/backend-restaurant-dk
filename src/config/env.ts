@@ -147,6 +147,12 @@ const envSchema = z.object({
 
   /** Check new passwords against Have I Been Pwned (k-anonymity range API). */
   HIBP_ENABLED: envBool().transform((v) => v ?? false),
+
+  /**
+   * Local development only: admins sign in with email + password, without the TOTP step, and
+   * step-up actions skip the fresh code. Refused when NODE_ENV=production.
+   */
+  DEV_SKIP_ADMIN_TOTP: envBool().transform((v) => v ?? false),
 });
 
 const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
@@ -206,6 +212,13 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
     });
   }
   if (env.NODE_ENV !== 'production') return;
+  if (env.DEV_SKIP_ADMIN_TOTP) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['DEV_SKIP_ADMIN_TOTP'],
+      message: 'admin TOTP cannot be skipped in production',
+    });
+  }
   if (env.ADDRESS_PROVIDER !== 'dawa-compatible') {
     ctx.addIssue({
       code: 'custom',

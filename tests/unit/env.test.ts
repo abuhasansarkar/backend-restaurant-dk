@@ -39,4 +39,12 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...valid, DATABASE_URL: 'mysql://x' })).toThrow(/DATABASE_URL/);
     expect(() => loadEnv({ ...valid, PORT: 'abc' })).toThrow(/PORT/);
   });
+
+  it('allows DEV_SKIP_ADMIN_TOTP only outside production', () => {
+    expect(loadEnv(valid).DEV_SKIP_ADMIN_TOTP).toBe(false);
+    expect(loadEnv({ ...valid, DEV_SKIP_ADMIN_TOTP: 'true' }).DEV_SKIP_ADMIN_TOTP).toBe(true);
+    expect(() =>
+      loadEnv({ ...valid, NODE_ENV: 'production', DEV_SKIP_ADMIN_TOTP: 'true' }),
+    ).toThrow(/DEV_SKIP_ADMIN_TOTP/);
+  });
 });
