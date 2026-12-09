@@ -16,7 +16,14 @@ export const registerBody = z.object({
   locale: z.enum(LOCALES).default('da'),
 });
 
-export const loginBody = z.object({ email, password });
+/**
+ * Which sign-in page the request comes from. `admin` accepts only admin accounts; `customer` and
+ * `merchant` refuse them (the same person account works on both). Omitted = any account.
+ */
+export const LOGIN_PORTALS = ['customer', 'merchant', 'admin'] as const;
+export type LoginPortal = (typeof LOGIN_PORTALS)[number];
+
+export const loginBody = z.object({ email, password, portal: z.enum(LOGIN_PORTALS).optional() });
 
 export const totpVerifyBody = z.object({
   challengeToken: z.string().min(10).max(2000),

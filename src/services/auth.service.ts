@@ -64,6 +64,16 @@ export type LoginResult =
 const Err = {
   invalidCredentials: () => new AppError('INVALID_CREDENTIALS', 401, 'Wrong email or password'),
   blocked: () => new AppError('ACCOUNT_BLOCKED', 403, 'This account is blocked'),
+  /** The account exists and the password is right, but it signs in on another page. */
+  wrongPortal: (portal: 'admin' | 'customer') =>
+    new AppError(
+      'WRONG_PORTAL',
+      403,
+      portal === 'admin'
+        ? 'Admin accounts sign in on the admin login page'
+        : 'This is not an admin account; use the customer or business login',
+      { portal },
+    ),
   sessionInvalid: () => new AppError('SESSION_INVALID', 401, 'Session expired, please log in'),
   tokenReused: () =>
     new AppError('TOKEN_REUSED', 401, 'Session was used elsewhere; all devices were logged out'),
@@ -222,7 +232,7 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
     },
 
     async login(
-      input: { email: string; password: string },
+      input: { email: string; password: string; portal?: 'customer' | 'merchant' | 'admin' },
       meta: RequestMeta,
     ): Promise<LoginResult> {
       const user = await usersRepository.findByEmail(db, normalizeEmail(input.email));
@@ -245,6 +255,9 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
         throw Err.invalidCredentials();
       }
       if (user.status === 'blocked') throw Err.blocked();
+      // Separate sign-in pages: admins only on the admin page, everyone else only elsewhere.
+      if (input.portal === 'admin' && !adminRole) throw Err.wrongPortal('customer');
+      if (input.portal && input.portal !== 'admin' && adminRole) throw Err.wrongPortal('admin');
 
       if (adminRole && config.skipAdminTotp) {
         // DEV_SKIP_ADMIN_TOTP (local development only): a full admin session without the code.

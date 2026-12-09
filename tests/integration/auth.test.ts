@@ -728,6 +728,44 @@ describe('admin login with TOTP', () => {
     expect(stats.status).toBe(200);
   });
 
+  it('keeps admins and everyone else on their own sign-in page (portal)', async () => {
+    const { email } = await createAdmin();
+    for (const portal of ['customer', 'merchant']) {
+      const res = await new Client(app).post('/api/v1/auth/login', {
+        email,
+        password: PASSWORD,
+        portal,
+      });
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ code: 'WRONG_PORTAL', portal: 'admin' });
+    }
+    const admin = await new Client(app).post('/api/v1/auth/login', {
+      email,
+      password: PASSWORD,
+      portal: 'admin',
+    });
+    expect(admin.body.challenge).toBe('totp');
+
+    const customer = { email: await registerVerified(), password: PASSWORD };
+    const onAdmin = new Client(app);
+    const refused = await onAdmin.post('/api/v1/auth/login', { ...customer, portal: 'admin' });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ code: 'WRONG_PORTAL', portal: 'customer' });
+    expect(onAdmin.cookies.has('rdk_access')).toBe(false);
+    // The same person account works on the customer and the business page.
+    for (const portal of ['customer', 'merchant']) {
+      const ok = await new Client(app).post('/api/v1/auth/login', { ...customer, portal });
+      expect(ok.status).toBe(200);
+    }
+    // A wrong password is still just wrong credentials.
+    const wrong = await new Client(app).post('/api/v1/auth/login', {
+      email,
+      password: 'not-the-password-123',
+      portal: 'customer',
+    });
+    expect(wrong.body.code).toBe('INVALID_CREDENTIALS');
+  });
+
   it('rejects a forged or expired challenge token', async () => {
     const res = await new Client(app).post('/api/v1/auth/admin/totp/verify', {
       challengeToken: 'not-a-real-challenge-token',

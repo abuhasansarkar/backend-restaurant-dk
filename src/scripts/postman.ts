@@ -1122,6 +1122,7 @@ function request(method: string, path: string, op: Operation) {
 }
 
 const loginRequest = (label: string, emailVar: string) => ({
+  // The sign-in page (portal): customers on /login, staff on /merchant/login.
   name: `Sign in as ${label}`,
   event: [{ listen: 'test', script: { type: 'text/javascript', exec: loginTest(label) } }],
   request: {
@@ -1129,7 +1130,15 @@ const loginRequest = (label: string, emailVar: string) => ({
     header: [],
     body: {
       mode: 'raw',
-      raw: JSON.stringify({ email: `{{${emailVar}}}`, password: '{{password}}' }, null, 2),
+      raw: JSON.stringify(
+        {
+          email: `{{${emailVar}}}`,
+          password: '{{password}}',
+          portal: label === 'customer' ? 'customer' : 'merchant',
+        },
+        null,
+        2,
+      ),
       options: { raw: { language: 'json' } },
     },
     url: {
@@ -1161,7 +1170,11 @@ const devAdminLogin = (label: string, emailVar: string) => ({
     header: [],
     body: {
       mode: 'raw',
-      raw: JSON.stringify({ email: `{{${emailVar}}}`, password: '{{password}}' }, null, 2),
+      raw: JSON.stringify(
+        { email: `{{${emailVar}}}`, password: '{{password}}', portal: 'admin' },
+        null,
+        2,
+      ),
       options: { raw: { language: 'json' } },
     },
     url: {
@@ -1209,7 +1222,11 @@ const startHere = {
         header: [],
         body: {
           mode: 'raw',
-          raw: JSON.stringify({ email: '{{adminEmail}}', password: '{{password}}' }, null, 2),
+          raw: JSON.stringify(
+            { email: '{{adminEmail}}', password: '{{password}}', portal: 'admin' },
+            null,
+            2,
+          ),
           options: { raw: { language: 'json' } },
         },
         url: {

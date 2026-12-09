@@ -75,7 +75,9 @@ registry.registerPath({
   tags: ['Auth'],
   summary: 'Log in with email and password',
   description:
-    'Sets `rdk_access` and `rdk_refresh` cookies. Admin accounts get a TOTP challenge instead.',
+    'Sets `rdk_access` and `rdk_refresh` cookies. Admin accounts get a TOTP challenge instead. ' +
+    '`portal` names the sign-in page: `admin` accepts only admin accounts, `customer` and ' +
+    '`merchant` refuse admin accounts (`WRONG_PORTAL`, with `portal` = the page to use).',
   request: body(loginBody),
   responses: {
     200: {
@@ -88,7 +90,7 @@ registry.registerPath({
       ),
     },
     401: problemResponse('INVALID_CREDENTIALS'),
-    403: problemResponse('ACCOUNT_BLOCKED'),
+    403: problemResponse('ACCOUNT_BLOCKED or WRONG_PORTAL'),
     ...errors,
   },
 });
