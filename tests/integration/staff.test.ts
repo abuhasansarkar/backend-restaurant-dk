@@ -233,7 +233,7 @@ describe('staff · invites', () => {
       kind: 'person',
     });
     expect(accepted.body.memberships[0].restaurants).toEqual([
-      { id: s.r1.id, name: s.r1.name, roles: ['driver'] },
+      { id: s.r1.id, name: s.r1.name, status: s.r1.status, roles: ['driver'] },
     ]);
 
     const me = await b.call('get', `${M}/me`);
@@ -618,7 +618,7 @@ describe('staff · kitchen devices', () => {
     expect(paired.status).toBe(200);
     expect(paired.body.user).toMatchObject({ kind: 'device', firstName: 'Køkken 1', email: null });
     expect(paired.body.memberships[0].restaurants).toEqual([
-      { id: s.r1.id, name: s.r1.name, roles: ['kitchen'] },
+      { id: s.r1.id, name: s.r1.name, status: s.r1.status, roles: ['kitchen'] },
     ]);
     const deviceUserId = paired.body.user.id as string;
     const [session] = await infra.deps.db

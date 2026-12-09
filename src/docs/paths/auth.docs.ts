@@ -11,7 +11,7 @@ import {
   totpVerifyBody,
   verifyEmailCodeBody,
 } from '../../validators/auth.validators.js';
-import { MERCHANT_STATUSES, STAFF_ROLES } from '../../models/merchants.js';
+import { MERCHANT_STATUSES, RESTAURANT_STATUSES, STAFF_ROLES } from '../../models/merchants.js';
 import { problemResponse, registry } from '../registry.js';
 
 export const SessionSchema = registry.register(
@@ -39,6 +39,8 @@ export const SessionSchema = registry.register(
           z.object({
             id: z.uuid(),
             name: z.string(),
+            /** Lets the back office open a live restaurant first (draft ones have no orders). */
+            status: z.enum(RESTAURANT_STATUSES),
             roles: z.array(z.enum([...STAFF_ROLES, 'owner'])),
           }),
         ),
