@@ -54,13 +54,14 @@ export const comboLineView = (l: PricedLine) => {
   return { id: l.line.comboId, priceOre: l.combo?.priceOre ?? null, components };
 };
 
-const lineView = (l: PricedLine) => ({
+const lineView = (l: PricedLine, view: CartView, url: PublicUrl) => ({
   id: l.line.id,
   itemId: l.line.itemId,
   /** F28: set on combo lines (then `itemId` is null). */
   comboId: l.line.comboId,
   nameDa: l.item?.nameDa ?? l.combo?.nameDa ?? null,
   nameEn: l.item?.nameEn ?? l.combo?.nameEn ?? null,
+  image: imageOf(l.line.itemId ? view.itemImages.get(l.line.itemId) : undefined, url),
   variant: l.selection?.variant
     ? {
         id: l.selection.variant.id,
@@ -93,7 +94,7 @@ const groupView = (g: PricedGroup, view: CartView, url: PublicUrl) => ({
   fulfilment: g.prefs.fulfilment,
   scheduledFor: iso(g.prefs.scheduledFor),
   note: g.prefs.note,
-  lines: g.lines.map(lineView),
+  lines: g.lines.map((l) => lineView(l, view, url)),
   subtotalOre: g.subtotalOre,
   deliveryFeeOre: g.deliveryFeeOre,
   totalOre: g.totalOre,

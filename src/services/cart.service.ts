@@ -185,6 +185,8 @@ export interface CartView {
   cart: Cart | null;
   quote: CartQuote;
   logos: Map<string, Media>;
+  /** Dish photos by menu item id (for the cart's line thumbnails). */
+  itemImages: Map<string, Media>;
 }
 
 export function createCartService({ db, addresses }: { db: Db; addresses: AddressService }) {
@@ -276,12 +278,22 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
 
   async function view(tx: DbOrTx, cart: Cart | null, now: Date): Promise<CartView> {
     const quote = await quoteFor(tx, cart, now);
-    const logos = await attachedMedia(
-      tx,
-      'restaurant_logo',
-      quote.groups.map((g) => g.restaurantId),
-    );
-    return { cart, quote, logos };
+    const itemIds = [
+      ...new Set(
+        quote.groups.flatMap((g) =>
+          g.lines.map((l) => l.line.itemId).filter((id): id is string => !!id),
+        ),
+      ),
+    ];
+    const [logos, itemImages] = await Promise.all([
+      attachedMedia(
+        tx,
+        'restaurant_logo',
+        quote.groups.map((g) => g.restaurantId),
+      ),
+      attachedMedia(tx, 'menu_item', itemIds),
+    ]);
+    return { cart, quote, logos, itemImages };
   }
 
   /** Runs a cart change in a transaction; returns the new state (and a new guest token). */

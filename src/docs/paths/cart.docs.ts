@@ -55,6 +55,9 @@ const LineSchema = z.object({
   comboId: z.uuid().nullable().openapi({ description: 'F28: set on combo lines' }),
   nameDa: z.string().nullable(),
   nameEn: z.string().nullable(),
+  image: ImageSchema.openapi({
+    description: 'The dish photo; null for combos and dishes without one',
+  }),
   variant: z.object({ id: z.uuid(), ...name }).nullable(),
   options: z.array(z.object({ id: z.uuid(), ...name, priceDeltaOre: z.number().int() })),
   optionIds: z.array(z.uuid()),
