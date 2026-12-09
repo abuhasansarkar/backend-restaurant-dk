@@ -5,6 +5,7 @@ import { validate } from '../middlewares/validate.js';
 import {
   markReadBody,
   notificationListQuery,
+  notificationPreferencesBody,
   pushSubscriptionBody,
   pushSubscriptionParams,
 } from '../validators/notification.validators.js';
@@ -20,5 +21,13 @@ export function meNotificationRoutes(c: NotificationController): Router {
   );
   router.get('/notifications', requireAuth, validate({ query: notificationListQuery }), c.list);
   router.post('/notifications/read', requireAuth, validate({ body: markReadBody }), c.markRead);
+  // M20: the user's own alert switches.
+  router.get('/notification-preferences', requireAuth, c.preferences);
+  router.put(
+    '/notification-preferences',
+    requireAuth,
+    validate({ body: notificationPreferencesBody }),
+    c.setPreferences,
+  );
   return router;
 }

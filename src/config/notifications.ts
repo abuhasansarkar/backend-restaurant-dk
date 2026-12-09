@@ -30,3 +30,21 @@ export const FAILURE_ALERT_RATE = 0.05;
 export const FAILURE_ALERT_MIN = 20;
 
 export const NOTIFICATION_EVENTS = { created: 'notification.created' } as const;
+
+/**
+ * M20: a user's own alert switches. Only staff alerts can be switched off; customer order
+ * messages are transactional. Unset keys mean the default (on).
+ */
+export interface NotificationPreferences {
+  /** SMS when an order is not accepted in time (owners/managers). */
+  escalationSms: boolean;
+  /** Browser push for new orders (staff). */
+  newOrderPush: boolean;
+}
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  escalationSms: true,
+  newOrderPush: true,
+};
+export const preferencesOf = (
+  stored: Partial<NotificationPreferences> | null | undefined,
+): NotificationPreferences => ({ ...DEFAULT_NOTIFICATION_PREFERENCES, ...(stored ?? {}) });

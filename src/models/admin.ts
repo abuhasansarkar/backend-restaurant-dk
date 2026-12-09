@@ -11,10 +11,10 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { createdAt, idColumn, updatedAt } from './columns.js';
+import { citext, createdAt, idColumn, updatedAt } from './columns.js';
 import { merchants, restaurants } from './merchants.js';
 import { checkouts, restaurantOrders } from './orders.js';
-import { users } from './users.js';
+import { ADMIN_ROLES, LOCALES, users } from './users.js';
 
 /** Admin back-office (F21). */
 
@@ -29,6 +29,9 @@ export const COMPLAINT_CATEGORIES = [
   'other',
 ] as const;
 export const COMPLAINT_STATUSES = ['open', 'in_progress', 'resolved'] as const;
+/** support: opened by support from a call or email · customer: reported from the order page (C11). */
+export const COMPLAINT_SOURCES = ['support', 'customer'] as const;
+export type ComplaintSource = (typeof COMPLAINT_SOURCES)[number];
 export type ComplaintCategory = (typeof COMPLAINT_CATEGORIES)[number];
 export type ComplaintStatus = (typeof COMPLAINT_STATUSES)[number];
 
@@ -54,6 +57,7 @@ export const complaints = pgTable(
     restaurantId: uuid('restaurant_id').references(() => restaurants.id, { onDelete: 'set null' }),
     category: text('category', { enum: COMPLAINT_CATEGORIES }).notNull(),
     status: text('status', { enum: COMPLAINT_STATUSES }).notNull().default('open'),
+    source: text('source', { enum: COMPLAINT_SOURCES }).notNull().default('support'),
     subject: text('subject').notNull(),
     assignedTo: uuid('assigned_to').references(() => users.id, { onDelete: 'set null' }),
     messages: jsonb('messages').$type<ComplaintMessage[]>().notNull().default([]),
@@ -149,3 +153,41 @@ export type Complaint = typeof complaints.$inferSelect;
 export type Banner = typeof banners.$inferSelect;
 export type ServiceArea = typeof serviceAreas.$inferSelect;
 export type SupportSession = typeof supportSessions.$inferSelect;
+
+/**
+ * SA02: a super admin invites someone by email. The link (72 h, only its hash is stored) lets the
+ * invitee enrol TOTP themselves (`totp_secret_enc` is pending until they confirm a code) and set a
+ * password; the TOTP secret is never shown to the admin who invited them.
+ */
+export const adminInvites = pgTable(
+  'admin_invites',
+  {
+    id: idColumn(),
+    email: citext('email').notNull(),
+    role: text('role', { enum: ADMIN_ROLES }).notNull(),
+    firstName: text('first_name'),
+    lastName: text('last_name'),
+    locale: text('locale', { enum: LOCALES }).notNull().default('da'),
+    tokenHash: text('token_hash'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    totpSecretEnc: text('totp_secret_enc'),
+    lastSentAt: timestamp('last_sent_at', { withTimezone: true }),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    acceptedUserId: uuid('accepted_user_id').references(() => users.id, { onDelete: 'set null' }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('admin_invites_token_uq')
+      .on(t.tokenHash)
+      .where(sql`${t.tokenHash} is not null`),
+    // One pending invite per email.
+    uniqueIndex('admin_invites_pending_email_uq')
+      .on(t.email)
+      .where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null`),
+  ],
+);
+
+export type AdminInvite = typeof adminInvites.$inferSelect;

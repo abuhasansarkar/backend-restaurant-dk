@@ -172,6 +172,12 @@ path(
   { 200: { description: 'Code', ...json(PairingCodeSchema) } },
 );
 path(
+  'device.rename',
+  'Rename a kitchen screen (it stays paired and signed in)',
+  { params: sv.deviceParams, body: json(sv.createDeviceBody) },
+  { 200: { description: 'Renamed', ...json(z.object({ id: z.uuid(), name: z.string() })) } },
+);
+path(
   'device.revoke',
   'Remove a kitchen screen: its login stops at once',
   { params: sv.deviceParams },

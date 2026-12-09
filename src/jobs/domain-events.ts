@@ -45,6 +45,11 @@ import {
   type NotificationEventDeps,
 } from './handlers/notification-events.handler.js';
 import { emitKitchenEvent } from './handlers/kitchen-events.handler.js';
+import {
+  ADMIN_EVENT_TYPES,
+  handleAdminEvent,
+  type AdminEventDeps,
+} from './handlers/admin-events.handler.js';
 import { handlePosEvent } from './handlers/pos-events.handler.js';
 import { handlePaymentEvent, type PaymentEventDeps } from './handlers/payment-events.handler.js';
 import {
@@ -55,6 +60,7 @@ import {
 import type { DomainEventJob } from './queues.js';
 
 export type DomainEventDeps = AuthEmailDeps &
+  AdminEventDeps &
   MerchantEventDeps &
   RestaurantEventDeps &
   MediaEventDeps &
@@ -92,6 +98,8 @@ export async function handleDomainEvent(
     handleDeliveryEvent(event, deps);
   } else if (PRIVACY_EVENT_TYPES.has(event.eventType)) {
     await handlePrivacyEvent(event, deps);
+  } else if (ADMIN_EVENT_TYPES.has(event.eventType)) {
+    await handleAdminEvent(event, deps);
   }
   // F18: customer, staff and driver messages, next to the event's own handler.
   await handleNotificationEvent(event, deps);

@@ -37,6 +37,26 @@ export const reviewListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(REVIEW_PAGE_SIZE),
 });
 
+/** M15: the merchant's list adds star and "not answered yet" filters. */
+export const merchantReviewListQuery = reviewListQuery.extend({
+  /** Comma-separated star ratings, e.g. `1,2`. */
+  rating: z
+    .string()
+    .max(20)
+    .optional()
+    .transform((v, ctx) => {
+      if (!v) return undefined;
+      const list = [...new Set(v.split(',').map((s) => Number(s.trim())))];
+      if (!list.length || list.some((n) => !Number.isInteger(n) || n < 1 || n > 5)) {
+        ctx.addIssue({ code: 'custom', message: 'rating must be 1–5, comma-separated' });
+        return z.NEVER;
+      }
+      return list;
+    }),
+  /** true: only reviews without a reply. */
+  unanswered: z.stringbool().optional(),
+});
+
 export const adminReviewsQuery = z.object({
   status: z.enum(REVIEW_STATUSES).optional(),
   restaurantId: z.uuid().optional(),
@@ -53,4 +73,5 @@ export type UpdateReviewBody = z.infer<typeof updateReviewBody>;
 export type ReportBody = z.infer<typeof reportBody>;
 export type ReplyBody = z.infer<typeof replyBody>;
 export type ReviewListQuery = z.infer<typeof reviewListQuery>;
+export type MerchantReviewListQuery = z.infer<typeof merchantReviewListQuery>;
 export type AdminReviewsQuery = z.infer<typeof adminReviewsQuery>;

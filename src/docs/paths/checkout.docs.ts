@@ -270,7 +270,21 @@ registry.registerPath({
       'CHECKOUT_INVALID (groups[] with restaurantId and issues[]), CART_EMPTY, IDEMPOTENCY_KEY_REUSED; F27 coupon codes with `restaurantId`: COUPON_INACTIVE, COUPON_EXPIRED, COUPON_NOT_STARTED, COUPON_MIN_ORDER_NOT_MET (`minSubtotalOre`), COUPON_USAGE_LIMIT_REACHED, COUPON_CUSTOMER_LIMIT_REACHED, COUPON_NOT_ELIGIBLE, COUPON_FULFILMENT_NOT_ALLOWED. A refused coupon places nothing.',
     ),
     429: problemResponse('RATE_LIMITED'),
-    503: problemResponse('SERVICE_UNAVAILABLE (retry with the same key)'),
+    503: problemResponse(
+      'SERVICE_UNAVAILABLE (retry with the same key), MAINTENANCE (ordering paused by the platform; `Retry-After` header, see GET /status)',
+    ),
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/status',
+  tags: ['Public'],
+  summary: 'Platform status for the customer apps (maintenance mode)',
+  description:
+    'While `maintenance` is true new checkouts answer 503 MAINTENANCE; browsing, carts, tracking, merchants and admin keep working. Cached 15 s.',
+  responses: {
+    200: { description: 'Status', ...json(z.object({ maintenance: z.boolean() })) },
   },
 });
 

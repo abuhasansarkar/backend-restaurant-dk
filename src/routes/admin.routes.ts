@@ -5,6 +5,7 @@ import * as av from '../validators/admin.validators.js';
 import type { createAuditController } from '../controllers/audit.controller.js';
 import type { Dac7Controller } from '../controllers/dac7.controller.js';
 import type { OutboxController } from '../controllers/outbox.controller.js';
+import type { AdminMonitoringController } from '../controllers/admin-monitoring.controller.js';
 import type { MenuController } from '../controllers/menu.controller.js';
 import type { NotificationController } from '../controllers/notification.controller.js';
 import {
@@ -43,6 +44,7 @@ export function adminRoutes(c: {
   onlinePayments: OnlinePaymentController;
   dac7: Dac7Controller;
   outbox: OutboxController;
+  monitoring: AdminMonitoringController;
 }): Router {
   const router = Router();
   const { ops } = c;
@@ -161,10 +163,21 @@ export function adminRoutes(c: {
     ops.saveSetting,
   );
 
-  // Admin accounts (super); creating one stays a CLI step (it prints the TOTP secret).
+  // Admin accounts (super). New admins are invited by email (SA02); they enrol TOTP themselves.
   const usersPerm = authorizeAdmin('admin.user.manage');
   const byUser = validate({ params: av.adminUserParams });
+  const byInvite = validate({ params: av.adminInviteParams });
   router.get('/admin-users', usersPerm, ops.adminUsers);
+  router.get('/admin-invites', usersPerm, ops.adminInvites);
+  router.post('/admin-invites', usersPerm, validate({ body: av.inviteAdminBody }), ops.inviteAdmin);
+  router.post('/admin-invites/:id/resend', usersPerm, byInvite, ops.resendAdminInvite);
+  router.post(
+    '/admin-invites/:id/revoke',
+    usersPerm,
+    byInvite,
+    validate({ body: av.adminReasonBody }),
+    ops.revokeAdminInvite,
+  );
   router.patch(
     '/admin-users/:userId',
     usersPerm,
@@ -346,6 +359,33 @@ export function adminRoutes(c: {
     authorizeAdmin('admin.export.dac7'),
     validate({ query: av.dac7ExportQuery }),
     c.dac7.export,
+  );
+
+  // Platform-wide lists: terminals (AD12), online payments (SA08), statements (SA09).
+  router.get(
+    '/pos-devices',
+    authorizeAdmin('admin.merchant.read'),
+    validate({ query: av.adminPosDevicesQuery }),
+    c.monitoring.posDevices,
+  );
+  const paymentRead = authorizeAdmin('admin.payment.read');
+  router.get(
+    '/payments/sessions',
+    paymentRead,
+    validate({ query: av.adminPaymentSessionsQuery }),
+    c.monitoring.paymentSessions,
+  );
+  router.get(
+    '/payments/accounts',
+    paymentRead,
+    validate({ query: av.adminPaymentAccountsQuery }),
+    c.monitoring.paymentAccounts,
+  );
+  router.get(
+    '/statements',
+    authorizeAdmin('admin.statement.read'),
+    validate({ query: av.adminStatementsQuery }),
+    c.monitoring.statements,
   );
 
   // Outbox (F30 A): dead and waiting events; a replay needs a reason (audited).

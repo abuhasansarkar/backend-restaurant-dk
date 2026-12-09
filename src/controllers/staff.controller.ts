@@ -101,6 +101,17 @@ export function createStaffController({
     res.json({ ...out, expiresAt: out.expiresAt.toISOString() });
   };
 
+  const renameDevice: RequestHandler = async (req, res) => {
+    res.json(
+      await staff.renameDevice(
+        restaurantTenant(req),
+        param(req, 'deviceId'),
+        (req.valid.body as CreateDeviceBody).name,
+        ctx(req),
+      ),
+    );
+  };
+
   const revokeDevice: RequestHandler = async (req, res) => {
     await staff.revokeDevice(restaurantTenant(req), param(req, 'deviceId'), ctx(req));
     res.status(204).end();
@@ -131,6 +142,7 @@ export function createStaffController({
     reactivate,
     createDevice,
     newPairingCode,
+    renameDevice,
     revokeDevice,
     acceptInvite,
     pairDevice,

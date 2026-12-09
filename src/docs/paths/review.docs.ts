@@ -265,8 +265,8 @@ registry.registerPath({
   ...route('review.list'),
   summary: 'Reviews of the restaurant',
   description:
-    'Public, reported and hidden reviews (not those waiting for the automatic check), newest first, with the count and average. The restaurant can only reply: no route changes, hides or deletes a review.',
-  request: { params: z.object({ restaurantId: z.uuid() }), query: rv.reviewListQuery },
+    'Public, reported and hidden reviews (not those waiting for the automatic check), newest first, with the count and average (always of the whole restaurant, not the filtered list). Filters: `rating=1,2` (stars), `unanswered=true|false`. The restaurant can only reply: no route changes, hides or deletes a review.',
+  request: { params: z.object({ restaurantId: z.uuid() }), query: rv.merchantReviewListQuery },
   responses: {
     200: {
       description: 'Reviews',

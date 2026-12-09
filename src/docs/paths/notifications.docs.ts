@@ -255,3 +255,43 @@ admin('post', `${tplPath}/test`, {
     ...adminErrors,
   },
 });
+
+// ---------- My alert switches (M20) ----------
+
+const PreferencesSchema = registry.register(
+  'NotificationPreferences',
+  z.object({
+    escalationSms: z.boolean().openapi({
+      description:
+        'SMS when an order is not accepted in time (owners/managers). If every recipient of a restaurant turned it off, they all get it anyway.',
+    }),
+    newOrderPush: z.boolean().openapi({ description: 'Browser push for new orders (staff)' }),
+  }),
+);
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/me/notification-preferences',
+  tags: ['Notifications'],
+  summary: 'My alert switches',
+  description:
+    'Staff alerts only: customer order messages are transactional and cannot be switched off. The language follows the profile `locale`.',
+  responses: {
+    200: { description: 'Switches (defaults filled in)', ...json(PreferencesSchema) },
+    401: problemResponse('UNAUTHORIZED'),
+  },
+});
+
+registry.registerPath({
+  method: 'put',
+  path: '/api/v1/me/notification-preferences',
+  tags: ['Notifications'],
+  summary: 'Change my alert switches',
+  description: 'Send only the switches to change.',
+  request: { body: json(nv.notificationPreferencesBody) },
+  responses: {
+    200: { description: 'All switches after the change', ...json(PreferencesSchema) },
+    400: problemResponse('VALIDATION_FAILED'),
+    401: problemResponse('UNAUTHORIZED'),
+  },
+});

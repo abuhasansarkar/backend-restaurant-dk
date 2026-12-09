@@ -1,5 +1,15 @@
 import { sql } from 'drizzle-orm';
-import { bigint, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  bigint,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import type { NotificationPreferences } from '../config/notifications.js';
 import { citext, createdAt, idColumn, updatedAt } from './columns.js';
 
 export const USER_STATUSES = ['active', 'blocked', 'deleted'] as const;
@@ -28,6 +38,11 @@ export const users = pgTable(
     firstName: text('first_name'),
     lastName: text('last_name'),
     locale: text('locale', { enum: LOCALES }).notNull().default('da'),
+    /** M20: the user's own alert switches (missing keys = default, see preferencesOf). */
+    notificationPrefs: jsonb('notification_prefs')
+      .$type<Partial<NotificationPreferences>>()
+      .notNull()
+      .default({}),
     status: text('status', { enum: USER_STATUSES }).notNull().default('active'),
     kind: text('kind', { enum: USER_KINDS }).notNull().default('person'),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true }),

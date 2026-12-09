@@ -1,7 +1,11 @@
 import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import type { Db } from '../../config/db.js';
 import { DELIVERY_EVENTS } from '../../config/delivery.js';
-import type { NotificationChannel } from '../../config/notifications.js';
+import {
+  preferencesOf,
+  type NotificationChannel,
+  type NotificationPreferences,
+} from '../../config/notifications.js';
 import { ACK_ESCALATION_MINUTES } from '../../config/orders.js';
 import { PAYMENT_EVENTS } from '../../config/payments.js';
 import { refunds } from '../../models/delivery.js';
@@ -165,6 +169,23 @@ interface Person {
   email: string | null;
   phone: string | null;
   pushKey: string | null;
+  /** M20: staff alert switches (staff audiences only). */
+  prefs?: NotificationPreferences;
+}
+
+/**
+ * M20: drops people who switched this staff alert off. The escalation SMS must reach someone:
+ * if everyone switched it off, everyone gets it anyway.
+ */
+export function applyPreferences(route: Route, people: Person[]): Person[] {
+  if (route.audience === 'escalation') {
+    const wanted = people.filter((p) => p.prefs?.escalationSms !== false);
+    return wanted.length ? wanted : people;
+  }
+  if (route.templateKey === 'staff.order_placed') {
+    return people.filter((p) => p.prefs?.newOrderPush !== false);
+  }
+  return people;
 }
 
 async function customerOf(db: Db, checkout: Checkout): Promise<Person> {
@@ -213,6 +234,7 @@ async function staffOf(db: Db, restaurantId: string, roles: StaffRole[]): Promis
       firstName: users.firstName,
       phone: users.phoneE164,
       phoneVerifiedAt: users.phoneVerifiedAt,
+      prefs: users.notificationPrefs,
     })
     .from(merchantMemberships)
     .innerJoin(users, eq(users.id, merchantMemberships.userId))
@@ -240,6 +262,7 @@ async function staffOf(db: Db, restaurantId: string, roles: StaffRole[]): Promis
     email: null,
     phone: u.phoneVerifiedAt ? u.phone : null,
     pushKey: pushKeyForUser(u.id),
+    prefs: preferencesOf(u.prefs),
   }));
 }
 
@@ -609,6 +632,7 @@ export async function planNotifications(
         route.audience === 'staff' ? ['manager', 'cashier', 'kitchen'] : ['manager'],
       );
     }
+    people = applyPreferences(route, people);
     const url = route.audience === 'customer' ? ctx.url : staffUrl(event, route.audience);
 
     for (const person of people) {

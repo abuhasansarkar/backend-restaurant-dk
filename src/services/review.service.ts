@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import {
   FAVORITES_MAX,
@@ -415,12 +415,23 @@ export function createReviewService({ db }: { db: Db }) {
     /** The restaurant's reviews (public and hidden ones; never those waiting for the check). */
     async merchantList(
       restaurantId: string,
-      query: { cursor?: string | undefined; limit?: number | undefined },
+      query: {
+        cursor?: string | undefined;
+        limit?: number | undefined;
+        rating?: number[] | undefined;
+        unanswered?: boolean | undefined;
+      },
     ) {
       const result = await page(
         and(
           eq(reviews.restaurantId, restaurantId),
           inArray(reviews.status, [...VISIBLE, 'hidden']),
+          query.rating?.length ? inArray(reviews.rating, query.rating) : undefined,
+          query.unanswered === undefined
+            ? undefined
+            : query.unanswered
+              ? isNull(reviews.reply)
+              : isNotNull(reviews.reply),
         )!,
         query.cursor,
         query.limit ?? REVIEW_PAGE_SIZE,

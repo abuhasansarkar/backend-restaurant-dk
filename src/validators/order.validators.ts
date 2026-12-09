@@ -5,6 +5,8 @@ import {
   REJECT_REASONS,
   RESTAURANT_CANCEL_REASONS,
 } from '../config/orders.js';
+import { FULFILMENTS } from '../models/cart.js';
+import { PAYMENT_METHODS, type PaymentMethod } from '../models/orders.js';
 import { STAFF_STATUS_TARGETS } from '../services/order-state.js';
 
 const version = z.number().int().min(1);
@@ -26,6 +28,31 @@ export const merchantOrdersQuery = z
     status: z.enum(['active', 'scheduled', 'completed']).default('active'),
     from: z.coerce.date().optional(),
     to: z.coerce.date().optional(),
+    /** Order number, customer name or phone (any Danish spelling). */
+    q: z.string().trim().min(2).max(80).optional(),
+    fulfilment: z.enum(FULFILMENTS).optional(),
+    /** Comma-separated payment methods, e.g. `pay_on_delivery,pay_at_pickup`. */
+    payment: z
+      .string()
+      .max(200)
+      .optional()
+      .transform((v, ctx) => {
+        if (!v) return undefined;
+        const list = [
+          ...new Set(
+            v
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+          ),
+        ];
+        const bad = list.find((m) => !(PAYMENT_METHODS as readonly string[]).includes(m));
+        if (bad || !list.length) {
+          ctx.addIssue({ code: 'custom', message: `unknown payment method ${bad ?? ''}`.trim() });
+          return z.NEVER;
+        }
+        return list as PaymentMethod[];
+      }),
     /** Opaque cursor from `nextCursor` (completed only). */
     cursor: z
       .string()

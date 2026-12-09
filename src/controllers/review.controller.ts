@@ -8,6 +8,7 @@ import type {
   CreateReviewBody,
   ReplyBody,
   ReportBody,
+  MerchantReviewListQuery,
   ReviewListQuery,
   UpdateReviewBody,
 } from '../validators/review.validators.js';
@@ -84,7 +85,7 @@ export function createReviewController({
     merchantList: h(async (req, res) => {
       const result = await reviews.merchantList(
         restaurantOf(req),
-        req.valid.query as ReviewListQuery,
+        req.valid.query as MerchantReviewListQuery,
       );
       send(res, {
         rating: result.rating,

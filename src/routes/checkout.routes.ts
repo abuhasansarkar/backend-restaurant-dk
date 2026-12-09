@@ -16,11 +16,14 @@ export function checkoutRoutes(
   controller: CheckoutController,
   orders: OrderController,
   placeLimit: RequestHandler,
+  /** SA03: refuses new checkouts during maintenance. */
+  orderingOpen: RequestHandler,
 ): Router {
   const router = Router();
   router.post('/checkouts/quote', validate({ body: checkoutQuoteBody }), controller.quote);
   router.post(
     '/checkouts',
+    orderingOpen,
     placeLimit,
     controller.requireKey,
     validate({ body: placeCheckoutBody }),

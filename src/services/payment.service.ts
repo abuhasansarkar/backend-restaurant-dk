@@ -358,6 +358,7 @@ export function createPaymentService({
             restaurantId: ctx.restaurantId,
             amountOre: body.amountOre,
             reason: body.reason,
+            method: body.method ?? null,
             recordedBy: ctx.userId,
             createdAt: now,
           })

@@ -37,6 +37,13 @@ import { createZoneService } from '../services/zone.service.js';
 import { createCartService } from '../services/cart.service.js';
 import { cartRoutes } from './cart.routes.js';
 import { checkoutRoutes } from './checkout.routes.js';
+import { complaintRoutes } from './complaint.routes.js';
+import { createAdminMonitoringController } from '../controllers/admin-monitoring.controller.js';
+import { createAdminMonitoringService } from '../services/admin-monitoring.service.js';
+import { orderingOpen } from '../middlewares/maintenance.js';
+import { MAINTENANCE_SETTING } from '../config/settings.js';
+import { loadSettings } from '../services/settings.service.js';
+import { createCustomerComplaintController } from '../controllers/customer-complaint.controller.js';
 import { createCheckoutController } from '../controllers/checkout.controller.js';
 import { createCheckoutService } from '../services/checkout.service.js';
 import { createIdempotencyService } from '../services/idempotency.service.js';
@@ -99,7 +106,7 @@ import { createDac7Service } from '../services/dac7.service.js';
 import { createStepUpService } from '../services/step-up.service.js';
 import { createAdminOpsController } from '../controllers/admin-ops.controller.js';
 import { adminIpAllowlist } from '../middlewares/adminAccess.js';
-import { ADMIN_RATE_LIMIT } from '../config/admin.js';
+import { ADMIN_INVITE_RATE_LIMIT, ADMIN_RATE_LIMIT } from '../config/admin.js';
 import { createAdminCatalogService } from '../services/admin-catalog.service.js';
 import { createAdminOpsService } from '../services/admin-ops.service.js';
 import { createAdminUsersService } from '../services/admin-users.service.js';
@@ -208,7 +215,11 @@ export function apiRoutes(deps: AppDeps): Router {
     complaints: createComplaintService({ db: deps.db }),
     catalog: createAdminCatalogService({ db: deps.db }),
     settings: createSettingsAdminService({ db: deps.db }),
-    adminUsers: createAdminUsersService({ db: deps.db }),
+    adminUsers: createAdminUsersService({
+      db: deps.db,
+      encryptionKey: config.auth.encryptionKey,
+      breachChecker: deps.breachChecker,
+    }),
     support: createSupportSessionService({ db: deps.db }),
   });
   const adminMerchantsController = createAdminMerchantsController({
@@ -371,7 +382,25 @@ export function apiRoutes(deps: AppDeps): Router {
   router.use(addressRoutes(addressController, deps.redis));
   router.use('/cart', cartRoutes(cartController));
   router.use('/delivery', deliveryRoutes(access, deliveryController));
-  router.use(checkoutRoutes(checkoutController, orderController, checkoutLimit));
+  router.use(
+    checkoutRoutes(checkoutController, orderController, checkoutLimit, orderingOpen(deps.db)),
+  );
+  // SA03: what the customer apps need to know before ordering (cached like the settings, 15 s).
+  router.get('/status', async (_req, res, next) => {
+    try {
+      const s = await loadSettings(deps.db);
+      res.set('Cache-Control', 'public, max-age=15');
+      res.json({ maintenance: s[MAINTENANCE_SETTING] === 1 });
+    } catch (err) {
+      next(err);
+    }
+  });
+  router.use(
+    complaintRoutes(
+      createCustomerComplaintController({ complaints: createComplaintService({ db: deps.db }) }),
+      deps.redis,
+    ),
+  );
   router.use(
     '/merchant',
     merchantRoutes(access, {
@@ -574,6 +603,10 @@ export function apiRoutes(deps: AppDeps): Router {
       'staff.reactivate': [validate({ params: sv.membershipParams }), staffController.reactivate],
       'device.create': [validate({ body: sv.createDeviceBody }), staffController.createDevice],
       'device.pairingCode': [validate({ params: sv.deviceParams }), staffController.newPairingCode],
+      'device.rename': [
+        validate({ params: sv.deviceParams, body: sv.createDeviceBody }),
+        staffController.renameDevice,
+      ],
       'device.revoke': [validate({ params: sv.deviceParams }), staffController.revokeDevice],
       'delivery.drivers': [
         validate({ params: dlv.restaurantDriversParams, query: dlv.driversQuery }),
@@ -667,7 +700,10 @@ export function apiRoutes(deps: AppDeps): Router {
       ],
       'paymentAccount.get': [onlinePaymentController.account],
       'paymentAccount.onboardingLink': [onlinePaymentController.onboardingLink],
-      'review.list': [validate({ query: revV.reviewListQuery }), reviewController.merchantList],
+      'review.list': [
+        validate({ query: revV.merchantReviewListQuery }),
+        reviewController.merchantList,
+      ],
       'review.reply': [
         validate({ params: revV.merchantReviewParams, body: revV.replyBody }),
         reviewController.reply,
@@ -723,6 +759,26 @@ export function apiRoutes(deps: AppDeps): Router {
     validate({ query: adminV.serviceAreaCheckQuery }),
     adminOpsController.serviceAreaCheck,
   );
+  // SA02: the invitee sets up TOTP and a password with the emailed link (public, token-checked).
+  const adminInviteLimit = rateLimit(deps.redis, {
+    keyPrefix: 'auth:admin-invite:ip',
+    ...ADMIN_INVITE_RATE_LIMIT,
+    failOpen: false,
+  });
+  router.post(
+    '/auth/admin-invite/enrol',
+    adminIpAllowlist(config.adminIpAllowlist),
+    adminInviteLimit,
+    validate({ body: adminV.adminInviteTokenBody }),
+    adminOpsController.enrolAdminInvite,
+  );
+  router.post(
+    '/auth/admin-invite/accept',
+    adminIpAllowlist(config.adminIpAllowlist),
+    adminInviteLimit,
+    validate({ body: adminV.acceptAdminInviteBody }),
+    adminOpsController.acceptAdminInvite,
+  );
   router.use(
     '/admin',
     adminIpAllowlist(config.adminIpAllowlist),
@@ -745,6 +801,9 @@ export function apiRoutes(deps: AppDeps): Router {
         stepUp: createStepUpService({ db: deps.db, encryptionKey: config.auth.encryptionKey }),
       }),
       outbox: createOutboxController({ outbox: createOutboxAdminService({ db: deps.db }) }),
+      monitoring: createAdminMonitoringController({
+        monitoring: createAdminMonitoringService({ db: deps.db }),
+      }),
     }),
   );
 

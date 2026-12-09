@@ -13,6 +13,13 @@ export const pushSubscriptionBody = z.object({
 
 export const pushSubscriptionParams = z.object({ id: z.uuid() });
 
+/** M20: send only the switches to change. */
+export const notificationPreferencesBody = z
+  .object({ escalationSms: z.boolean().optional(), newOrderPush: z.boolean().optional() })
+  .strict()
+  .refine((b) => Object.values(b).some((v) => v !== undefined), 'Nothing to change');
+export type NotificationPreferencesBody = z.infer<typeof notificationPreferencesBody>;
+
 export const notificationListQuery = z.object({
   cursor: z.string().max(200).optional(),
 });

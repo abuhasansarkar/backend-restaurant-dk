@@ -24,14 +24,19 @@ export const connectBody = z
   })
   .strict();
 
-export const terminalTxQuery = z.object({
-  matched: z.stringbool().optional(),
-  cursor: z
-    .string()
-    .max(200)
-    .refine((c) => decodeTxCursor(c) !== null, 'invalid cursor')
-    .optional(),
-});
+export const terminalTxQuery = z
+  .object({
+    matched: z.stringbool().optional(),
+    /** When the payment happened at the terminal: `from` inclusive, `to` exclusive. */
+    from: z.coerce.date().optional(),
+    to: z.coerce.date().optional(),
+    cursor: z
+      .string()
+      .max(200)
+      .refine((c) => decodeTxCursor(c) !== null, 'invalid cursor')
+      .optional(),
+  })
+  .refine((q) => !q.from || !q.to || q.from <= q.to, { message: 'from must be before to' });
 
 export const matchBody = z
   .object({ paymentId: z.uuid().optional(), orderId: z.uuid().optional() })

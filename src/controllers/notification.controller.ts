@@ -11,6 +11,7 @@ import type {
 import { Errors } from '../utils/errors.js';
 import type {
   MarkReadBody,
+  NotificationPreferencesBody,
   PreviewTemplateBody,
   PushSubscriptionBody,
   SaveTemplateBody,
@@ -77,6 +78,21 @@ export function createNotificationController({
     markRead: (async (req, res) => {
       const body = req.valid.body as MarkReadBody;
       res.json(await notifications.markRead(req.auth!.userId, body));
+    }) satisfies RequestHandler,
+
+    preferences: (async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      res.json(await notifications.preferences(req.auth!.userId));
+    }) satisfies RequestHandler,
+
+    setPreferences: (async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      res.json(
+        await notifications.setPreferences(
+          req.auth!.userId,
+          req.valid.body as NotificationPreferencesBody,
+        ),
+      );
     }) satisfies RequestHandler,
 
     // ---------- admin ----------

@@ -674,6 +674,13 @@ export const MERCHANT_ROUTES = [
     permission: 'staff.write',
   },
   {
+    id: 'device.rename',
+    method: 'patch',
+    path: '/restaurants/:restaurantId/devices/:deviceId',
+    scope: 'restaurant',
+    permission: 'staff.write',
+  },
+  {
     id: 'device.revoke',
     method: 'delete',
     path: '/restaurants/:restaurantId/devices/:deviceId',

@@ -1,3 +1,4 @@
+import { REFUND_METHODS } from '../../config/payments.js';
 import { z } from 'zod';
 import * as ov from '../../validators/order.validators.js';
 import * as pv from '../../validators/payment.validators.js';
@@ -60,6 +61,9 @@ export const RefundSchema = registry.register(
     handled: z.enum(['offline', 'provider']).openapi({
       description:
         '`offline`: paid back by the restaurant itself; `provider`: through the payment provider (online orders, F25)',
+    }),
+    method: z.enum(REFUND_METHODS).nullable().openapi({
+      description: 'How an offline refund was paid back (P07); null when not stated or provider',
     }),
     recordedBy: z.uuid().nullable(),
     createdAt: z.iso.datetime(),

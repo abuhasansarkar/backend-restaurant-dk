@@ -670,12 +670,19 @@ export function createTerminalService({
       }
     },
 
-    /** GET …/terminal-transactions?matched&cursor: newest first; open ones with suggestions. */
+    /** GET …/terminal-transactions?matched&from&to&cursor: newest first; open ones with suggestions. */
     async list(
       restaurantId: string,
-      query: { matched?: boolean | undefined; cursor?: string | undefined },
+      query: {
+        matched?: boolean | undefined;
+        from?: Date | undefined;
+        to?: Date | undefined;
+        cursor?: string | undefined;
+      },
     ) {
       const where: SQL[] = [eq(terminalTransactions.restaurantId, restaurantId)];
+      if (query.from) where.push(gte(terminalTransactions.occurredAt, query.from));
+      if (query.to) where.push(lt(terminalTransactions.occurredAt, query.to));
       if (query.matched !== undefined) {
         const exists = sql`exists (select 1 from ${paymentMatches} where ${paymentMatches.terminalTransactionId} = ${terminalTransactions.id})`;
         where.push(query.matched ? exists : sql`not ${exists}`);

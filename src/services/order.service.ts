@@ -1,7 +1,20 @@
 import { COUPON_RELEASE_STATUSES } from '../config/coupons.js';
 import { releaseCouponUse } from './coupon.service.js';
 import { getSetting, loadSettings } from './settings.service.js';
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import {
   ACTIVE_ORDERS_LIMIT,
@@ -32,6 +45,7 @@ import { deliveryZones } from '../models/zones.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors } from '../utils/errors.js';
 import { distanceMeters } from '../utils/geo.js';
+import { likePattern, phoneOf } from '../utils/search.js';
 import type {
   AcceptOrderBody,
   AdminCancelBody,
@@ -331,6 +345,28 @@ export function createOrderService({ db }: { db: Db }) {
     return { ...parts!, history, transactions, refunds: refundRows };
   }
 
+  /** P03: search (number, name, phone), fulfilment and payment method filters. */
+  function orderFilters(query: MerchantOrdersQuery): (SQL | undefined)[] {
+    const out: (SQL | undefined)[] = [];
+    if (query.q) {
+      const phone = phoneOf(query.q);
+      out.push(
+        or(
+          sql`${restaurantOrders.orderNumber} ilike ${likePattern(query.q)}`,
+          sql`${restaurantOrders.contact}->>'name' ilike ${likePattern(query.q)}`,
+          phone ? sql`${restaurantOrders.contact}->>'phone' = ${phone}` : undefined,
+        ),
+      );
+    }
+    if (query.fulfilment) out.push(eq(restaurantOrders.fulfilment, query.fulfilment));
+    if (query.payment?.length) {
+      out.push(
+        sql`exists (select 1 from ${payments} where ${payments.restaurantOrderId} = ${restaurantOrders.id} and ${inArray(payments.method, query.payment)})`,
+      );
+    }
+    return out;
+  }
+
   return {
     /** active · scheduled (complete lists) · completed (paged, newest first). */
     async list(restaurantId: string, query: MerchantOrdersQuery) {
@@ -338,6 +374,7 @@ export function createOrderService({ db }: { db: Db }) {
       const range = and(
         query.from ? gte(restaurantOrders.createdAt, query.from) : undefined,
         query.to ? lte(restaurantOrders.createdAt, query.to) : undefined,
+        ...orderFilters(query),
       );
       if (query.status === 'completed') {
         const after = query.cursor

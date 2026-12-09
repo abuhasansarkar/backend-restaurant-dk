@@ -4,6 +4,9 @@
 export const COLLECTION_KINDS = ['cash', 'terminal'] as const;
 /** Stored on the payment: one method, or `mixed` for a split (part cash, part card). */
 export const PAYMENT_COLLECTION_METHODS = ['cash', 'terminal', 'prepaid', 'mixed'] as const;
+/** P07: how an offline refund was paid back (null: not stated, or through the provider). */
+export const REFUND_METHODS = ['cash', 'terminal', 'mobilepay', 'bank_transfer', 'other'] as const;
+export type RefundMethod = (typeof REFUND_METHODS)[number];
 /** A split payment has at most this many parts. */
 export const MAX_COLLECTION_PARTS = 4;
 export const MAX_AMOUNT_ORE = 10_000_000;

@@ -8,7 +8,7 @@ import {
   type AdminCatalogService,
 } from '../services/admin-catalog.service.js';
 import type { AdminOpsService } from '../services/admin-ops.service.js';
-import type { AdminUsersService } from '../services/admin-users.service.js';
+import { adminInviteView, type AdminUsersService } from '../services/admin-users.service.js';
 import { auditContextFromRequest } from '../services/audit.service.js';
 import type { ComplaintService } from '../services/complaint.service.js';
 import type { SettingsAdminService } from '../services/settings.service.js';
@@ -248,6 +248,34 @@ export function createAdminOpsController(deps: {
         ctx(req),
       );
       send(res, { items: await adminUsers.list() });
+    }),
+    adminInvites: h(async (_req, res) =>
+      send(res, { items: (await adminUsers.listInvites()).map(adminInviteView) }),
+    ),
+    inviteAdmin: h(async (req, res) =>
+      send(
+        res,
+        adminInviteView(await adminUsers.invite(body<Q<typeof av.inviteAdminBody>>(req), ctx(req))),
+        201,
+      ),
+    ),
+    resendAdminInvite: h(async (req, res) =>
+      send(res, adminInviteView(await adminUsers.resendInvite(id(req), ctx(req)))),
+    ),
+    revokeAdminInvite: h(async (req, res) => {
+      await adminUsers.revokeInvite(id(req), body<Q<typeof av.adminReasonBody>>(req), ctx(req));
+      res.status(204).end();
+    }),
+    /** Public with the link token (SA02). */
+    enrolAdminInvite: h(async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      res.json(await adminUsers.enrolInvite(body<Q<typeof av.adminInviteTokenBody>>(req).token));
+    }),
+    acceptAdminInvite: h(async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      res
+        .status(201)
+        .json(await adminUsers.acceptInvite(body<Q<typeof av.acceptAdminInviteBody>>(req)));
     }),
     revokeAdmin: h(async (req, res) => {
       await adminUsers.revoke(

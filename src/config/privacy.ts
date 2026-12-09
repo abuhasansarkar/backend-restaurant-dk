@@ -275,6 +275,16 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
     },
   },
   staff_devices: { personal: {}, notPersonal: ['name'] },
+  // SA02: an admin invitation; the account itself lives in users/admin_users.
+  admin_invites: {
+    personal: {
+      email: { onAccountDeletion: 'wipe', retention: 'until accepted or revoked' },
+      first_name: { onAccountDeletion: 'wipe', retention: 'until accepted or revoked' },
+      last_name: { onAccountDeletion: 'wipe', retention: 'until accepted or revoked' },
+      token_hash: { onAccountDeletion: 'wipe', retention: 'until accepted or revoked' },
+      totp_secret_enc: { onAccountDeletion: 'wipe', retention: 'until accepted or revoked' },
+    },
+  },
   terms_acceptances: {
     personal: {
       ip: {

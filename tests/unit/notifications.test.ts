@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NotificationChannel } from '../../src/config/notifications.js';
 import {
+  applyPreferences,
   NOTIFICATION_EVENT_TYPES,
   routeEvent,
 } from '../../src/jobs/handlers/notification-events.handler.js';
@@ -109,6 +110,35 @@ describe('routing matrix (F18 §3)', () => {
         if (route.smsIfNoPush) expect(def.channels.sms).toBeDefined();
       }
     }
+  });
+});
+
+describe('alert switches (M20)', () => {
+  const person = (id: string, prefs?: { escalationSms: boolean; newOrderPush: boolean }) => ({
+    userId: id,
+    locale: 'da' as const,
+    name: id,
+    email: null,
+    phone: '+4512345678',
+    pushKey: id,
+    ...(prefs ? { prefs } : {}),
+  });
+  const [escalation] = routeEvent('order.escalated', {});
+  const [placed] = routeEvent('order.placed', {});
+
+  it('drops people who switched an alert off', () => {
+    const people = [
+      person('a', { escalationSms: false, newOrderPush: false }),
+      person('b', { escalationSms: true, newOrderPush: true }),
+      person('c'),
+    ];
+    expect(applyPreferences(escalation!, people).map((p) => p.userId)).toEqual(['b', 'c']);
+    expect(applyPreferences(placed!, people).map((p) => p.userId)).toEqual(['b', 'c']);
+  });
+
+  it('the escalation SMS always reaches someone', () => {
+    const people = [person('a', { escalationSms: false, newOrderPush: true })];
+    expect(applyPreferences(escalation!, people).map((p) => p.userId)).toEqual(['a']);
   });
 });
 

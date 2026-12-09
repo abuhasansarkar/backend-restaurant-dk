@@ -3,6 +3,7 @@ import { TERMINAL_REF_MAX } from '../config/delivery.js';
 import {
   COLLECTION_KINDS,
   MAX_AMOUNT_ORE,
+  REFUND_METHODS,
   REFUND_REASON_MAX,
   REFUND_REASON_MIN,
   SUMMARY_MAX_DAYS,
@@ -27,6 +28,8 @@ export const markPaidBody = z.union([
 export const refundBody = z.object({
   amountOre: z.number().int().min(1).max(MAX_AMOUNT_ORE),
   reason: z.string().trim().min(REFUND_REASON_MIN).max(REFUND_REASON_MAX),
+  /** P07: how the money went back (offline refunds; ignored for online orders). */
+  method: z.enum(REFUND_METHODS).optional(),
 });
 
 export const shiftParams = z.object({ restaurantId: z.uuid(), shiftId: z.uuid() });

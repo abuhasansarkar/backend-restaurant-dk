@@ -578,6 +578,31 @@ export function createStaffService({
       return { pairingCode: code, expiresAt };
     },
 
+    /** M14: a new display name; the tablet stays paired and signed in. */
+    async renameDevice(
+      tenant: RestaurantTenantContext,
+      deviceId: string,
+      name: string,
+      ctx: AuditContext,
+    ) {
+      return db.transaction(async (tx) => {
+        const device = await loadDevice(tx, tenant, deviceId);
+        if (device.name === name) return { id: device.id, name };
+        await tx.update(staffDevices).set({ name }).where(eq(staffDevices.id, device.id));
+        await tx.update(users).set({ firstName: name }).where(eq(users.id, device.userId));
+        await recordAudit(tx, ctx, {
+          action: 'staff.device_renamed',
+          entity: 'staff_device',
+          entityId: device.id,
+          merchantId: tenant.merchantId,
+          restaurantId: tenant.restaurantId,
+          before: { name: device.name },
+          after: { name },
+        });
+        return { id: device.id, name };
+      });
+    },
+
     /** Removes a kitchen screen: its login stops at once and its sockets are closed. */
     async revokeDevice(tenant: RestaurantTenantContext, deviceId: string, ctx: AuditContext) {
       const userId = await db.transaction(async (tx) => {

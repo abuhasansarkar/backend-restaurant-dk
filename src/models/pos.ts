@@ -56,6 +56,8 @@ export const terminalTransactions = pgTable(
   (t) => [
     uniqueIndex('terminal_transactions_provider_tx_uq').on(t.provider, t.providerTxId),
     index('terminal_transactions_restaurant_idx').on(t.restaurantId, t.occurredAt.desc()),
+    // AD12: each terminal's last transaction in the admin list.
+    index('terminal_transactions_device_idx').on(t.posDeviceId, t.occurredAt.desc()),
     check('terminal_transactions_amount', sql`${t.amountOre} between 0 and 10000000`),
   ],
 );

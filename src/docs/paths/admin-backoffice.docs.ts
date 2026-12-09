@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { SUPPORT_SESSION_MINUTES } from '../../config/admin.js';
+import { ADMIN_INVITE_TTL_HOURS, SUPPORT_SESSION_MINUTES } from '../../config/admin.js';
 import { SETTING_KEYS } from '../../config/settings.js';
-import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES } from '../../models/admin.js';
+import { COMPLAINT_CATEGORIES, COMPLAINT_SOURCES, COMPLAINT_STATUSES } from '../../models/admin.js';
 import * as av from '../../validators/admin.validators.js';
 import { problemResponse, registry } from '../registry.js';
 
@@ -51,6 +51,9 @@ const ComplaintSchema = registry.register(
     id: z.uuid(),
     category: z.enum(COMPLAINT_CATEGORIES),
     status: z.enum(COMPLAINT_STATUSES),
+    source: z.enum(COMPLAINT_SOURCES).openapi({
+      description: 'support: opened by support · customer: reported from the order page (C11)',
+    }),
     subject: z.string(),
     restaurantOrderId: z.uuid().nullable(),
     checkoutId: z.uuid().nullable(),
@@ -567,7 +570,7 @@ path(
     ...notFound,
     ...conflict('CANNOT_CHANGE_SELF, LAST_SUPER_ADMIN, ROLE_UNCHANGED'),
   },
-  `Their sessions end; the new role applies at the next sign-in. New admins are created with \`npm run admin:create\` (it prints the TOTP secret). ${reasonNote}`,
+  `Their sessions end; the new role applies at the next sign-in. New admins are invited (POST /admin-invites). ${reasonNote}`,
 );
 path(
   'post',
@@ -582,6 +585,111 @@ path(
   },
   `The account stays; its sessions end. ${reasonNote}`,
 );
+
+// ---------- admin invitations (SA02) ----------
+
+const AdminInviteSchema = registry.register(
+  'AdminInvite',
+  z.object({
+    id: z.uuid(),
+    email: z.string(),
+    role: z.enum(['super', 'support', 'sales']),
+    name: z.string().nullable(),
+    expiresAt: z.iso.datetime(),
+    lastSentAt: z.iso.datetime().nullable(),
+    createdAt: z.iso.datetime(),
+  }),
+);
+path(
+  'get',
+  '/admin-invites',
+  'admin.user.manage',
+  'Pending admin invitations',
+  {},
+  { 200: { description: 'Newest first', ...list(AdminInviteSchema) } },
+);
+path(
+  'post',
+  '/admin-invites',
+  'admin.user.manage',
+  'Invite an admin by email',
+  { ...body(av.inviteAdminBody) },
+  {
+    201: { description: 'Invited (the email is sent by the worker)', ...json(AdminInviteSchema) },
+    ...conflict('ALREADY_ADMIN, INVITE_PENDING'),
+  },
+  `The link works for ${ADMIN_INVITE_TTL_HOURS} hours. The invitee sets up an authenticator app and a password themselves (POST /auth/admin-invite/enrol, then /accept), so the TOTP secret never reaches the inviting admin. An email that already has an account (e.g. a former admin) keeps its password. ${reasonNote}`,
+);
+path(
+  'post',
+  '/admin-invites/{id}/resend',
+  'admin.user.manage',
+  'Send the invitation again (the old link stops working)',
+  { params: av.adminInviteParams },
+  {
+    200: { description: 'Invitation', ...json(AdminInviteSchema) },
+    ...conflict('INVITE_NOT_PENDING'),
+  },
+);
+path(
+  'post',
+  '/admin-invites/{id}/revoke',
+  'admin.user.manage',
+  'Withdraw an invitation',
+  { params: av.adminInviteParams, ...body(av.adminReasonBody) },
+  { 204: { description: 'Withdrawn' }, ...conflict('INVITE_NOT_PENDING') },
+  reasonNote,
+);
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/admin-invite/enrol',
+  tags: ['Auth'],
+  summary: 'Admin invitation: get a TOTP secret for the authenticator app',
+  description:
+    'Public with the emailed token. Returns a new secret each time (until accepted); render `otpauthUrl` as a QR code. `existingAccount: true` means: accept with the current password of that account. Same IP allow-list as /admin.',
+  request: { body: json(av.adminInviteTokenBody) },
+  responses: {
+    200: {
+      description: 'Secret for the invitee only',
+      ...json(
+        z.object({
+          email: z.string(),
+          role: z.enum(['super', 'support', 'sales']),
+          firstName: z.string().nullable(),
+          lastName: z.string().nullable(),
+          existingAccount: z.boolean(),
+          secret: z.string(),
+          otpauthUrl: z.string(),
+        }),
+      ),
+    },
+    400: problemResponse('TOKEN_INVALID'),
+    403: problemResponse('ADMIN_IP_NOT_ALLOWED'),
+    429: problemResponse('RATE_LIMITED'),
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/admin-invite/accept',
+  tags: ['Auth'],
+  summary: 'Admin invitation: confirm a code, set the password, become an admin',
+  description:
+    'The 6-digit code from the authenticator app proves the enrolment. New accounts get `password` (same rules as registration); existing accounts must send their current password. Then sign in at /auth/login as usual (TOTP required).',
+  request: { body: json(av.acceptAdminInviteBody) },
+  responses: {
+    201: {
+      description: 'Admin created',
+      ...json(z.object({ email: z.string(), role: z.enum(['super', 'support', 'sales']) })),
+    },
+    400: problemResponse('TOKEN_INVALID, TOTP_INVALID, WEAK_PASSWORD, VALIDATION_FAILED'),
+    401: problemResponse('INVALID_CREDENTIALS (existing account, wrong password)'),
+    403: problemResponse('ACCOUNT_BLOCKED, ADMIN_IP_NOT_ALLOWED'),
+    409: problemResponse('TOTP_NOT_ENROLLED, ALREADY_ADMIN'),
+    429: problemResponse('RATE_LIMITED'),
+  },
+});
 
 path(
   'get',
@@ -743,4 +851,145 @@ path(
     ...conflict('OUTBOX_NOT_DEAD'),
   },
   `Fix the cause first (the event's \`lastError\`). Consumers are idempotent by outbox id, so a replay is safe. ${reasonNote}`,
+);
+
+// ---------- platform-wide lists (AD12, SA08, SA09) ----------
+
+const pagedList = (schema: z.ZodType, extra: Record<string, z.ZodType> = {}) =>
+  json(
+    z.object({
+      items: z.array(schema),
+      total: z.number().int(),
+      pageSize: z.number().int(),
+      ...extra,
+    }),
+  );
+const ref = z.object({ id: z.uuid(), name: z.string() });
+const merchantRef = z.object({ id: z.uuid(), legalName: z.string(), cvr: z.string() });
+
+const AdminPosDeviceSchema = registry.register(
+  'AdminPosDevice',
+  z.object({
+    id: z.uuid(),
+    provider: z.string(),
+    serialNo: z.string(),
+    invoiceNo: z.string(),
+    terminalId: z.string().nullable(),
+    status: z.string(),
+    matchResult: z.string(),
+    statusReason: z.string().nullable(),
+    verifiedAt: z.iso.datetime().nullable(),
+    createdAt: z.iso.datetime(),
+    merchant: merchantRef,
+    restaurant: ref.nullable(),
+    lastTransactionAt: z.iso.datetime().nullable(),
+  }),
+);
+path(
+  'get',
+  '/pos-devices',
+  'admin.merchant.read',
+  'Terminals of every merchant (AD12)',
+  { query: av.adminPosDevicesQuery },
+  { 200: { description: 'Newest first', ...pagedList(AdminPosDeviceSchema) } },
+  '`q`: serial, vendor terminal id or invoice (partial), company name or restaurant (partial), or the exact CVR. Deactivate/reactivate with POST /pos-devices/{id}/deactivate|reactivate.',
+);
+
+const AdminPaymentSessionSchema = registry.register(
+  'AdminPaymentSession',
+  z.object({
+    id: z.uuid(),
+    checkoutId: z.uuid(),
+    provider: z.string(),
+    method: z.string(),
+    status: z.string(),
+    totalOre: z.number().int(),
+    orderNumbers: z.string(),
+    restaurants: z.string(),
+    expiresAt: z.iso.datetime(),
+    confirmedAt: z.iso.datetime().nullable(),
+    createdAt: z.iso.datetime(),
+  }),
+);
+path(
+  'get',
+  '/payments/sessions',
+  'admin.payment.read',
+  'Online payment sessions (SA08)',
+  { query: av.adminPaymentSessionsQuery },
+  {
+    200: {
+      description: 'Newest first',
+      ...pagedList(AdminPaymentSessionSchema, {
+        last24h: z.record(z.string(), z.number().int()).openapi({
+          description: 'Sessions of the last 24 hours by status (provider health at a glance)',
+        }),
+      }),
+    },
+  },
+  'Ids and amounts only: card data never reaches the platform. Refund an order with POST /orders/{orderId}/refunds.',
+);
+
+const AdminPaymentAccountSchema = registry.register(
+  'AdminPaymentAccount',
+  z.object({
+    id: z.uuid(),
+    provider: z.string(),
+    accountId: z.string(),
+    status: z.string(),
+    chargesEnabled: z.boolean(),
+    payoutsEnabled: z.boolean(),
+    restaurant: ref,
+    merchant: z.object({ id: z.uuid(), legalName: z.string() }),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime(),
+  }),
+);
+path(
+  'get',
+  '/payments/accounts',
+  'admin.payment.read',
+  "Restaurants' connected payment accounts (SA08)",
+  { query: av.adminPaymentAccountsQuery },
+  { 200: { description: 'Recently changed first', ...pagedList(AdminPaymentAccountSchema) } },
+);
+
+const AdminStatementSchema = registry.register(
+  'AdminStatement',
+  z.object({
+    id: z.uuid(),
+    period: z.string(),
+    restaurant: ref,
+    merchant: merchantRef,
+    orders: z.number().int(),
+    completedOrders: z.number().int(),
+    grossOre: z.number().int(),
+    refundsOre: z.number().int(),
+    processingFeesOre: z.number().int(),
+    commissionOre: z.number().int().openapi({ description: 'Always 0 (zero commission)' }),
+    netOre: z.number().int(),
+    generatedAt: z.iso.datetime(),
+  }),
+);
+path(
+  'get',
+  '/statements',
+  'admin.statement.read',
+  'Monthly statements of every restaurant (SA09)',
+  { query: av.adminStatementsQuery },
+  {
+    200: {
+      description: 'Newest month first',
+      ...pagedList(AdminStatementSchema, {
+        totals: z.object({
+          grossOre: z.number().int(),
+          refundsOre: z.number().int(),
+          netOre: z.number().int(),
+          commissionOre: z.number().int(),
+          completedOrders: z.number().int(),
+        }),
+      }),
+    },
+  },
+  'Closed months only (generated by the hourly housekeeping, then frozen). `totals` covers the whole filtered set, not just the page.',
 );

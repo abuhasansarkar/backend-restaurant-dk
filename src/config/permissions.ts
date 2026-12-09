@@ -63,6 +63,8 @@ export const ADMIN_PERMISSIONS = [
   'admin.support.session', // "act as support" in one restaurant's merchant screens (F21)
   'admin.review.moderate', // publish or hide reviews, with a reason (F23)
   'admin.payment.refund', // refund an online-paid order through the PSP, with a reason (F25)
+  'admin.payment.read', // online payment sessions and connected accounts (SA08)
+  'admin.statement.read', // every restaurant's monthly statements (SA09)
   'admin.export.dac7', // the yearly DAC7 seller file, with bank details (F29)
   'admin.outbox.replay', // list stuck or dead outbox events and replay them, with a reason (F30)
 ] as const;
@@ -129,6 +131,8 @@ const ADMIN_GRANTS: Record<AdminPermission, readonly AdminRole[]> = {
   'admin.support.session': ['super', 'support'],
   'admin.review.moderate': ['super', 'support'],
   'admin.payment.refund': ['super', 'support'],
+  'admin.payment.read': ['super', 'support'],
+  'admin.statement.read': ['super'],
   'admin.export.dac7': ['super'],
   'admin.outbox.replay': ['super'],
 };

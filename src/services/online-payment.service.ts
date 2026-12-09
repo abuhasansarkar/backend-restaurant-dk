@@ -935,7 +935,7 @@ export function createOnlinePaymentService({
         link = await provider.createOnboardingLink({
           restaurantId,
           accountId: existing?.accountId ?? null,
-          returnUrl: `${appPublicUrl}/merchant/restaurants/${restaurantId}/payments?onboarding=return`,
+          returnUrl: `${appPublicUrl}/merchant/${restaurantId}/payments/account?onboarding=return`,
         });
       } catch (err) {
         if (err instanceof PaymentProviderError) throw OnlinePaymentErrors.provider();

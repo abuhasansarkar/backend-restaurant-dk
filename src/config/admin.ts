@@ -14,5 +14,15 @@ export const ADMIN_PAGE_SIZE = 50;
 export const ADMIN_SEARCH_LIMIT = 10;
 export const COMPLAINT_SUBJECT_MAX = 200;
 export const COMPLAINT_MESSAGE_MAX = 2000;
+/** C11: customers can report a problem with an order for this many days after placing it. */
+export const CUSTOMER_COMPLAINT_WINDOW_DAYS = 14;
+export const CUSTOMER_COMPLAINT_MESSAGE_MIN = 10;
+/** C11: reports per customer (or guest phone) per hour. */
+export const CUSTOMER_COMPLAINT_RATE_LIMIT = { points: 5, durationSeconds: 3600 } as const;
+/** SA02: admin invitation links work this long. */
+export const ADMIN_INVITE_TTL_HOURS = 72;
+export const ADMIN_INVITE_EVENTS = { invited: 'admin.invited' } as const;
+/** SA02: enrol/accept attempts per IP per 15 minutes (the token is the secret). */
+export const ADMIN_INVITE_RATE_LIMIT = { points: 20, durationSeconds: 900 } as const;
 /** Admin API requests per admin per minute (on top of the general limit). */
 export const ADMIN_RATE_LIMIT = { points: 300, durationSeconds: 60 } as const;

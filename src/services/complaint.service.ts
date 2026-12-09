@@ -1,15 +1,18 @@
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
-import { ADMIN_PAGE_SIZE } from '../config/admin.js';
+import { ADMIN_PAGE_SIZE, CUSTOMER_COMPLAINT_WINDOW_DAYS } from '../config/admin.js';
 import type { Db } from '../config/db.js';
 import {
   complaints,
   type Complaint,
   type ComplaintCategory,
   type ComplaintMessage,
+  type ComplaintSource,
   type ComplaintStatus,
 } from '../models/admin.js';
 import { restaurants } from '../models/merchants.js';
-import { checkouts, restaurantOrders } from '../models/orders.js';
+import { checkouts, HIDDEN_ORDER_STATUSES, restaurantOrders } from '../models/orders.js';
+import type { DbOrTx } from '../repositories/users.repository.js';
+import type { CheckoutActor } from './checkout.service.js';
 import { adminUsers, customers } from '../models/users.js';
 import { AppError, Errors } from '../utils/errors.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
@@ -36,6 +39,25 @@ export const ComplaintErrors = {
     ),
   resolutionRequired: () =>
     new AppError('RESOLUTION_REQUIRED', 400, 'Say how the complaint was resolved'),
+  windowClosed: (days: number) =>
+    new AppError(
+      'COMPLAINT_WINDOW_CLOSED',
+      409,
+      `Problems can be reported up to ${days} days after the order; contact support instead`,
+      { days },
+    ),
+  alreadyOpen: () =>
+    new AppError(
+      'COMPLAINT_ALREADY_OPEN',
+      409,
+      'You already reported a problem with this order; support will get back to you',
+    ),
+  notReportable: () =>
+    new AppError(
+      'ORDER_NOT_REPORTABLE',
+      409,
+      'This order cannot be reported (it was never placed)',
+    ),
   noLink: () =>
     new AppError(
       'COMPLAINT_LINK_REQUIRED',
@@ -43,6 +65,21 @@ export const ComplaintErrors = {
       'Link the complaint to an order, checkout, customer or restaurant',
     ),
 };
+
+/** C11: what a customer may see of their own report (no internal notes, no assignee). */
+export const customerComplaintView = (c: Complaint) => ({
+  id: c.id,
+  orderId: c.restaurantOrderId,
+  category: c.category,
+  status: c.status,
+  createdAt: c.createdAt.toISOString(),
+  resolvedAt: c.resolvedAt?.toISOString() ?? null,
+});
+
+export interface CustomerComplaintBody {
+  category: ComplaintCategory;
+  message: string;
+}
 
 export interface CreateComplaint {
   category: ComplaintCategory;
@@ -127,11 +164,104 @@ export function createComplaintService({ db }: { db: Db }) {
     return row;
   }
 
+  /** The order if it belongs to the caller (customer account, or guest by checkout phone). */
+  async function customerOrder(tx: DbOrTx, actor: CheckoutActor, orderId: string) {
+    const [row] = await tx
+      .select({ order: restaurantOrders, checkout: checkouts })
+      .from(restaurantOrders)
+      .innerJoin(checkouts, eq(checkouts.id, restaurantOrders.checkoutId))
+      .where(eq(restaurantOrders.id, orderId))
+      .limit(1);
+    const mine =
+      row &&
+      (actor.kind === 'customer'
+        ? row.checkout.customerId === actor.userId
+        : row.checkout.customerId === null && row.checkout.contactPhone === actor.phone);
+    if (!mine) throw Errors.notFound('Order');
+    return row;
+  }
+
   return {
     get,
 
+    /** C11: the caller's reports about one of their orders, newest first. */
+    async customerList(actor: CheckoutActor | null, orderId: string) {
+      if (!actor) throw Errors.unauthorized();
+      const { order } = await customerOrder(db, actor, orderId);
+      return db
+        .select()
+        .from(complaints)
+        .where(and(eq(complaints.restaurantOrderId, order.id), eq(complaints.source, 'customer')))
+        .orderBy(desc(complaints.createdAt));
+    },
+
+    /**
+     * C11: a customer or guest reports a problem with their order. It lands in the support queue
+     * (AD08) linked to the order, checkout, customer and restaurant. One open report per order.
+     */
+    async customerReport(
+      actor: CheckoutActor | null,
+      orderId: string,
+      body: CustomerComplaintBody,
+      ctx: AuditContext,
+      now = new Date(),
+    ) {
+      if (!actor) throw Errors.unauthorized();
+      return db.transaction(async (tx) => {
+        const { order, checkout } = await customerOrder(tx, actor, orderId);
+        if ((HIDDEN_ORDER_STATUSES as readonly string[]).includes(order.status)) {
+          throw ComplaintErrors.notReportable();
+        }
+        const ageMs = now.getTime() - order.createdAt.getTime();
+        if (ageMs > CUSTOMER_COMPLAINT_WINDOW_DAYS * 86_400_000) {
+          throw ComplaintErrors.windowClosed(CUSTOMER_COMPLAINT_WINDOW_DAYS);
+        }
+        // Serialise reports per order, then refuse a second open one.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`complaint:${order.id}`}))`);
+        const [open] = await tx
+          .select({ id: complaints.id })
+          .from(complaints)
+          .where(
+            and(
+              eq(complaints.restaurantOrderId, order.id),
+              eq(complaints.source, 'customer'),
+              sql`${complaints.status} <> 'resolved'`,
+            ),
+          )
+          .limit(1);
+        if (open) throw ComplaintErrors.alreadyOpen();
+        const userId = actor.kind === 'customer' ? actor.userId : null;
+        const [row] = await tx
+          .insert(complaints)
+          .values({
+            restaurantOrderId: order.id,
+            checkoutId: checkout.id,
+            customerUserId: checkout.customerId,
+            restaurantId: order.restaurantId,
+            category: body.category,
+            source: 'customer',
+            subject: `Customer report · #${order.orderNumber}`,
+            messages: [
+              { at: now.toISOString(), authorUserId: userId, kind: 'customer', text: body.message },
+            ],
+            createdBy: userId,
+            createdAt: now,
+          })
+          .returning();
+        await recordAudit(tx, ctx, {
+          action: 'customer.complaint_opened',
+          entity: 'complaint',
+          entityId: row!.id,
+          restaurantId: order.restaurantId,
+          after: { category: row!.category, orderId: order.id },
+        });
+        return row!;
+      });
+    },
+
     async list(query: {
       status?: ComplaintStatus | undefined;
+      source?: ComplaintSource | undefined;
       assignedTo?: string | undefined;
       restaurantId?: string | undefined;
       customerUserId?: string | undefined;
@@ -139,6 +269,7 @@ export function createComplaintService({ db }: { db: Db }) {
     }) {
       const where: SQL[] = [];
       if (query.status) where.push(eq(complaints.status, query.status));
+      if (query.source) where.push(eq(complaints.source, query.source));
       if (query.assignedTo) where.push(eq(complaints.assignedTo, query.assignedTo));
       if (query.restaurantId) where.push(eq(complaints.restaurantId, query.restaurantId));
       if (query.customerUserId) where.push(eq(complaints.customerUserId, query.customerUserId));

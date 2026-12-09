@@ -131,6 +131,8 @@ export interface AuditQuery {
   entityId?: string;
   action?: string;
   actorUserId?: string;
+  /** Merchant views: an actor filter never matches platform staff (their ids stay hidden). */
+  staffActorsOnly?: boolean;
   merchantId?: string;
   restaurantId?: string;
   cursor?: { createdAt: Date; id: string };
@@ -149,6 +151,7 @@ export async function queryAuditLogs(db: Db, q: AuditQuery) {
   if (q.entityId) conditions.push(eq(auditLogs.entityId, q.entityId));
   if (q.action) conditions.push(eq(auditLogs.action, q.action));
   if (q.actorUserId) conditions.push(eq(auditLogs.actorUserId, q.actorUserId));
+  if (q.staffActorsOnly) conditions.push(sql`${auditLogs.actorRole} not like 'admin:%'`);
   if (q.merchantId) conditions.push(eq(auditLogs.merchantId, q.merchantId));
   if (q.restaurantId) conditions.push(eq(auditLogs.restaurantId, q.restaurantId));
   if (q.cursor) {

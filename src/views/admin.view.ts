@@ -73,6 +73,7 @@ export const complaintView = (c: Complaint) => ({
   id: c.id,
   category: c.category,
   status: c.status,
+  source: c.source,
   subject: c.subject,
   restaurantOrderId: c.restaurantOrderId,
   checkoutId: c.checkoutId,

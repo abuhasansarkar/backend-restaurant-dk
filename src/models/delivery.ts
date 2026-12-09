@@ -11,6 +11,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { ASSIGNMENT_STATUSES, FAIL_REASONS } from '../config/delivery.js';
+import { REFUND_METHODS } from '../config/payments.js';
 import { createdAt, idColumn, updatedAt } from './columns.js';
 import { restaurants } from './merchants.js';
 import { payments, restaurantOrders } from './orders.js';
@@ -182,6 +183,8 @@ export const refunds = pgTable(
       .notNull()
       .default('offline'),
     providerRefundId: text('provider_refund_id'),
+    /** P07: how the restaurant paid back an offline refund (null: not stated / provider). */
+    method: text('method', { enum: REFUND_METHODS }),
     recordedBy: uuid('recorded_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },

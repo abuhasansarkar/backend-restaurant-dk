@@ -1,3 +1,4 @@
+import { likePattern, phoneOf } from '../utils/search.js';
 import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { ADMIN_PAGE_SIZE, ADMIN_SEARCH_LIMIT } from '../config/admin.js';
 import type { Db } from '../config/db.js';
@@ -46,20 +47,7 @@ export const AdminErrors = {
   notBlocked: () => new AppError('NOT_BLOCKED', 409, 'The account is not blocked'),
 };
 
-/** `%q%` for ILIKE, with the wildcards in q taken literally. */
-export function likePattern(q: string) {
-  return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-}
-
-/** A Danish phone in any common spelling → E.164; null if q is not a phone number. */
-export function phoneOf(q: string): string | null {
-  const s = q.replace(/[\s\-().]/g, '');
-  if (/^\d{8}$/.test(s)) return `+45${s}`;
-  if (/^0045\d{8}$/.test(s)) return `+${s.slice(2)}`;
-  if (/^45\d{8}$/.test(s)) return `+${s}`;
-  if (/^\+\d{8,15}$/.test(s)) return s;
-  return null;
-}
+export { likePattern, phoneOf } from '../utils/search.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOST = sql.raw(LOST_STATUSES.map((s) => `'${s}'`).join(', '));

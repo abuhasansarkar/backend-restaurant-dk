@@ -14,6 +14,9 @@ import {
 import { ONLINE_ENABLED_SETTING } from './online-payments.js';
 import { ACK_ESCALATION_MINUTES, AUTO_EXPIRE_MINUTES } from './orders.js';
 
+/** SA03: 1 = maintenance (new checkouts refused with 503 MAINTENANCE; everything else works). */
+export const MAINTENANCE_SETTING = 'platform.maintenance';
+
 /*
  * Platform settings super admins change without a deploy (F21 §3), stored in `app_settings`.
  * Each key is a whole number with bounds; a missing or out-of-range value falls back to the code
@@ -77,6 +80,14 @@ export const SETTINGS = {
     max: 60,
     unit: 'km/h',
     description: 'Average travel speed for delivery ETAs (F11, F14)',
+  },
+  [MAINTENANCE_SETTING]: {
+    default: 0,
+    min: 0,
+    max: 1,
+    unit: 'on/off',
+    description:
+      'Maintenance mode: new orders are paused (checkout answers 503) and customers see a banner; tracking, merchants and admin keep working (SA03)',
   },
   [ONLINE_ENABLED_SETTING]: {
     default: 0,

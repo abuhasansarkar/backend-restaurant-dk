@@ -9,7 +9,9 @@ import {
   NOTIFICATION_EVENTS,
   PUSH_SUBSCRIPTIONS_PER_OWNER,
   PUSH_TTL_SECONDS,
+  preferencesOf,
   type NotificationChannel,
+  type NotificationPreferences,
 } from '../config/notifications.js';
 import type { Mailer } from '../integrations/email/mailer.js';
 import type { PushProvider } from '../integrations/push/push-provider.js';
@@ -21,7 +23,7 @@ import {
   type Notification,
   type NotificationTemplateOverride,
 } from '../models/notifications.js';
-import type { Locale } from '../models/users.js';
+import { users, type Locale } from '../models/users.js';
 import type { RealtimeEmitter } from '../realtime/emitter.js';
 import { ROOMS } from '../realtime/socket.js';
 import { sha256 } from '../utils/crypto.js';
@@ -405,6 +407,37 @@ export function createNotificationService({ db }: { db: Db }) {
         )
         .returning({ id: notifications.id });
       return { updated: rows.length, unread: await unreadCount(userId) };
+    },
+
+    /** M20: the signed-in user's alert switches (defaults filled in). */
+    async preferences(userId: string): Promise<NotificationPreferences> {
+      const [row] = await db
+        .select({ prefs: users.notificationPrefs })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      if (!row) throw Errors.notFound('User');
+      return preferencesOf(row.prefs);
+    },
+
+    /** M20: changes only the keys sent; returns the full set. */
+    async setPreferences(
+      userId: string,
+      input: Partial<NotificationPreferences>,
+    ): Promise<NotificationPreferences> {
+      const changes = Object.fromEntries(
+        Object.entries(input).filter(([, v]) => v !== undefined),
+      ) as Partial<NotificationPreferences>;
+      const [row] = await db
+        .update(users)
+        .set({
+          notificationPrefs: sql`${users.notificationPrefs} || ${JSON.stringify(changes)}::jsonb`,
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, userId))
+        .returning({ prefs: users.notificationPrefs });
+      if (!row) throw Errors.notFound('User');
+      return preferencesOf(row.prefs);
     },
   };
 }

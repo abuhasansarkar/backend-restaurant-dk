@@ -2,10 +2,15 @@ import { z } from 'zod';
 import { ADMIN_REASON, COMPLAINT_MESSAGE_MAX, COMPLAINT_SUBJECT_MAX } from '../config/admin.js';
 import { DAC7_FIRST_YEAR, DAC7_OVERRIDE_REASON_MIN } from '../config/dac7.js';
 import { SETTING_KEYS } from '../config/settings.js';
-import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES } from '../models/admin.js';
+import { COMPLAINT_CATEGORIES, COMPLAINT_SOURCES, COMPLAINT_STATUSES } from '../models/admin.js';
 import { OUTBOX_STATUSES } from '../models/platform.js';
 import { MERCHANT_STATUSES, RESTAURANT_STATUSES } from '../models/merchants.js';
-import { ADMIN_ROLES } from '../models/users.js';
+import { ADMIN_ROLES, LOCALES } from '../models/users.js';
+import { POS_DEVICE_STATUSES } from '../models/onboarding.js';
+import { PAYMENT_SESSION_STATUSES } from '../models/online-payments.js';
+import { ONLINE_PAYMENT_METHODS } from '../models/orders.js';
+import { PAYMENT_ACCOUNT_STATUSES } from '../integrations/payments/payment-provider.js';
+import { PASSWORD_MAX_LENGTH } from '../utils/password-policy.js';
 
 /** Admin write actions need a reason (F21 §6). */
 export const adminReason = z.string().trim().min(ADMIN_REASON.min).max(ADMIN_REASON.max);
@@ -40,6 +45,7 @@ export const blockBody = z
 
 export const complaintListQuery = z.object({
   status: z.enum(COMPLAINT_STATUSES).optional(),
+  source: z.enum(COMPLAINT_SOURCES).optional(),
   /** An admin's user id, or `me`. */
   assignedTo: z.union([z.literal('me'), z.uuid()]).optional(),
   restaurantId: z.uuid().optional(),
@@ -161,6 +167,31 @@ export const saveSettingBody = z
 export const adminUserParams = z.object({ userId: z.uuid() });
 export const setRoleBody = z.object({ role: z.enum(ADMIN_ROLES), reason: adminReason }).strict();
 
+// ---------- admin invitations (SA02) ----------
+
+const personName = z.string().trim().min(1).max(100);
+export const inviteAdminBody = z
+  .object({
+    email: z.email().max(254),
+    role: z.enum(ADMIN_ROLES),
+    firstName: personName.optional(),
+    lastName: personName.optional(),
+    locale: z.enum(LOCALES).optional(),
+    reason: adminReason,
+  })
+  .strict();
+export const adminInviteParams = z.object({ id: z.uuid() });
+export const adminInviteTokenBody = z.object({ token: z.string().min(10).max(200) }).strict();
+export const acceptAdminInviteBody = z
+  .object({
+    token: z.string().min(10).max(200),
+    code: z.string().regex(/^\d{6}$/),
+    password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+    firstName: personName.optional(),
+    lastName: personName.optional(),
+  })
+  .strict();
+
 export const startSupportSessionBody = z
   .object({ restaurantId: z.uuid(), reason: adminReason })
   .strict();
@@ -200,3 +231,30 @@ export const outboxListQuery = z
 export type OutboxListQuery = z.infer<typeof outboxListQuery>;
 
 export const outboxParams = z.object({ id: z.coerce.number().int().positive() });
+
+// ---------- platform-wide lists (AD12, SA08, SA09) ----------
+
+export const adminPosDevicesQuery = z.object({
+  q: z.string().trim().min(2).max(100).optional(),
+  status: z.enum(POS_DEVICE_STATUSES).optional(),
+  provider: z.string().trim().min(1).max(50).optional(),
+  page: pageNo,
+});
+export const adminPaymentSessionsQuery = z.object({
+  status: z.enum(PAYMENT_SESSION_STATUSES).optional(),
+  method: z.enum(ONLINE_PAYMENT_METHODS).optional(),
+  page: pageNo,
+});
+export const adminPaymentAccountsQuery = z.object({
+  status: z.enum(PAYMENT_ACCOUNT_STATUSES).optional(),
+  page: pageNo,
+});
+export const adminStatementsQuery = z.object({
+  /** YYYY-MM */
+  period: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .optional(),
+  merchantId: z.uuid().optional(),
+  page: pageNo,
+});

@@ -59,6 +59,7 @@ export const refundView = (r: Refund) => ({
   amountOre: r.amountOre,
   reason: r.reason,
   handled: r.handled,
+  method: r.method,
   recordedBy: r.recordedBy,
   createdAt: r.createdAt.toISOString(),
 });

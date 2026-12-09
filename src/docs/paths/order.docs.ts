@@ -1,3 +1,4 @@
+import { REFUND_METHODS } from '../../config/payments.js';
 import { z } from 'zod';
 import * as ov from '../../validators/order.validators.js';
 import { problemResponse, registry } from '../registry.js';
@@ -114,7 +115,8 @@ const DetailSchema = MerchantOrderSchema.extend({
       id: z.uuid(),
       amountOre: z.number().int(),
       reason: z.string(),
-      handled: z.enum(['offline']),
+      handled: z.enum(['offline', 'provider']),
+      method: z.enum(REFUND_METHODS).nullable(),
       recordedBy: z.uuid().nullable(),
       createdAt: z.iso.datetime(),
     }),
@@ -159,7 +161,7 @@ path(
     },
   },
   {},
-  'active: unfinished and released, oldest first (complete list). scheduled: waiting for their alarm time (scheduled_for − prep − 10 min). completed: finished, newest first, 50 per page. Real-time: join `restaurant:{id}` on the /rt socket namespace and refetch this list on every (re)connect.',
+  'active: unfinished and released, oldest first (complete list). scheduled: waiting for their alarm time (scheduled_for − prep − 10 min). completed: finished, newest first, 50 per page. Filters (any status, combined with AND): `from`/`to` (placement time), `q` (order number or customer name, partial and case-insensitive, or the exact phone in any Danish spelling), `fulfilment` and `payment` (comma-separated methods). Real-time: join `restaurant:{id}` on the /rt socket namespace and refetch this list on every (re)connect.',
 );
 path(
   'order.get',

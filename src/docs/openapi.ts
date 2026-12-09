@@ -24,6 +24,7 @@ import './paths/report.docs.js';
 import './paths/admin-backoffice.docs.js';
 import './paths/privacy.docs.js';
 import './paths/review.docs.js';
+import './paths/complaint.docs.js';
 import './paths/terminal.docs.js';
 import './paths/online-payments.docs.js';
 import './paths/admin.docs.js';
