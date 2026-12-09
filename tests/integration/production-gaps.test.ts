@@ -73,9 +73,11 @@ const merchantCall = (
   role: keyof Shop['staff'] = 'manager',
   body?: object,
 ) => {
-  const r = request(app)
-    [method](`/api/v1/merchant/restaurants/${s.id}${path}`)
-    .set('Authorization', s.staff[role].bearer);
+  const agent = request(app);
+  const r = agent[method](`/api/v1/merchant/restaurants/${s.id}${path}`).set(
+    'Authorization',
+    s.staff[role].bearer,
+  );
   return body ? r.send(body) : r;
 };
 

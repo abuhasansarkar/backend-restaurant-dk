@@ -28,6 +28,7 @@ import { adminUsers, users } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors, getPgErrorCode } from '../utils/errors.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
+import { attachedMedia } from './media.service.js';
 import { enqueueEvent } from './outbox.service.js';
 
 /*
@@ -566,11 +567,18 @@ export function createReviewService({ db }: { db: Db }) {
         .innerJoin(restaurants, eq(restaurants.id, favorites.restaurantId))
         .where(eq(favorites.userId, userId))
         .orderBy(desc(favorites.createdAt));
-      const ratings = await ratingsFor(
-        db,
-        rows.map((r) => r.restaurant.id),
-      );
-      return rows.map((r) => ({ ...r, rating: ratings.get(r.restaurant.id) ?? null }));
+      const ids = rows.map((r) => r.restaurant.id);
+      const [ratings, logos, covers] = await Promise.all([
+        ratingsFor(db, ids),
+        attachedMedia(db, 'restaurant_logo', ids),
+        attachedMedia(db, 'restaurant_cover', ids),
+      ]);
+      return rows.map((r) => ({
+        ...r,
+        rating: ratings.get(r.restaurant.id) ?? null,
+        logo: logos.get(r.restaurant.id) ?? null,
+        cover: covers.get(r.restaurant.id) ?? null,
+      }));
     },
 
     /** Idempotent. Only restaurants customers can see. */

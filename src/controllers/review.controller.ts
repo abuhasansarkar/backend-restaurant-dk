@@ -138,7 +138,9 @@ export function createReviewController({
 
     // ---------- favourites ----------
     favorites: h(async (req, res) =>
-      send(res, { items: (await reviews.favorites(user(req))).map(favoriteView) }),
+      send(res, {
+        items: (await reviews.favorites(user(req))).map((f) => favoriteView(f, publicUrl)),
+      }),
     ),
     addFavorite: h(async (req, res) => {
       const created = await reviews.addFavorite(
@@ -147,7 +149,7 @@ export function createReviewController({
       );
       send(
         res,
-        { items: (await reviews.favorites(user(req))).map(favoriteView) },
+        { items: (await reviews.favorites(user(req))).map((f) => favoriteView(f, publicUrl)) },
         created ? 201 : 200,
       );
     }),

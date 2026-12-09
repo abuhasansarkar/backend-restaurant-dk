@@ -272,8 +272,8 @@ path(
   'get',
   '/checkouts',
   'admin.order.read',
-  'Checkouts (search by order number, phone, email or id)',
-  { query: av.pagedSearchQuery },
+  'Checkouts (search by order number, phone, email or id; filter by state and Copenhagen date range)',
+  { query: av.checkoutsQuery },
   { 200: { description: 'Newest first', ...list(loose('AdminCheckoutListItem', 'Checkout')) } },
 );
 path(

@@ -56,9 +56,21 @@ const envSchema = z.object({
   // --- Messaging ---
   SMTP_URL: z.string().default('smtp://localhost:1025'),
   EMAIL_FROM: z.string().default('Restaurant DK <no-reply@localhost>'),
-  /** Only "console" exists until an SMS provider is chosen; it is refused in production. */
-  SMS_PROVIDER: z.enum(['console']).default('console'),
+  /** "console" only logs (refused in production); "gatewayapi" or "twilio" send for real. */
+  SMS_PROVIDER: z.enum(['console', 'gatewayapi', 'twilio']).default('console'),
+  /** Optional second provider, used when the first fails (F18 §9). */
+  SMS_FALLBACK_PROVIDER: z.preprocess(
+    emptyToUndefined,
+    z.enum(['gatewayapi', 'twilio']).optional(),
+  ),
   SMS_SENDER: z.string().max(11).default('Restaurant'),
+  /** GatewayAPI: API token (Settings → API keys); EU endpoint by default. */
+  GATEWAYAPI_TOKEN: z.preprocess(emptyToUndefined, z.string().optional()),
+  GATEWAYAPI_BASE_URL: z.url().default('https://gatewayapi.eu'),
+  /** Twilio: account SID + auth token; TWILIO_FROM = number, alphanumeric sender or Messaging Service SID (MG…). */
+  TWILIO_ACCOUNT_SID: z.preprocess(emptyToUndefined, z.string().optional()),
+  TWILIO_AUTH_TOKEN: z.preprocess(emptyToUndefined, z.string().optional()),
+  TWILIO_FROM: z.preprocess(emptyToUndefined, z.string().optional()),
   /** Legal footer of every email (company name, CVR, address); lines separated by "|". */
   EMAIL_LEGAL_FOOTER: z.string().default('Restaurant DK|CVR 00000000|Danmark'),
   /** F21: comma-separated IPs or IPv4 CIDRs allowed to call /api/v1/admin; empty = any. */
@@ -77,8 +89,12 @@ const envSchema = z.object({
   VAPID_SUBJECT: z.string().default('mailto:support@localhost.test'),
 
   // --- Merchant onboarding (F05) ---
-  /** "manual" = admins verify companies by hand; "fake" is for development/tests only. */
-  CVR_PROVIDER: z.enum(['manual', 'fake']).default('manual'),
+  /** "manual" = admins verify companies by hand; "cvrapi" = cvrapi.dk lookups; "fake" is for development/tests only. */
+  CVR_PROVIDER: z.enum(['manual', 'cvrapi', 'fake']).default('manual'),
+  /** cvrapi.dk requires a descriptive User-Agent: "<product> - <contact e-mail>". */
+  CVRAPI_USER_AGENT: z.preprocess(emptyToUndefined, z.string().min(8).optional()),
+  /** Paid cvrapi.dk token; unset = the free daily quota. */
+  CVRAPI_TOKEN: z.preprocess(emptyToUndefined, z.string().optional()),
   /** Receives "new merchant application" notifications. */
   SALES_INBOX_EMAIL: z.email().default('sales@localhost.test'),
 
@@ -153,6 +169,40 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       code: 'custom',
       path: ['ADDRESS_API_URL'],
       message: 'required when ADDRESS_PROVIDER is dawa-compatible',
+    });
+  }
+  // Every SMS provider in use (primary or fallback) needs its credentials.
+  for (const sms of new Set([env.SMS_PROVIDER, env.SMS_FALLBACK_PROVIDER])) {
+    if (sms === 'gatewayapi' && !env.GATEWAYAPI_TOKEN) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GATEWAYAPI_TOKEN'],
+        message: 'required for the gatewayapi SMS provider',
+      });
+    }
+    if (sms === 'twilio') {
+      for (const key of ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM'] as const) {
+        if (!env[key])
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'required for the twilio SMS provider',
+          });
+      }
+    }
+  }
+  if (env.SMS_FALLBACK_PROVIDER && env.SMS_FALLBACK_PROVIDER === env.SMS_PROVIDER) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['SMS_FALLBACK_PROVIDER'],
+      message: 'must differ from SMS_PROVIDER',
+    });
+  }
+  if (env.CVR_PROVIDER === 'cvrapi' && !env.CVRAPI_USER_AGENT) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['CVRAPI_USER_AGENT'],
+      message: 'required for the cvrapi CVR provider ("<product> - <contact e-mail>")',
     });
   }
   if (env.NODE_ENV !== 'production') return;

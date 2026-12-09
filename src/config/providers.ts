@@ -16,7 +16,16 @@ import {
   NoopBreachChecker,
   type PasswordBreachChecker,
 } from '../integrations/passwords/breach-checker.js';
-import { ConsoleSmsProvider, type SmsProvider } from '../integrations/sms/sms-provider.js';
+import {
+  GatewayApiSmsProvider,
+  TwilioSmsProvider,
+} from '../integrations/sms/http-sms-providers.js';
+import {
+  ConsoleSmsProvider,
+  FailoverSmsProvider,
+  type SmsProvider,
+} from '../integrations/sms/sms-provider.js';
+import { CvrApiProvider } from '../integrations/cvr/cvrapi-provider.js';
 import {
   S3ObjectStorage,
   UnconfiguredStorage,
@@ -38,11 +47,31 @@ import {
 import type { Env } from './env.js';
 
 /** Chooses external-service adapters from configuration. */
-export function createSmsProvider(env: Env): SmsProvider {
-  switch (env.SMS_PROVIDER) {
+function smsProvider(env: Env, kind: Env['SMS_PROVIDER']): SmsProvider {
+  switch (kind) {
     case 'console':
       return new ConsoleSmsProvider(env.SMS_SENDER);
+    case 'gatewayapi':
+      return new GatewayApiSmsProvider({
+        token: env.GATEWAYAPI_TOKEN!,
+        sender: env.SMS_SENDER,
+        baseUrl: env.GATEWAYAPI_BASE_URL,
+      });
+    case 'twilio':
+      return new TwilioSmsProvider({
+        accountSid: env.TWILIO_ACCOUNT_SID!,
+        authToken: env.TWILIO_AUTH_TOKEN!,
+        from: env.TWILIO_FROM!,
+      });
   }
+}
+
+/** The configured SMS provider, with the fallback behind it when one is set (env validation checks the keys). */
+export function createSmsProvider(env: Env): SmsProvider {
+  const primary = smsProvider(env, env.SMS_PROVIDER);
+  return env.SMS_FALLBACK_PROVIDER
+    ? new FailoverSmsProvider(primary, smsProvider(env, env.SMS_FALLBACK_PROVIDER))
+    : primary;
 }
 
 export function createBreachChecker(env: Env): PasswordBreachChecker {
@@ -54,7 +83,14 @@ export function createMailer(env: Env): Mailer {
 }
 
 export function createCvrProvider(env: Env): CvrProvider {
-  return env.CVR_PROVIDER === 'fake' ? new FakeCvrProvider() : new ManualCvrProvider();
+  switch (env.CVR_PROVIDER) {
+    case 'fake':
+      return new FakeCvrProvider();
+    case 'cvrapi':
+      return new CvrApiProvider({ userAgent: env.CVRAPI_USER_AGENT!, token: env.CVRAPI_TOKEN });
+    case 'manual':
+      return new ManualCvrProvider();
+  }
 }
 
 export function createAddressProvider(env: Env): AddressProvider {

@@ -158,6 +158,10 @@ const PublicMenuSchema = registry.register(
       description:
         'F28 (absent when there are none): combos whose every slot can be filled right now (sold-out or out-of-window parts are left out). Filters apply: a combo passes only if every possible part passes; the price range uses `fromPriceOre`.',
     }),
+    popular: z.array(z.uuid()).optional().openapi({
+      description:
+        'Absent without sales data: ids of the items included in the most orders over the last 30 days (at least 3 orders each, at most 6), most ordered first. Only items currently on the returned menu.',
+    }),
     notice: z.object({ da: z.string(), en: z.string() }).optional().openapi({
       description:
         'Only when `dietary` or `excludeAllergens` is used: the filters rely on the restaurant’s own declarations and are not a medical guarantee.',

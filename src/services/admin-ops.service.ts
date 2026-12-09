@@ -22,6 +22,7 @@ import { posDevices } from '../models/onboarding.js';
 import {
   blockedPhones,
   checkouts,
+  OPEN_ORDER_STATUSES,
   orderStatusHistory,
   payments,
   restaurantOrders,
@@ -540,8 +541,48 @@ export function createAdminOpsService({ db }: { db: Db }) {
 
     // ---------- checkouts ----------
 
-    async checkouts(query: { q?: string; page: number }) {
+    async checkouts(query: {
+      q?: string;
+      page: number;
+      state?: 'open' | 'done' | 'cancelled';
+      from?: string;
+      to?: string;
+    }) {
       const { limit, offset } = page(query.page);
+      const open = sql.join(
+        OPEN_ORDER_STATUSES.map((st) => sql`${st}`),
+        sql`, `,
+      );
+      const filters: SQL[] = [];
+      if (query.q) {
+        filters.push(
+          sql`exists (select 1 from restaurant_orders o where o.checkout_id = c.id and (${orderMatch(query.q)}))`,
+        );
+      }
+      if (query.state === 'open') {
+        filters.push(
+          sql`exists (select 1 from restaurant_orders o where o.checkout_id = c.id and o.status in (${open}))`,
+        );
+      } else if (query.state === 'done') {
+        filters.push(
+          sql`exists (select 1 from restaurant_orders o where o.checkout_id = c.id and o.status in ('delivered', 'completed'))`,
+        );
+      } else if (query.state === 'cancelled') {
+        filters.push(
+          sql`exists (select 1 from restaurant_orders o where o.checkout_id = c.id)
+              and not exists (select 1 from restaurant_orders o where o.checkout_id = c.id
+                and o.status not in ('rejected', 'cancelled_by_customer', 'cancelled_by_restaurant', 'cancelled_by_admin', 'expired', 'payment_expired'))`,
+        );
+      }
+      if (query.from)
+        filters.push(
+          sql`c.created_at >= (${query.from}::date)::timestamp at time zone 'Europe/Copenhagen'`,
+        );
+      if (query.to) {
+        filters.push(
+          sql`c.created_at < ((${query.to}::date + 1)::timestamp at time zone 'Europe/Copenhagen')`,
+        );
+      }
       const res = await db.execute<{
         id: string;
         created_at: Date;
@@ -559,13 +600,7 @@ export function createAdminOpsService({ db }: { db: Db }) {
                  where o2.checkout_id = c.id) as orders
         from checkouts c
         left join users u on u.id = c.customer_id
-        where ${
-          query.q
-            ? sql`exists (select 1 from restaurant_orders o where o.checkout_id = c.id and (${orderMatch(
-                query.q,
-              )}))`
-            : sql`true`
-        }
+        where ${filters.length ? sql.join(filters, sql` and `) : sql`true`}
         order by c.created_at desc
         limit ${limit} offset ${offset}`);
       return res.rows.map((r) => ({

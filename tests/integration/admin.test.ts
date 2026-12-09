@@ -174,6 +174,23 @@ describe('admin · dashboard, search, checkouts', () => {
     expect((await support.call('get', `/checkouts/${uuidv7()}`)).status).toBe(404);
     const list = await support.call('get', `/checkouts?q=${encodeURIComponent(number)}`);
     expect(list.body.items.map((x: { id: string }) => x.id)).toContain(o.checkoutId);
+
+    // AD06 filters: state and Copenhagen date range.
+    const ids = async (qs: string) => {
+      const res = await support.call('get', `/checkouts?q=${encodeURIComponent(number)}&${qs}`);
+      expect(res.status, qs).toBe(200);
+      return (res.body.items as { id: string }[]).map((x) => x.id);
+    };
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Copenhagen' }).format(
+      new Date(),
+    );
+    expect(await ids('state=open')).toContain(o.checkoutId);
+    expect(await ids('state=done')).not.toContain(o.checkoutId);
+    expect(await ids('state=cancelled')).not.toContain(o.checkoutId);
+    expect(await ids(`from=${today}&to=${today}`)).toContain(o.checkoutId);
+    expect(await ids('to=2020-01-01')).not.toContain(o.checkoutId);
+    expect((await support.call('get', '/checkouts?state=nope')).status).toBe(400);
+    expect((await support.call('get', '/checkouts?from=01-01-2026')).status).toBe(400);
   });
 
   it('merchant and restaurant detail', async () => {

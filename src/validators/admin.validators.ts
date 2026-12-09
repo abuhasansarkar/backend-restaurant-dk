@@ -33,6 +33,16 @@ export const restaurantListQuery = z.object({
 });
 export const pagedSearchQuery = z.object({ q: q.optional(), page: pageNo });
 
+/** AD06 filters: open = any order still in progress, done = delivered/completed, cancelled = none went through. */
+export const CHECKOUT_STATES = ['open', 'done', 'cancelled'] as const;
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const checkoutsQuery = pagedSearchQuery.extend({
+  state: z.enum(CHECKOUT_STATES).optional(),
+  /** Copenhagen calendar days, inclusive. */
+  from: isoDay.optional(),
+  to: isoDay.optional(),
+});
+
 export const blockBody = z
   .object({
     reason: adminReason,

@@ -1,8 +1,14 @@
-import { and, asc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import type { Db } from '../config/db.js';
 import { logger } from '../config/logger.js';
-import { PUBLIC_MENU_CACHE_TTL_S } from '../config/menu.js';
+import {
+  POPULAR_CACHE_TTL_S,
+  POPULAR_MAX_ITEMS,
+  POPULAR_MIN_ORDERS,
+  POPULAR_WINDOW_DAYS,
+  PUBLIC_MENU_CACHE_TTL_S,
+} from '../config/menu.js';
 import {
   allergens,
   itemVariants,
@@ -418,6 +424,37 @@ export function createPublicMenuService({
   redis: Redis;
   publicUrl: PublicUrl;
 }) {
+  /**
+   * Item ids ordered by how many orders included them over the last POPULAR_WINDOW_DAYS (orders that
+   * went through, not rejected or cancelled). Cached for an hour; a cache failure only costs a query.
+   */
+  async function popularItemIds(restaurantId: string): Promise<string[]> {
+    const key = `menu:popular:v1:${restaurantId}`;
+    try {
+      const hit = await redis.get(key);
+      if (hit) return JSON.parse(hit) as string[];
+    } catch (err) {
+      logger.warn({ err }, 'Popular items cache unavailable; reading from the database');
+    }
+    const res = await db.execute<{ item_id: string }>(sql`
+      select oi.item_id
+        from order_items oi
+        join restaurant_orders o on o.id = oi.restaurant_order_id
+       where oi.restaurant_id = ${restaurantId}
+         and oi.item_id is not null
+         and o.created_at > now() - make_interval(days => ${POPULAR_WINDOW_DAYS})
+         and o.status in ('accepted', 'preparing', 'ready', 'picked_up', 'out_for_delivery', 'delivered', 'completed')
+       group by oi.item_id
+      having count(distinct o.id) >= ${POPULAR_MIN_ORDERS}
+       order by count(distinct o.id) desc, sum(oi.qty) desc, oi.item_id
+       limit ${POPULAR_MAX_ITEMS * 2}`);
+    const ids = res.rows.map((r) => r.item_id);
+    await redis
+      .set(key, JSON.stringify(ids), 'EX', POPULAR_CACHE_TTL_S)
+      .catch((err: unknown) => logger.warn({ err }, 'Popular items cache write failed'));
+    return ids;
+  }
+
   async function cachedTree(restaurantId: string): Promise<CachedMenu> {
     let key: string | null;
     try {
@@ -472,21 +509,20 @@ export function createPublicMenuService({
       const combos = tree.combos
         .map((c) => comboAt(c, visible))
         .filter((c): c is PublicMenuCombo => c !== null);
-      if (!hasMenuFilters(filters)) {
-        return {
-          restaurantId: restaurant.id,
-          slug: restaurant.slug,
-          categories,
-          combos,
-          filtered: false,
-        };
-      }
+      const filtered = hasMenuFilters(filters);
+      const shown = filtered ? filterMenu(categories, filters) : categories;
+      const shownIds = new Set(shown.flatMap((c) => c.items.map((i) => i.id)));
+      // Only items still on the (filtered) menu right now; hidden or sold-out ones drop out.
+      const popular = (await popularItemIds(restaurant.id))
+        .filter((id) => shownIds.has(id))
+        .slice(0, POPULAR_MAX_ITEMS);
       return {
         restaurantId: restaurant.id,
         slug: restaurant.slug,
-        categories: filterMenu(categories, filters),
-        combos: filterCombos(combos, filters),
-        filtered: true,
+        categories: shown,
+        combos: filtered ? filterCombos(combos, filters) : combos,
+        popular,
+        filtered,
       };
     },
   };

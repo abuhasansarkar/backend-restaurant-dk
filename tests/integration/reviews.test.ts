@@ -460,7 +460,13 @@ describe('favourites', () => {
     const added = await me('post', '/me/favorites', { restaurantId: s.id });
     expect(added.status).toBe(201);
     expect(added.body.items).toEqual([
-      expect.objectContaining({ restaurantId: s.id, slug: s.slug, rating: null }),
+      expect.objectContaining({
+        restaurantId: s.id,
+        slug: s.slug,
+        rating: null,
+        logo: null,
+        cover: null,
+      }),
     ]);
     expect((await me('post', '/me/favorites', { restaurantId: s.id })).status).toBe(200);
     expect(

@@ -69,7 +69,7 @@ export function adminRoutes(c: {
 
   // Checkouts: search and the full timeline
   const orderRead = authorizeAdmin('admin.order.read');
-  router.get('/checkouts', orderRead, validate({ query: av.pagedSearchQuery }), ops.checkouts);
+  router.get('/checkouts', orderRead, validate({ query: av.checkoutsQuery }), ops.checkouts);
   router.get('/checkouts/:id', orderRead, byIdParam, ops.checkout);
 
   // Customers

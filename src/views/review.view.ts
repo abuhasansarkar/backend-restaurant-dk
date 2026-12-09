@@ -1,6 +1,8 @@
 import { REVIEW_EDIT_HOURS } from '../config/reviews.js';
 import type { Review, ReviewReport } from '../models/reviews.js';
 import type { Restaurant } from '../models/merchants.js';
+import type { Media } from '../models/media.js';
+import { imageOf, type PublicUrl } from './media.view.js';
 import type { ReviewWithAuthor } from '../services/review.service.js';
 
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
@@ -66,15 +68,22 @@ export const adminReviewView = (x: ReviewWithAuthor & { reports?: ReviewReport[]
   ...(x.reports ? { reports: x.reports.map(reportView) } : {}),
 });
 
-export const favoriteView = (f: {
-  restaurant: Restaurant;
-  addedAt: Date;
-  rating: { average: number; count: number } | null;
-}) => ({
+export const favoriteView = (
+  f: {
+    restaurant: Restaurant;
+    addedAt: Date;
+    rating: { average: number; count: number } | null;
+    logo?: Media | null;
+    cover?: Media | null;
+  },
+  url: PublicUrl,
+) => ({
   restaurantId: f.restaurant.id,
   slug: f.restaurant.slug,
   name: f.restaurant.name,
   status: f.restaurant.status,
   rating: f.rating,
+  logo: imageOf(f.logo, url),
+  cover: imageOf(f.cover, url),
   addedAt: iso(f.addedAt),
 });

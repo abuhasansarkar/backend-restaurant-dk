@@ -91,7 +91,7 @@ export function createAdminOpsController(deps: {
 
     // checkouts
     checkouts: h(async (req, res) =>
-      send(res, { items: await ops.checkouts(query<Q<typeof av.pagedSearchQuery>>(req)) }),
+      send(res, { items: await ops.checkouts(query<Q<typeof av.checkoutsQuery>>(req)) }),
     ),
     checkout: h(async (req, res) => {
       const c = await ops.checkout(id(req));

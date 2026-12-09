@@ -274,9 +274,12 @@ export function createMenuController({
     const notice = filters.dietary?.length || filters.excludeAllergens?.length;
     // F28: `combos` only when the restaurant has some to show, so menus without combos are exactly
     // as before. Each carries its `categoryId` (null = the "Menuer" group).
-    const body = result.combos.length
-      ? { categories: result.categories, combos: result.combos }
-      : { categories: result.categories };
+    // `popular` (item ids, most ordered first) likewise only when there is real sales data.
+    const body = {
+      categories: result.categories,
+      ...(result.combos.length ? { combos: result.combos } : {}),
+      ...(result.popular.length ? { popular: result.popular } : {}),
+    };
     res.json(notice ? { ...body, notice: ALLERGEN_FILTER_NOTICE } : body);
   };
 

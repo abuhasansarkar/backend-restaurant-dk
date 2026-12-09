@@ -10,6 +10,7 @@ import { slugParams } from '../../validators/restaurant.validators.js';
 import * as rv from '../../validators/review.validators.js';
 import { problemResponse, registry } from '../registry.js';
 import { json, route, tenantErrors } from './merchant.docs.js';
+import { ImageSchema } from './restaurant.docs.js';
 
 // ---------- Reviews & favourites (F23) ----------
 
@@ -101,6 +102,8 @@ const FavoritesSchema = registry.register(
         name: z.string(),
         status: z.string(),
         rating: RatingSchema,
+        logo: ImageSchema,
+        cover: ImageSchema,
         addedAt: z.iso.datetime(),
       }),
     ),
