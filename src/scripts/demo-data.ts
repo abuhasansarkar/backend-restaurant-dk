@@ -30,4 +30,80 @@ export const DEMO = {
   couponCode: 'VELKOMMEN10',
   /** Verified on the demo customer, so the Postman checkout works without an SMS. */
   customerPhone: '+4520202020',
+  /**
+   * `npm run db:seed:food`: restaurant owners of their own (one merchant each, verified, with a
+   * POS terminal), so the merchant portal can be tried as different businesses in other cities.
+   */
+  cityOwners: [
+    {
+      local: 'owner.aarhus',
+      firstName: 'Mads',
+      lastName: 'Kristensen',
+      legalName: 'Aarhus Madhus ApS',
+      cvr: '43700006',
+      street: 'Søndergade 2',
+      postcode: '8000',
+      city: 'Aarhus C',
+    },
+    {
+      local: 'owner.latiner',
+      firstName: 'Ida',
+      lastName: 'Poulsen',
+      legalName: 'Latinerkvarterets Café ApS',
+      cvr: '43700014',
+      street: 'Mejlgade 20',
+      postcode: '8000',
+      city: 'Aarhus C',
+    },
+    {
+      local: 'owner.odense',
+      firstName: 'Emil',
+      lastName: 'Rasmussen',
+      legalName: 'Odense Food ApS',
+      cvr: '43700022',
+      street: 'Vestergade 30',
+      postcode: '5000',
+      city: 'Odense C',
+    },
+    {
+      local: 'owner.christianshavn',
+      firstName: 'Nanna',
+      lastName: 'Thomsen',
+      legalName: 'Christianshavn Wok ApS',
+      cvr: '43700030',
+      street: 'Torvegade 45',
+      postcode: '1400',
+      city: 'København K',
+    },
+    {
+      local: 'owner.istedgade',
+      firstName: 'Omar',
+      lastName: 'Hassan',
+      legalName: 'Istedgade Burger ApS',
+      cvr: '43700049',
+      street: 'Istedgade 60',
+      postcode: '1650',
+      city: 'København V',
+    },
+  ],
+  /** Test customers in other cities (verified phone, a saved address when a provider is set). */
+  cityCustomers: [
+    {
+      local: 'kunde.aarhus',
+      firstName: 'Sofie',
+      lastName: 'Andersen',
+      phone: '+4520303031',
+      address: 'Klostergade 20, 8000',
+    },
+    {
+      local: 'kunde.odense',
+      firstName: 'Lucas',
+      lastName: 'Jørgensen',
+      phone: '+4520303032',
+      address: 'Overgade 10, 5000',
+    },
+  ],
 } as const;
+
+/** Serial number of the verified demo POS terminal of a city owner. */
+export const cityTerminalSerial = (cvr: string) => `SN-CITY-${cvr}`;

@@ -38,7 +38,7 @@ import type { CreateZoneBody } from '../validators/zone.validators.js';
 import { createMenuService } from '../services/menu.service.js';
 import { encrypt } from '../utils/crypto.js';
 import { otpauthUrl } from '../utils/totp.js';
-import { DEMO } from './demo-data.js';
+import { cityTerminalSerial, DEMO } from './demo-data.js';
 
 /**
  * Local demo data for trying the API by hand (Postman, the docs UI). Development only.
@@ -409,13 +409,22 @@ async function reset(db: Db, redis: Redis) {
         email('invitee'),
         ...STAFF.map((r) => email(r)),
         ...REVIEWERS.map((r) => email(r.local)),
+        // `npm run db:seed:food`: city owners and test customers.
+        ...DEMO.cityOwners.map((o) => email(o.local)),
+        ...DEMO.cityCustomers.map((c) => email(c.local)),
       ]),
     );
   // The demo merchant, and the one created by approving the demo application (Postman).
   const demoMerchants = await db
     .select({ id: merchants.id })
     .from(merchants)
-    .where(inArray(merchants.cvr, [DEMO.merchantCvr, DEMO.applyCvr]));
+    .where(
+      inArray(merchants.cvr, [
+        DEMO.merchantCvr,
+        DEMO.applyCvr,
+        ...DEMO.cityOwners.map((o) => o.cvr),
+      ]),
+    );
   // Kitchen screen logins (F15) are users of their own; collect them before their devices go.
   const deviceUsers = demoMerchants.length
     ? await db
@@ -467,7 +476,13 @@ async function reset(db: Db, redis: Redis) {
   }
   await db
     .delete(soldTerminals)
-    .where(inArray(soldTerminals.serialNo, ['SN-DEMO-0001', 'SN-DEMO-0002']));
+    .where(
+      inArray(soldTerminals.serialNo, [
+        'SN-DEMO-0001',
+        'SN-DEMO-0002',
+        ...DEMO.cityOwners.map((o) => cityTerminalSerial(o.cvr)),
+      ]),
+    );
   // Local auth rate limits (login, TOTP, password reset): repeated Postman runs hit them quickly.
   const keys = [...(await redis.keys('rl:auth:*')), ...(await redis.keys('rl:staff:*'))];
   if (keys.length) await redis.del(...keys);

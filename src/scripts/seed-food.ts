@@ -11,9 +11,14 @@
  *   npm run db:seed:food -- --normal-hours  # back to 10:00–23:00
  *   npm run db:seed:food -- --refresh-covers # re-process every cover photo
  *
+ * Also seven restaurants in Aarhus, Odense and Copenhagen K/V, each run by its own owner account
+ * and merchant (`demo-food-cities.ts`, `DEMO.cityOwners`), and two test customers in Aarhus and
+ * Odense with a saved address (when an address provider is configured).
+ *
  * Idempotent: menus merge by SKU, and a dish, logo or cover that already has an image is kept.
  */
 import 'dotenv/config';
+import { hash } from '@node-rs/argon2';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -22,24 +27,31 @@ import { v7 as uuidv7 } from 'uuid';
 import { createDb, createPool, type Db } from '../config/db.js';
 import { loadEnv } from '../config/env.js';
 import { originalKey, VARIANT_CACHE_CONTROL, type MediaPurpose } from '../config/media.js';
-import { createObjectStorage } from '../config/providers.js';
+import { createAddressProvider, createObjectStorage } from '../config/providers.js';
 import { createRedis } from '../config/redis.js';
+import { UnconfiguredAddressProvider } from '../integrations/address/address-provider.js';
 import type { ObjectStorage } from '../integrations/storage/object-storage.js';
 import { openingHours, restaurantCuisines } from '../models/hours.js';
 import { banners } from '../models/admin.js';
 import { media, type MediaAttachmentType } from '../models/media.js';
 import { merchants, restaurants } from '../models/merchants.js';
-import { menuItems } from '../models/menu.js';
-import { users } from '../models/users.js';
+import { menuItems, modifierGroups } from '../models/menu.js';
+import { posDevices, soldTerminals } from '../models/onboarding.js';
+import { customers, users } from '../models/users.js';
 import { deliveryZones } from '../models/zones.js';
+import { createAccessService } from '../services/access.service.js';
+import { createAddressService } from '../services/address.service.js';
 import { SYSTEM_ACTOR } from '../services/audit.service.js';
+import { createCustomerAddressService } from '../services/customer-address.service.js';
+import { createMembershipService } from '../services/membership.service.js';
 import { processMedia } from '../services/image-processing.js';
 import { attachMedia } from '../services/media.service.js';
 import { bumpMenuVersion, createMenuService } from '../services/menu.service.js';
 import { createMenuImportService } from '../services/menu-import.service.js';
 import { createZoneService } from '../services/zone.service.js';
 import type { CreateZoneBody } from '../validators/zone.validators.js';
-import { DEMO } from './demo-data.js';
+import { cityTerminalSerial, DEMO } from './demo-data.js';
+import { buildCityRestaurants, DEMO_MODIFIER_GROUPS, groupCodesOf } from './demo-food-cities.js';
 import { BANNERS, EXTRA_DISHES, EXTRA_RESTAURANTS } from './demo-food-extra.js';
 
 /** One dish: `img` is a file name in the photo folder (or null for drinks without a photo). */
@@ -1200,10 +1212,126 @@ async function storeImage(
 }
 
 /** The core catalogue plus the extra dishes and restaurants from `demo-food-extra.ts`. */
-const ALL: DemoRestaurant[] = [
+const CATALOGUE: DemoRestaurant[] = [
   ...RESTAURANTS.map((r) => ({ ...r, dishes: [...r.dishes, ...(EXTRA_DISHES[r.slug] ?? [])] })),
   ...EXTRA_RESTAURANTS,
 ];
+
+/** `owner`: a city owner's `local` (own merchant); without it the demo merchant runs it. */
+const ALL: (DemoRestaurant & { owner?: string })[] = [
+  ...CATALOGUE,
+  ...buildCityRestaurants<Dish, DemoRestaurant>(CATALOGUE),
+];
+
+type Membership = { merchantId: string; ownerId: string };
+
+/**
+ * The city owners: user (verified email), merchant (verified, CVR verified) with a verified POS
+ * terminal, and the owner membership. Existing ones are reused.
+ */
+async function ensureCityOwners(
+  db: Db,
+  memberships: ReturnType<typeof createMembershipService>,
+): Promise<Map<string, Membership>> {
+  const passwordHash = await hash(DEMO.password);
+  const out = new Map<string, Membership>();
+  for (const o of DEMO.cityOwners) {
+    const email = `${o.local}@${DEMO.domain}`;
+    let [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    user ??= (
+      await db
+        .insert(users)
+        .values({
+          email,
+          emailVerifiedAt: new Date(),
+          passwordHash,
+          firstName: o.firstName,
+          lastName: o.lastName,
+        })
+        .returning()
+    )[0]!;
+    let [merchant] = await db.select().from(merchants).where(eq(merchants.cvr, o.cvr)).limit(1);
+    if (!merchant) {
+      [merchant] = await db
+        .insert(merchants)
+        .values({
+          legalName: o.legalName,
+          cvr: o.cvr,
+          cvrVerified: true,
+          status: 'verified',
+          verifiedAt: new Date(),
+          addressStreet: o.street,
+          addressPostcode: o.postcode,
+          addressCity: o.city,
+          contactEmail: email,
+        })
+        .returning();
+      const serialNo = cityTerminalSerial(o.cvr);
+      const invoiceNo = `INV-CITY-${o.cvr}`;
+      await db.insert(soldTerminals).values({
+        provider: 'default',
+        serialNo,
+        invoiceNo,
+        soldToCvr: o.cvr,
+        importedBatchId: uuidv7(),
+      });
+      await db.insert(posDevices).values({
+        merchantId: merchant!.id,
+        provider: 'default',
+        serialNo,
+        invoiceNo,
+        status: 'verified',
+        matchResult: 'match',
+      });
+      await memberships.addMember({ merchantId: merchant!.id, userId: user.id, isOwner: true });
+    }
+    out.set(o.local, { merchantId: merchant!.id, ownerId: user.id });
+  }
+  return out;
+}
+
+/** Test customers in Aarhus and Odense: verified phone, and a saved address when possible. */
+async function ensureCityCustomers(
+  db: Db,
+  addresses: ReturnType<typeof createAddressService> | null,
+): Promise<string[]> {
+  const passwordHash = await hash(DEMO.password);
+  const lines: string[] = [];
+  for (const c of DEMO.cityCustomers) {
+    const email = `${c.local}@${DEMO.domain}`;
+    let [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    if (!user) {
+      [user] = await db
+        .insert(users)
+        .values({
+          email,
+          emailVerifiedAt: new Date(),
+          passwordHash,
+          firstName: c.firstName,
+          lastName: c.lastName,
+          phoneE164: c.phone,
+          phoneVerifiedAt: new Date(),
+        })
+        .returning();
+      await db.insert(customers).values({ userId: user!.id });
+      if (addresses) {
+        try {
+          const [hit] = await addresses.autocomplete(c.address);
+          if (hit) {
+            await createCustomerAddressService({ db, addresses }).create(user!.id, {
+              providerId: hit.id,
+              label: 'Hjem',
+            });
+          }
+        } catch (err) {
+          console.warn(`  (no saved address for ${email}: ${(err as Error).message})`);
+        }
+      }
+    }
+    lines.push(`  ${email.padEnd(28)} phone ${c.phone}   home: ${c.address}`);
+  }
+  return lines;
+}
 
 /** Offer banners for the home page: a 16:9 webp in public storage plus a row in `banners`. */
 async function seedBanners(
@@ -1283,6 +1411,15 @@ async function main() {
   const menu = createMenuService({ db, redis });
   const imports = createMenuImportService({ db, menu });
   const zones = createZoneService({ db });
+  const memberships = createMembershipService({
+    db,
+    access: createAccessService({ db, redis }),
+  });
+  const addressProvider = createAddressProvider(env);
+  const addresses =
+    addressProvider instanceof UnconfiguredAddressProvider
+      ? null
+      : createAddressService({ db, redis, provider: addressProvider });
 
   try {
     const [owner] = await db
@@ -1313,14 +1450,17 @@ async function main() {
       process.exit(1);
     }
     let photos = 0;
+    const cityOwners = await ensureCityOwners(db, memberships);
+    const demoMembership: Membership = { merchantId: merchant.id, ownerId: owner.id };
 
     for (const r of ALL) {
+      const runBy = r.owner ? cityOwners.get(r.owner)! : demoMembership;
       let [row] = await db.select().from(restaurants).where(eq(restaurants.slug, r.slug)).limit(1);
       if (!row) {
         [row] = await db
           .insert(restaurants)
           .values({
-            merchantId: merchant.id,
+            merchantId: runBy.merchantId,
             name: r.name,
             slug: r.slug,
             phone: '+4533123456',
@@ -1375,13 +1515,23 @@ async function main() {
         );
       }
 
-      const scope = { restaurantId: restaurant.id, merchantId: merchant.id };
+      const scope = { restaurantId: restaurant.id, merchantId: restaurant.merchantId };
+      // Modifier groups the dishes refer to (the CSV import cannot create them).
+      for (const code of groupCodesOf(r.dishes)) {
+        const [group] = await db
+          .select({ id: modifierGroups.id })
+          .from(modifierGroups)
+          .where(and(eq(modifierGroups.restaurantId, restaurant.id), eq(modifierGroups.code, code)))
+          .limit(1);
+        const def = DEMO_MODIFIER_GROUPS.find((g) => g.code === code);
+        if (!group && def) await menu.createGroup(scope, def, SYSTEM_ACTOR);
+      }
       // Throws IMPORT_INVALID (nothing changed) if a row is wrong.
       await imports.run(
         scope,
         { format: 'csv', body: menuCsv(r.dishes), dryRun: false, mode: 'merge' },
         SYSTEM_ACTOR,
-        owner.id,
+        runBy.ownerId,
       );
 
       // Dish photos.
@@ -1447,14 +1597,31 @@ async function main() {
       }
       await db.update(restaurants).set({ status: 'live' }).where(eq(restaurants.id, restaurant.id));
       await bumpMenuVersion(redis, restaurant.id);
-      console.log(`  ${r.name.padEnd(22)} live   ${r.dishes.length} dishes   /r/${r.slug}`);
+      const city = `${r.postcode} ${r.city}`;
+      console.log(
+        `  ${r.name.padEnd(24)} live  ${String(r.dishes.length).padStart(2)} dishes  ${city.padEnd(18)} /r/${r.slug}`,
+      );
     }
+    const customerLines = await ensureCityCustomers(db, addresses);
     const bannerCount = env.MEDIA_PUBLIC_BASE_URL
       ? await seedBanners(db, storage, read, env.MEDIA_PUBLIC_BASE_URL)
       : 0;
     console.log(
       `\nFood catalogue ready: ${ALL.length} restaurants, ${photos} new photos processed, ${bannerCount} new banners.`,
     );
+    console.log(`\nRestaurant owners (password ${DEMO.password}):`);
+    console.log(
+      `  ${`owner@${DEMO.domain}`.padEnd(28)} Demo Restaurant ApS (the Copenhagen catalogue)`,
+    );
+    for (const o of DEMO.cityOwners) {
+      const names = ALL.filter((r) => r.owner === o.local)
+        .map((r) => r.name)
+        .join(', ');
+      console.log(`  ${`${o.local}@${DEMO.domain}`.padEnd(28)} ${o.legalName}: ${names}`);
+    }
+    console.log(`\nTest customers (password ${DEMO.password}):`);
+    console.log(`  ${`customer@${DEMO.domain}`.padEnd(28)} phone ${DEMO.customerPhone}`);
+    for (const line of customerLines) console.log(line);
   } finally {
     await pool.end();
     redis.disconnect();

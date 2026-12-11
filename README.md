@@ -27,7 +27,7 @@ API docs (development): http://localhost:4000/api/v1/docs · Health: `/health/li
 ```bash
 npm run db:seed:dev            # demo accounts, a live "Demo Pizzeria" with a menu, a draft "Demo Burger"
 npm run db:seed:dev -- --reset # start over (also clears local auth rate limits)
-npm run db:seed:food           # 8 live demo restaurants with menus and dish photos from ../food-images
+npm run db:seed:food           # 17 live demo restaurants (Copenhagen, Aarhus, Odense) with menus and dish photos from ../food-images
 npm run db:seed:food -- --always-open   # open all day (testing at night); --normal-hours = 10–23 again
 npm run postman                # regenerates postman/restaurant-dk.postman_collection.json from the OpenAPI docs
 ```
@@ -38,6 +38,31 @@ Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Impo
 - Sessions are cookies (Postman keeps them); the collection echoes the `rdk_csrf` cookie as `x-csrf-token` automatically. Created ids (category, item, group, …) are saved into collection variables for the next requests.
 - Email links (verify email, password reset) arrive in Mailpit (http://localhost:8025); SMS codes are printed in the API log; uploads need MinIO and a form-data POST to the presigned URL.
 - The demo data is for local use only: the script refuses `NODE_ENV=production`.
+
+#### Demo restaurants in several cities (`db:seed:food`)
+
+Each city owner runs their own merchant (verified, with a verified POS terminal); every account has the password `Demo-Restaurant-2026`. Restaurant addresses are real register addresses, so address search, delivery zones (3 km: 29 kr, min. 100 kr; 7 km: 49 kr, min. 200 kr) and discovery line up.
+
+| Owner account                    | Business                   | Restaurants                                                                              |
+| -------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------- |
+| `owner@demo.test`                | Demo Restaurant ApS        | the 10 Copenhagen catalogue restaurants (`demo-*`)                                       |
+| `owner.aarhus@demo.test`         | Aarhus Madhus ApS          | Aarhus Pizza Bar (Søndergade 2), Frederiksbjerg Curry (Jægergårdsgade 50), 8000 Aarhus C |
+| `owner.latiner@demo.test`        | Latinerkvarterets Café ApS | Latinerkvarterets Café (Mejlgade 20, 8000 Aarhus C)                                      |
+| `owner.odense@demo.test`         | Odense Food ApS            | Odense Kebab & Grill (Vestergade 30), Odense Sushi (Kongensgade 20), 5000 Odense C       |
+| `owner.christianshavn@demo.test` | Christianshavn Wok ApS     | Christianshavn Thai (Torvegade 45, 1400 København K)                                     |
+| `owner.istedgade@demo.test`      | Istedgade Burger ApS       | Istedgade Burger (Istedgade 60, 1650 København V)                                        |
+
+Test customers: `customer@demo.test` (Vesterbrogade 10, 1620 København V), `kunde.aarhus@demo.test` (Klostergade 20, 8000 Aarhus C), `kunde.odense@demo.test` (Overgade 10, 5000 Odense C), each with a verified phone and a saved home address.
+
+Addresses to type in the address search (with a real `ADDRESS_PROVIDER`):
+
+- Copenhagen: Blågårdsgade 5, 2200 · Sankt Hans Gade 10, 2200 · Vesterbrogade 100, 1620 · Gammel Kongevej 100, 1850 · Amagerbrogade 50, 2300 · Strandboulevarden 20, 2100
+- Aarhus: Klostergade 20, 8000 · Frederiks Allé 30, 8000 · Nørre Allé 20, 8000 · Mejlgade 35, 8000
+- Odense: Overgade 10, 5000 · Nørregade 30, 5000 · Kongensgade 50, 5000
+- Outer zone only (higher fee): Roskildevej 300, 2610 Rødovre
+- Outside every zone (empty list): Algade 10, 4000 Roskilde · Torvet 1, 4600 Køge · Vestergade 5, 8600 Silkeborg
+
+`db:seed:dev -- --reset` also removes the city owners, their restaurants and the test customers.
 
 ### Automated API tests (Postman / Newman)
 
