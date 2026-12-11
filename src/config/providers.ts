@@ -5,6 +5,11 @@ import {
 } from '../integrations/cvr/cvr-provider.js';
 import { VirkCvrProvider } from '../integrations/cvr/virk-provider.js';
 import {
+  FakeGoogleProvider,
+  GoogleOidcProvider,
+  type GoogleProvider,
+} from '../integrations/oauth/google-provider.js';
+import {
   UnconfiguredAddressProvider,
   type AddressProvider,
 } from '../integrations/address/address-provider.js';
@@ -162,4 +167,27 @@ export function createPaymentProviders(env: Env): PaymentProviders {
       ? [new SandboxPaymentProvider('default', env.PAYMENTS_SANDBOX_WEBHOOK_SECRET)]
       : [],
   );
+}
+
+/** Where Google sends the browser back to (register it in Google Cloud exactly like this). */
+export const GOOGLE_CALLBACK_PATH = '/api/v1/auth/google/callback';
+
+export function googleRedirectUri(env: Env): string {
+  return `${env.API_PUBLIC_URL.replace(/\/$/, '')}${GOOGLE_CALLBACK_PATH}`;
+}
+
+/** Sign in with Google (F02 §13); undefined = off. */
+export function createGoogleProvider(env: Env): GoogleProvider | undefined {
+  switch (env.GOOGLE_SIGNIN_PROVIDER) {
+    case 'none':
+      return undefined;
+    case 'fake':
+      return new FakeGoogleProvider(googleRedirectUri(env));
+    case 'google':
+      return new GoogleOidcProvider({
+        clientId: env.GOOGLE_CLIENT_ID!,
+        clientSecret: env.GOOGLE_CLIENT_SECRET!,
+        redirectUri: googleRedirectUri(env),
+      });
+  }
 }

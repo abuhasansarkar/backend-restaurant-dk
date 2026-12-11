@@ -211,6 +211,13 @@
       "when": 1796774330112,
       "tag": "0029_production_gaps",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797006731099,
+      "tag": "0030_google_sign_in",
+      "breakpoints": true
     }
   ]
 }

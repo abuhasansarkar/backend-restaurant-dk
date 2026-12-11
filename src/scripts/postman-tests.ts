@@ -166,8 +166,9 @@ export function requestTests(name: string, op: DocOperation, doc: OpenApiDoc): s
       '});',
     ];
   }
+  // Success, or a documented redirect (browser endpoints such as Google sign-in).
   const ok = Object.keys(op.responses)
-    .filter((c) => c.startsWith('2'))
+    .filter((c) => /^[23]/.test(c))
     .map(Number);
   const lines =
     ok.length === 1
@@ -175,6 +176,11 @@ export function requestTests(name: string, op: DocOperation, doc: OpenApiDoc): s
       : [
           `pm.test('status ${ok.join(' or ')}', () => pm.expect(${JSON.stringify(ok)}).to.include(pm.response.code));`,
         ];
+  if (ok.some((c) => c >= 300)) {
+    lines.push(
+      "if (pm.response.code >= 300) pm.test('redirect has a Location', () => pm.expect(pm.response.headers.get('location')).to.be.a('string').and.not.empty);",
+    );
+  }
   for (const code of ok) {
     const content = op.responses[String(code)]?.content ?? {};
     const json = content['application/json']?.schema;

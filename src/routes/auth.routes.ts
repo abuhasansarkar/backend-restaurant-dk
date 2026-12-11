@@ -1,6 +1,7 @@
 import { Router, type Request } from 'express';
 import type { AppDeps } from '../app-deps.js';
 import type { createAuthController } from '../controllers/auth.controller.js';
+import type { createGoogleAuthController } from '../controllers/google-auth.controller.js';
 import type { createStaffController } from '../controllers/staff.controller.js';
 import { PAIRING_RATE_LIMIT } from '../config/staff.js';
 import { acceptInviteBody, pairDeviceBody } from '../validators/staff.validators.js';
@@ -110,6 +111,23 @@ export function authRoutes(deps: AppDeps, controller: ReturnType<typeof createAu
     controller.verifyOtp,
   );
 
+  return router;
+}
+
+/**
+ * Sign in with Google (F02 §13). Browser navigations: start sends the browser to Google, the
+ * callback signs in and redirects to the web app. Under /auth.
+ */
+export function googleAuthRoutes(
+  deps: AppDeps,
+  controller: ReturnType<typeof createGoogleAuthController>,
+) {
+  const router = Router();
+  const limit = (keyPrefix: string) =>
+    rateLimit(deps.redis, { keyPrefix, points: 30, durationSeconds: 15 * MIN, failOpen: false });
+  router.get('/providers', controller.providers);
+  router.get('/google/start', limit('auth:google-start:ip'), controller.start);
+  router.get('/google/callback', limit('auth:google-callback:ip'), controller.callback);
   return router;
 }
 

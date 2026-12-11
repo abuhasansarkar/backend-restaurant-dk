@@ -194,6 +194,13 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
   email_tokens: {
     personal: { token_hash: { onAccountDeletion: 'delete', retention: SESSION } },
   },
+  /** Sign in with Google (F02 §13): the link from a Google account to the user. */
+  user_identities: {
+    personal: {
+      subject: { onAccountDeletion: 'delete', retention: 'while the account exists' },
+      email: { onAccountDeletion: 'delete', retention: 'while the account exists' },
+    },
+  },
   otp_codes: {
     personal: {
       phone_e164: { onAccountDeletion: 'delete', retention: SESSION },

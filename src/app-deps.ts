@@ -6,6 +6,7 @@ import type { Db } from './config/db.js';
 import type { AddressProvider } from './integrations/address/address-provider.js';
 import type { CvrProvider } from './integrations/cvr/cvr-provider.js';
 import type { Mailer } from './integrations/email/mailer.js';
+import type { GoogleProvider } from './integrations/oauth/google-provider.js';
 import type { PasswordBreachChecker } from './integrations/passwords/breach-checker.js';
 import type { PushProvider } from './integrations/push/push-provider.js';
 import type { SmsProvider } from './integrations/sms/sms-provider.js';
@@ -31,6 +32,8 @@ export interface AppDeps {
   pos: TerminalProviders;
   /** F25: online payment providers (empty = online payments off; sandbox in development). */
   payments: PaymentProviders;
+  /** Sign in with Google (F02 §13); missing = off. */
+  google?: GoogleProvider;
   /** Test-only fault points (F30 B crash tests); never set in production. */
   faults?: IdempotencyFaults;
 }

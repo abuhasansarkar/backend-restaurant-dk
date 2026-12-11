@@ -67,3 +67,26 @@ export type VerifyEmailCodeBody = z.infer<typeof verifyEmailCodeBody>;
 export type ResetPasswordBody = z.infer<typeof resetPasswordBody>;
 export type OtpRequestBody = z.infer<typeof otpRequestBody>;
 export type OtpVerifyBody = z.infer<typeof otpVerifyBody>;
+
+/** A path inside the app to return to ("/r/pizza?x=1"); never another site ("//evil", "\\evil"). */
+export const returnPath = z
+  .string()
+  .max(500)
+  .regex(/^\/(?![/\\])[^\s\\]*$/);
+
+/** GET /auth/google/start (a browser navigation). Bad optional values are dropped, not refused. */
+export const googleStartQuery = z.object({
+  locale: z.enum(LOCALES).catch('da').default('da'),
+  next: returnPath.optional().catch(undefined),
+  /** Pre-fills Google's account chooser. */
+  login_hint: email.optional().catch(undefined),
+});
+export type GoogleStartQuery = z.infer<typeof googleStartQuery>;
+
+/** GET /auth/google/callback: what Google appends (other parameters are ignored). */
+export const googleCallbackQuery = z.object({
+  state: z.string().max(200).optional(),
+  code: z.string().max(4000).optional(),
+  /** e.g. access_denied when the person pressed Cancel. */
+  error: z.string().max(200).optional(),
+});

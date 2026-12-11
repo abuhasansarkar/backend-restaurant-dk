@@ -252,3 +252,55 @@ registry.registerPath({
     401: problemResponse('UNAUTHORIZED'),
   },
 });
+
+// ---------- Sign in with Google (F02 §13) ----------
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/auth/providers',
+  tags: ['Auth'],
+  summary: 'Which outside sign-in providers are on',
+  description: 'The web app shows "Continue with Google" only when `google` is true.',
+  responses: {
+    200: { description: 'Providers', ...json(z.object({ google: z.boolean() })) },
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/auth/google/start',
+  tags: ['Auth'],
+  summary: 'Start Sign in with Google (browser navigation, 302)',
+  description:
+    'Customers only. Sets a short-lived signed `rdk_oauth` cookie (state, nonce, PKCE verifier; 10 min) and redirects to Google. Invalid optional values are ignored. When Google sign-in is off, redirects to `/login?error=google_unavailable`. Limit: 30 per IP per 15 min.',
+  request: {
+    query: z.object({
+      locale: z.enum(['da', 'en']).optional().openapi({ description: 'Default da' }),
+      next: z
+        .string()
+        .optional()
+        .openapi({ description: 'Relative path to return to, e.g. /r/demo-pizzeria' }),
+      login_hint: z.string().optional().openapi({ description: "Pre-fills Google's chooser" }),
+    }),
+  },
+  responses: {
+    302: { description: "To Google's account chooser (or back to /login with an error)" },
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/auth/google/callback',
+  tags: ['Auth'],
+  summary: 'Google returns here (browser navigation, 302)',
+  description:
+    'Checks the state against the `rdk_oauth` cookie, swaps the code for an ID token and verifies it, then signs in: by the Google account; else by linking Google to the account with the same verified email (an unverified account loses its password and sessions); else creates a customer. Success sets the session cookies and redirects to `/login/google?next=…`; failures redirect to `/login?error=` google_cancelled | google_failed | google_unverified | google_business (admin, staff and device accounts) | google_mismatch | blocked | google_unavailable.',
+  request: {
+    query: z.object({
+      code: z.string().optional(),
+      state: z.string().optional(),
+      error: z.string().optional(),
+    }),
+  },
+  responses: { 302: { description: 'To the web app' } },
+});

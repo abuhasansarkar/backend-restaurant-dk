@@ -7,8 +7,10 @@ const AUDIENCE = 'restaurant-dk-api';
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 export const MFA_CHALLENGE_TTL_SECONDS = 5 * 60;
 export const GUEST_TOKEN_TTL_SECONDS = 7 * 24 * 3600;
+/** Time to pick a Google account and come back. */
+export const OAUTH_STATE_TTL_SECONDS = 10 * 60;
 
-type TokenKind = 'access' | 'mfa_challenge' | 'guest';
+type TokenKind = 'access' | 'mfa_challenge' | 'guest' | 'oauth';
 
 export interface AccessClaims {
   userId: string;
@@ -20,6 +22,20 @@ export interface AccessClaims {
 
 export interface GuestClaims {
   phone: string;
+}
+
+/**
+ * The browser's half of a Google sign-in (F02 §13), in an httpOnly cookie until the callback:
+ * `state` must come back from Google unchanged, the ID token must carry `nonce`, and `verifier`
+ * is the PKCE secret. Signed, so it cannot be forged or altered.
+ */
+export interface OAuthStateClaims {
+  state: string;
+  nonce: string;
+  verifier: string;
+  locale: 'da' | 'en';
+  /** Safe relative path to return to. */
+  next?: string;
 }
 
 /** Signs and verifies our short-lived JWTs (HS256). Each token kind has its own `t` claim. */
@@ -92,6 +108,32 @@ export function createTokenService(secret: string) {
 
     signGuest(claims: GuestClaims): Promise<string> {
       return sign('guest', claims.phone, {}, GUEST_TOKEN_TTL_SECONDS);
+    },
+
+    signOAuthState(claims: OAuthStateClaims): Promise<string> {
+      return sign(
+        'oauth',
+        claims.state,
+        {
+          nonce: claims.nonce,
+          pkce: claims.verifier,
+          loc: claims.locale,
+          ...(claims.next ? { next: claims.next } : {}),
+        },
+        OAUTH_STATE_TTL_SECONDS,
+      );
+    },
+
+    async verifyOAuthState(token: string): Promise<OAuthStateClaims | null> {
+      const p = await verify('oauth', token);
+      if (!p || typeof p.nonce !== 'string' || typeof p.pkce !== 'string') return null;
+      return {
+        state: p.sub!,
+        nonce: p.nonce,
+        verifier: p.pkce,
+        locale: p.loc === 'en' ? 'en' : 'da',
+        ...(typeof p.next === 'string' ? { next: p.next } : {}),
+      };
     },
 
     async verifyGuest(token: string): Promise<GuestClaims | null> {

@@ -46,6 +46,16 @@ const envSchema = z.object({
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64 encoded'),
   /** Public URL of the Next.js app, used in email links. */
   APP_PUBLIC_URL: z.url().default('http://localhost:3000'),
+  /** Public URL of this API (no path), used for OAuth redirect URIs. */
+  API_PUBLIC_URL: z.url().default('http://localhost:4000'),
+  /**
+   * Sign in with Google for customers (F02 §13). "none" = off (the button is hidden), "google" =
+   * real Google (needs the OAuth client below), "fake" = no Google, development/tests only.
+   */
+  GOOGLE_SIGNIN_PROVIDER: z.enum(['none', 'google', 'fake']).default('none'),
+  /** OAuth client ("Web application") from Google Cloud Console → APIs & Services → Credentials. */
+  GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().optional()),
+  GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
   /** Defaults to true in production, false otherwise (plain-http local development). */
   COOKIE_SECURE: envBool(),
   COOKIE_DOMAIN: z
@@ -222,7 +232,24 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       message: 'required for the virk CVR provider (credentials from Erhvervsstyrelsen)',
     });
   }
+  if (env.GOOGLE_SIGNIN_PROVIDER === 'google') {
+    for (const key of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'] as const) {
+      if (!env[key])
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: 'required when GOOGLE_SIGNIN_PROVIDER is google',
+        });
+    }
+  }
   if (env.NODE_ENV !== 'production') return;
+  if (env.GOOGLE_SIGNIN_PROVIDER === 'fake') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['GOOGLE_SIGNIN_PROVIDER'],
+      message: 'the fake Google sign-in cannot be used in production',
+    });
+  }
   if (env.DEV_SKIP_ADMIN_TOTP) {
     ctx.addIssue({
       code: 'custom',

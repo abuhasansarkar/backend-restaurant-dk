@@ -79,6 +79,14 @@ export async function handleAuthEmailEvent(event: DomainEventJob, deps: AuthEmai
       );
       break;
     }
+    case AUTH_EVENTS.googleLinked: {
+      const token = await createLinkToken(deps.db, user.id, 'reset_password');
+      email = authEmails.googleLinked(
+        user.locale,
+        frontendLink(base, user.locale, '/reset', token),
+      );
+      break;
+    }
     default:
       return;
   }

@@ -39,6 +39,7 @@ interface Operation {
   parameters?: { name: string; in: string; required?: boolean; schema?: Schema }[];
   requestBody?: { content: Record<string, { schema: Schema }> };
   'x-permissions'?: string[];
+  responses?: Record<string, unknown>;
 }
 
 const OUT = resolve(import.meta.dirname, '../../postman/restaurant-dk.postman_collection.json');
@@ -814,6 +815,10 @@ const HEADERS: Record<string, { key: string; value: string }[]> = {
 
 /** Extra notes shown in Postman's request docs. */
 const NOTES: Record<string, string> = {
+  'GET /api/v1/auth/google/start':
+    'Postman shows the 302 instead of following it. To sign in with Google, open the URL in a browser (or use the button on /login). With `GOOGLE_SIGNIN_PROVIDER=none` (the default) it redirects to `/login?error=google_unavailable`.',
+  'GET /api/v1/auth/google/callback':
+    'Google calls this, not you: without the `rdk_oauth` cookie from start it redirects to `/login?error=google_failed` (or `google_unavailable` when off).',
   'POST /api/v1/webhooks/payments/{provider}':
     'Needs `PAYMENTS_SANDBOX_WEBHOOK_SECRET` in the API’s .env (see .env.example), equal to the collection variable `paymentsSandboxSecret`; without it there is no payment provider and this answers 404 (and online checkout 409). The pre-request script reports the page of the online checkout above (`paymentSessionId`) as paid: the order is released to the pizzeria.',
   'GET /api/v1/checkouts/{checkoutId}/payment-status':
@@ -1043,6 +1048,12 @@ function folderOf(path: string, op: Operation): string {
   return '3 · Merchant · Onboarding & account';
 }
 
+/** Postman's per-request options used here. */
+interface PostmanProtocol {
+  followRedirects?: boolean;
+  disableCookies?: boolean;
+}
+
 function request(method: string, path: string, op: Operation) {
   const key = `${method} ${path}`;
   const segments = path
@@ -1096,9 +1107,14 @@ function request(method: string, path: string, op: Operation) {
       : []),
     ...(test.length ? [{ listen: 'test', script: { type: 'text/javascript', exec: test } }] : []),
   ];
+  // Browser endpoints that answer with a redirect: show the 302 instead of following it.
+  const redirectOnly = Object.keys(op.responses ?? {}).every((c) => /^3/.test(c));
   return {
     name: op.summary ?? key,
     ...(event.length ? { event } : {}),
+    ...(redirectOnly
+      ? { protocolProfileBehavior: { followRedirects: false } as PostmanProtocol }
+      : {}),
     request: {
       method,
       header,

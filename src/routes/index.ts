@@ -4,6 +4,7 @@ import { createAddressController } from '../controllers/address.controller.js';
 import { createAuditController } from '../controllers/audit.controller.js';
 import { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
 import { createAuthController } from '../controllers/auth.controller.js';
+import { createGoogleAuthController } from '../controllers/google-auth.controller.js';
 import { createMediaController } from '../controllers/media.controller.js';
 import { createMenuController } from '../controllers/menu.controller.js';
 import { createZoneController } from '../controllers/zone.controller.js';
@@ -114,7 +115,7 @@ import { createComplaintService } from '../services/complaint.service.js';
 import { createSettingsAdminService } from '../services/settings.service.js';
 import { createSupportSessionService } from '../services/support-session.service.js';
 import * as adminV from '../validators/admin.validators.js';
-import { authRoutes, meRoutes, staffAuthRoutes } from './auth.routes.js';
+import { authRoutes, googleAuthRoutes, meRoutes, staffAuthRoutes } from './auth.routes.js';
 import { deliveryRoutes } from './delivery.routes.js';
 import { createDeliveryController } from '../controllers/delivery.controller.js';
 import { createDeliveryService } from '../services/delivery.service.js';
@@ -360,6 +361,18 @@ export function apiRoutes(deps: AppDeps): Router {
   }
 
   router.use('/auth', authRoutes(deps, authController));
+  router.use(
+    '/auth',
+    googleAuthRoutes(
+      deps,
+      createGoogleAuthController({
+        config: config.auth,
+        authService,
+        tokens,
+        ...(deps.google ? { google: deps.google } : {}),
+      }),
+    ),
+  );
   router.use('/auth', staffAuthRoutes(deps, staffController));
   router.use('/me', meRoutes(authController));
   router.use('/me/addresses', savedAddressRoutes(addressController));

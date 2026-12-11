@@ -13,7 +13,7 @@ import {
 } from '../config/privacy.js';
 import { customerAddresses } from '../models/addresses.js';
 import { complaints } from '../models/admin.js';
-import { emailTokens, otpCodes, refreshTokens } from '../models/auth.js';
+import { emailTokens, otpCodes, refreshTokens, userIdentities } from '../models/auth.js';
 import { carts } from '../models/cart.js';
 import { deliveryAssignments, refunds } from '../models/delivery.js';
 import {
@@ -106,27 +106,32 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) throw Errors.notFound('User');
   const [customer] = await db.select().from(customers).where(eq(customers.userId, userId));
-  const [addresses, consentRows, checkoutRows, sessions, push, complaintRows, memberships] =
-    await Promise.all([
-      db.select().from(customerAddresses).where(eq(customerAddresses.customerId, userId)),
-      db
-        .select()
-        .from(consents)
-        .where(eq(consents.userId, userId))
-        .orderBy(desc(consents.createdAt)),
-      db.select().from(checkouts).where(checkoutsOf(user)).orderBy(desc(checkouts.createdAt)),
-      db
-        .select()
-        .from(refreshTokens)
-        .where(and(eq(refreshTokens.userId, userId), gt(refreshTokens.expiresAt, now))),
-      db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId)),
-      db.select().from(complaints).where(eq(complaints.customerUserId, userId)),
-      db
-        .select({ membership: merchantMemberships, legalName: merchants.legalName })
-        .from(merchantMemberships)
-        .innerJoin(merchants, eq(merchants.id, merchantMemberships.merchantId))
-        .where(eq(merchantMemberships.userId, userId)),
-    ]);
+  const [
+    addresses,
+    consentRows,
+    checkoutRows,
+    sessions,
+    push,
+    complaintRows,
+    memberships,
+    identities,
+  ] = await Promise.all([
+    db.select().from(customerAddresses).where(eq(customerAddresses.customerId, userId)),
+    db.select().from(consents).where(eq(consents.userId, userId)).orderBy(desc(consents.createdAt)),
+    db.select().from(checkouts).where(checkoutsOf(user)).orderBy(desc(checkouts.createdAt)),
+    db
+      .select()
+      .from(refreshTokens)
+      .where(and(eq(refreshTokens.userId, userId), gt(refreshTokens.expiresAt, now))),
+    db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId)),
+    db.select().from(complaints).where(eq(complaints.customerUserId, userId)),
+    db
+      .select({ membership: merchantMemberships, legalName: merchants.legalName })
+      .from(merchantMemberships)
+      .innerJoin(merchants, eq(merchants.id, merchantMemberships.merchantId))
+      .where(eq(merchantMemberships.userId, userId)),
+    db.select().from(userIdentities).where(eq(userIdentities.userId, userId)),
+  ]);
   const checkoutIds = checkoutRows.map((c) => c.id);
   const orderRows = checkoutIds.length
     ? await db
@@ -208,6 +213,13 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
             marketingConsentAt: iso(customer.marketingConsentAt),
           }
         : null,
+      /** Sign-in accounts from other providers (F02 §13), e.g. Google. */
+      linkedAccounts: identities.map((i) => ({
+        provider: i.provider,
+        email: i.email,
+        linkedAt: i.createdAt.toISOString(),
+        lastUsedAt: iso(i.lastUsedAt),
+      })),
     },
     addresses: addresses.map((a) => ({
       label: a.label,
@@ -434,6 +446,7 @@ export async function anonymiseUser(db: Db, userId: string, now = new Date()): P
           : eq(pushSubscriptions.userId, userId),
       );
     await tx.delete(refreshTokens).where(eq(refreshTokens.userId, userId));
+    await tx.delete(userIdentities).where(eq(userIdentities.userId, userId));
     await tx.delete(emailTokens).where(eq(emailTokens.userId, userId));
     await tx
       .delete(otpCodes)
@@ -779,6 +792,7 @@ export function createPrivacyService(deps: { db: Db; otp: OtpService; encryption
           .set({ status: 'deleted', updatedAt: now })
           .where(eq(users.id, userId));
         await tx.delete(refreshTokens).where(eq(refreshTokens.userId, userId));
+        await tx.delete(userIdentities).where(eq(userIdentities.userId, userId));
         await tx
           .update(merchantMemberships)
           .set({ status: 'removed', updatedAt: now })

@@ -7,9 +7,10 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { createdAt, idColumn } from './columns.js';
+import { citext, createdAt, idColumn } from './columns.js';
 import { users } from './users.js';
 
 /**
@@ -105,3 +106,33 @@ export const emailTokens = pgTable(
 
 export type RefreshToken = typeof refreshTokens.$inferSelect;
 export type OtpCode = typeof otpCodes.$inferSelect;
+
+/** Sign-in providers besides email + password (F02 §13). */
+export const IDENTITY_PROVIDERS = ['google'] as const;
+export type IdentityProvider = (typeof IDENTITY_PROVIDERS)[number];
+
+/**
+ * An outside account (Google) linked to a user. `subject` is the provider's stable id for the
+ * person (Google `sub`), never the email, which can change. One account per provider per user.
+ */
+export const userIdentities = pgTable(
+  'user_identities',
+  {
+    id: idColumn(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider', { enum: IDENTITY_PROVIDERS }).notNull(),
+    subject: text('subject').notNull(),
+    /** The provider's email when linked (for support and the data export). */
+    email: citext('email'),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('user_identities_subject_uq').on(t.provider, t.subject),
+    uniqueIndex('user_identities_user_provider_uq').on(t.userId, t.provider),
+  ],
+);
+
+export type UserIdentity = typeof userIdentities.$inferSelect;

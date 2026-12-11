@@ -4,8 +4,9 @@ import { v7 as uuidv7 } from 'uuid';
 import type { AuthConfig } from '../config/app-config.js';
 import { DEVICE_SESSION_TTL_MS } from '../config/staff.js';
 import type { Db } from '../config/db.js';
+import type { GoogleIdentity } from '../integrations/oauth/google-provider.js';
 import type { PasswordBreachChecker } from '../integrations/passwords/breach-checker.js';
-import { emailTokens, refreshTokens } from '../models/auth.js';
+import { emailTokens, refreshTokens, userIdentities } from '../models/auth.js';
 import { merchantMemberships } from '../models/merchants.js';
 import { adminUsers, type AdminRole, type Locale, type User } from '../models/users.js';
 import { usersRepository, type DbOrTx } from '../repositories/users.repository.js';
@@ -28,6 +29,8 @@ export const AUTH_EVENTS = {
   emailVerificationRequested: 'auth.email_verification_requested',
   passwordResetRequested: 'auth.password_reset_requested',
   registerExistingAttempt: 'auth.register_existing_attempt',
+  /** Google was linked to an existing account: a notice to its email (F02 §13). */
+  googleLinked: 'auth.google_linked',
 } as const;
 
 export interface RequestMeta {
@@ -42,6 +45,7 @@ export const AUTH_AUDIT = {
   loginFailed: 'auth.login_failed',
   logoutAll: 'auth.logout_all',
   passwordReset: 'auth.password_reset',
+  identityLinked: 'auth.identity_linked',
 } as const;
 
 const auditCtx = (meta: RequestMeta, userId: string, actorRole: string): AuditContext => ({
@@ -79,7 +83,35 @@ const Err = {
     new AppError('TOKEN_REUSED', 401, 'Session was used elsewhere; all devices were logged out'),
   tokenInvalid: () => new AppError('TOKEN_INVALID', 400, 'The link is invalid or has expired'),
   totpInvalid: () => new AppError('TOTP_INVALID', 401, 'Invalid authentication code'),
+  googleEmailUnverified: () =>
+    new AppError('GOOGLE_EMAIL_UNVERIFIED', 403, 'Google has not verified this email address'),
+  googleBusinessAccount: () =>
+    new AppError(
+      'GOOGLE_BUSINESS_ACCOUNT',
+      403,
+      'Business and admin accounts sign in with email and password',
+    ),
+  googleAccountMismatch: () =>
+    new AppError(
+      'GOOGLE_ACCOUNT_MISMATCH',
+      409,
+      'This account is already linked to another Google account',
+    ),
+  accountClosed: () => new AppError('ACCOUNT_CLOSED', 403, 'This account has been closed'),
 };
+
+/** First and last name from Google's claims (given/family, else the display name split). */
+function namesFrom(identity: GoogleIdentity): {
+  firstName: string | null;
+  lastName: string | null;
+} {
+  const clip = (v: string | undefined) => (v?.trim() ? v.trim().slice(0, 80) : null);
+  if (identity.givenName || identity.familyName) {
+    return { firstName: clip(identity.givenName), lastName: clip(identity.familyName) };
+  }
+  const [first, ...rest] = (identity.name ?? '').trim().split(/\s+/);
+  return { firstName: clip(first), lastName: clip(rest.join(' ')) };
+}
 
 export interface AuthServiceDeps {
   db: Db;
@@ -305,6 +337,132 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
           ...(await issueSession(tx, user, { mfa: false, meta })),
         };
       });
+    },
+
+    /**
+     * Sign in with Google (F02 §13), for customers only. The account is found by the Google
+     * subject; else Google is linked to the account with the same (Google-verified) email; else a
+     * customer account is created, its email already verified.
+     *
+     * Linking to an account whose email was never verified clears its password and ends its
+     * sessions: whoever registered that address without owning it loses access (pre-hijacking).
+     */
+    async signInWithGoogle(
+      identity: GoogleIdentity,
+      opts: { locale: Locale },
+      meta: RequestMeta,
+    ): Promise<SessionResult> {
+      if (!identity.emailVerified) throw Err.googleEmailUnverified();
+      const email = normalizeEmail(identity.email);
+
+      const attempt = () =>
+        db.transaction(async (tx) => {
+          const now = new Date();
+          const [linked] = await tx
+            .select()
+            .from(userIdentities)
+            .where(
+              and(
+                eq(userIdentities.provider, 'google'),
+                eq(userIdentities.subject, identity.subject),
+              ),
+            )
+            .limit(1);
+          let user = linked
+            ? await usersRepository.findById(tx, linked.userId)
+            : await usersRepository.findByEmail(tx, email);
+
+          if (!user) {
+            user = await usersRepository.createCustomer(tx, {
+              email,
+              passwordHash: null,
+              ...namesFrom(identity),
+              locale: opts.locale,
+              emailVerifiedAt: now,
+              lastLoginAt: now,
+            });
+            await tx.insert(userIdentities).values({
+              userId: user.id,
+              provider: 'google',
+              subject: identity.subject,
+              email,
+              lastUsedAt: now,
+            });
+            return issueSession(tx, user, { mfa: false, meta });
+          }
+
+          if (user.status === 'blocked') throw Err.blocked();
+          if (user.status !== 'active') throw Err.accountClosed();
+          const adminRole = await usersRepository.findAdminRole(tx, user.id);
+          const [membership] = await tx
+            .select({ id: merchantMemberships.id })
+            .from(merchantMemberships)
+            .where(
+              and(
+                eq(merchantMemberships.userId, user.id),
+                eq(merchantMemberships.status, 'active'),
+              ),
+            )
+            .limit(1);
+          if (adminRole || membership || user.kind !== 'person') throw Err.googleBusinessAccount();
+
+          if (linked) {
+            await tx
+              .update(userIdentities)
+              .set({ lastUsedAt: now, email })
+              .where(eq(userIdentities.id, linked.id));
+            await usersRepository.update(tx, user.id, { lastLoginAt: now });
+            return issueSession(tx, user, { mfa: false, meta });
+          }
+
+          // First Google sign-in for an existing account with this email: link it.
+          const [other] = await tx
+            .select({ id: userIdentities.id })
+            .from(userIdentities)
+            .where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, 'google')))
+            .limit(1);
+          if (other) throw Err.googleAccountMismatch();
+
+          const unverified = !user.emailVerifiedAt;
+          await tx.insert(userIdentities).values({
+            userId: user.id,
+            provider: 'google',
+            subject: identity.subject,
+            email,
+            lastUsedAt: now,
+          });
+          const changes = {
+            emailVerifiedAt: user.emailVerifiedAt ?? now,
+            lastLoginAt: now,
+            ...(unverified ? { passwordHash: null } : {}),
+          };
+          await usersRepository.update(tx, user.id, changes);
+          if (unverified) {
+            await revokeAllForUser(tx, user.id);
+            await closeEmailCodes(tx, user.id, now);
+          }
+          await recordAudit(tx, auditCtx(meta, user.id, 'user'), {
+            action: AUTH_AUDIT.identityLinked,
+            entity: 'user',
+            entityId: user.id,
+            metadata: { provider: 'google', passwordCleared: unverified },
+          });
+          await enqueueEvent(tx, {
+            aggregate: 'user',
+            aggregateId: user.id,
+            eventType: AUTH_EVENTS.googleLinked,
+            payload: { userId: user.id },
+          });
+          return issueSession(tx, { ...user, ...changes }, { mfa: false, meta });
+        });
+
+      try {
+        return await attempt();
+      } catch (err) {
+        // A concurrent first sign-in created the account or the link: the second try finds it.
+        if (getPgErrorCode(err) !== '23505') throw err;
+        return attempt();
+      }
     },
 
     async verifyAdminTotp(

@@ -112,6 +112,7 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
 - Non-browser clients may send `Authorization: Bearer <access token>` instead.
 - Admins always need TOTP. Emails (verification, reset) are sent by the worker; in development open Mailpit at http://localhost:8025. SMS codes are printed to the API log (`[dev SMS]`).
 - **Email verification:** the email has a link (24 h) and a 6-digit code (30 min). Verify with `POST /auth/verify-email` `{token}` or `POST /auth/verify-email/code` `{email, code}`; `POST /auth/verify-email/resend` `{email}` sends a new one (always 202, rate-limited per address).
+- **Sign in with Google (customers):** set `GOOGLE_SIGNIN_PROVIDER=google` with `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (OAuth client "Web application" in Google Cloud; redirect URI `<API_PUBLIC_URL>/api/v1/auth/google/callback`). `GOOGLE_SIGNIN_PROVIDER=fake` tries the flow locally without Google (signs in as `google.kunde@demo.test`). Off by default. Admin, staff and device accounts are refused. Details: F02 §13.
 
 ## Authorization (F03)
 
