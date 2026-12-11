@@ -131,6 +131,7 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
 - Public lookups: `GET /api/v1/addresses/autocomplete?q=` (30/min per IP, cached 24 h), `/addresses/resolve/:providerId`, `/addresses/reverse?lat=&lng=` (≤ 100 m, Denmark only), `/postcodes/:code`. The request log never contains the query string of these routes.
 - Saved addresses: `GET/POST/PATCH/DELETE /api/v1/me/addresses`. Only provider addresses (`providerId`) plus floor/door/instructions; max 10, one default.
 - Postcodes: synced monthly by the worker, or `npm run postcodes:sync`.
+- Production address data: DanskAdresseAPI in DAWA format (`ADDRESS_PROVIDER=dawa-compatible`, `ADDRESS_API_URL=https://api.danskadresseapi.dk/dawa`, `ADDRESS_API_KEY`). Keep `fake` for development, the demo seed and Postman.
 
 ## Delivery zones (F10)
 

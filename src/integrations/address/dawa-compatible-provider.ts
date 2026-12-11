@@ -13,7 +13,9 @@ import {
  * Any service speaking the DAWA API format (Danmarks Adressers Web API, closed 1 Oct 2026).
  * Several replacement services keep this format, so only the base URL and key change.
  * Endpoints used: /adgangsadresser/autocomplete, /adgangsadresser/{id}, /adgangsadresser/reverse,
- * /postnumre. ⚠️ Check the chosen provider's responses against these field names before launch.
+ * /postnumre. Verified live on 2026-12-11 against DanskAdresseAPI
+ * (`https://api.danskadresseapi.dk/dawa`, `Authorization: Bearer <live key>`): same field names,
+ * DAR UUIDs, WGS84 x/y; unknown or malformed ids answer 404; points outside its bounds answer 400.
  */
 export interface DawaCompatibleOptions {
   baseUrl: string;
@@ -85,6 +87,7 @@ export class DawaCompatibleProvider implements AddressProvider {
   private async get<T>(
     path: string,
     query: Record<string, string | undefined> = {},
+    { nullOn400 = false } = {},
   ): Promise<T | null> {
     const url = new URL(this.baseUrl + path);
     for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);
@@ -104,9 +107,17 @@ export class DawaCompatibleProvider implements AddressProvider {
       throw new AddressProviderUnavailableError(`${this.name}: ${(err as Error).message}`);
     }
     if (res.status === 404) return null;
+    // A position the service does not cover (outside its bounds) is "no address", not an outage.
+    if (res.status === 400 && nullOn400) return null;
     if (!res.ok) {
-      // 4xx other than 404 is a configuration problem (key, URL); treat it as an outage too.
-      throw new AddressProviderUnavailableError(`${this.name}: HTTP ${res.status}`);
+      // Other 4xx are a configuration problem (key, URL, plan); treat them as an outage too.
+      const hint =
+        res.status === 401 || res.status === 403
+          ? ' (check ADDRESS_API_KEY)'
+          : res.status === 429
+            ? ` (rate limited, retry after ${res.headers.get('retry-after') ?? '?'} s)`
+            : '';
+      throw new AddressProviderUnavailableError(`${this.name}: HTTP ${res.status}${hint}`);
     }
     try {
       return (await res.json()) as T;
@@ -150,11 +161,11 @@ export class DawaCompatibleProvider implements AddressProvider {
   }
 
   async reverse(point: GeoPoint) {
-    const m = await this.get<DawaMini>('/adgangsadresser/reverse', {
-      x: String(point.lng),
-      y: String(point.lat),
-      struktur: 'mini',
-    });
+    const m = await this.get<DawaMini>(
+      '/adgangsadresser/reverse',
+      { x: String(point.lng), y: String(point.lat), struktur: 'mini' },
+      { nullOn400: true },
+    );
     return m ? toAddress(m) : null;
   }
 
