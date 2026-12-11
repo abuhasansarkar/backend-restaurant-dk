@@ -90,7 +90,11 @@ const envSchema = z.object({
 
   // --- Merchant onboarding (F05) ---
   /** "manual" = admins verify companies by hand; "cvrapi" = cvrapi.dk lookups; "fake" is for development/tests only. */
-  CVR_PROVIDER: z.enum(['manual', 'cvrapi', 'fake']).default('manual'),
+  CVR_PROVIDER: z.enum(['manual', 'cvrapi', 'virk', 'fake']).default('manual'),
+  /** virk: the official register (Erhvervsstyrelsen, "System-til-system adgang"); plain HTTP only. */
+  CVR_API_BASE_URL: z.url().default('http://distribution.virk.dk'),
+  CVR_API_USER: z.preprocess(emptyToUndefined, z.string().optional()),
+  CVR_API_PASSWORD: z.preprocess(emptyToUndefined, z.string().optional()),
   /** cvrapi.dk requires a descriptive User-Agent: "<product> - <contact e-mail>". */
   CVRAPI_USER_AGENT: z.preprocess(emptyToUndefined, z.string().min(8).optional()),
   /** Paid cvrapi.dk token; unset = the free daily quota. */
@@ -209,6 +213,13 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       code: 'custom',
       path: ['CVRAPI_USER_AGENT'],
       message: 'required for the cvrapi CVR provider ("<product> - <contact e-mail>")',
+    });
+  }
+  if (env.CVR_PROVIDER === 'virk' && (!env.CVR_API_USER || !env.CVR_API_PASSWORD)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: [env.CVR_API_USER ? 'CVR_API_PASSWORD' : 'CVR_API_USER'],
+      message: 'required for the virk CVR provider (credentials from Erhvervsstyrelsen)',
     });
   }
   if (env.NODE_ENV !== 'production') return;

@@ -3,6 +3,7 @@ import {
   ManualCvrProvider,
   type CvrProvider,
 } from '../integrations/cvr/cvr-provider.js';
+import { VirkCvrProvider } from '../integrations/cvr/virk-provider.js';
 import {
   UnconfiguredAddressProvider,
   type AddressProvider,
@@ -88,6 +89,12 @@ export function createCvrProvider(env: Env): CvrProvider {
       return new FakeCvrProvider();
     case 'cvrapi':
       return new CvrApiProvider({ userAgent: env.CVRAPI_USER_AGENT!, token: env.CVRAPI_TOKEN });
+    case 'virk':
+      return new VirkCvrProvider({
+        user: env.CVR_API_USER!,
+        password: env.CVR_API_PASSWORD!,
+        baseUrl: env.CVR_API_BASE_URL,
+      });
     case 'manual':
       return new ManualCvrProvider();
   }

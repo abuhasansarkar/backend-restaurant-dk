@@ -3,6 +3,7 @@ import { loadEnv } from '../../src/config/env.js';
 import { createCvrProvider, createSmsProvider } from '../../src/config/providers.js';
 import { CvrApiProvider } from '../../src/integrations/cvr/cvrapi-provider.js';
 import { CvrUnavailableError } from '../../src/integrations/cvr/cvr-provider.js';
+import { VirkCvrProvider, virkStreet } from '../../src/integrations/cvr/virk-provider.js';
 import {
   GatewayApiSmsProvider,
   SmsSendError,
@@ -21,6 +22,14 @@ function fakeFetch(status: number, body: unknown) {
 }
 
 const header = (c: Call, name: string) => new Headers(c.init.headers).get(name);
+
+/** The minimum env to load the config. */
+const base = {
+  DATABASE_URL: 'postgres://u:p@localhost:5433/db',
+  REDIS_URL: 'redis://localhost:6379',
+  JWT_ACCESS_SECRET: 'a-test-secret-that-is-at-least-32-characters',
+  DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+};
 
 describe('GatewayAPI SMS', () => {
   it('posts the message with the token and an MSISDN without "+"', async () => {
@@ -134,19 +143,16 @@ describe('cvrapi.dk', () => {
 });
 
 describe('env and wiring', () => {
-  const base = {
-    DATABASE_URL: 'postgres://u:p@localhost:5433/db',
-    REDIS_URL: 'redis://localhost:6379',
-    JWT_ACCESS_SECRET: 'a-test-secret-that-is-at-least-32-characters',
-    DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
-  };
-
   it('requires credentials for the chosen providers', () => {
     expect(() => loadEnv({ ...base, SMS_PROVIDER: 'gatewayapi' })).toThrow(/GATEWAYAPI_TOKEN/);
     expect(() => loadEnv({ ...base, SMS_PROVIDER: 'twilio', TWILIO_ACCOUNT_SID: 'AC' })).toThrow(
       /TWILIO_AUTH_TOKEN/,
     );
     expect(() => loadEnv({ ...base, CVR_PROVIDER: 'cvrapi' })).toThrow(/CVRAPI_USER_AGENT/);
+    expect(() => loadEnv({ ...base, CVR_PROVIDER: 'virk' })).toThrow(/CVR_API_USER/);
+    expect(() => loadEnv({ ...base, CVR_PROVIDER: 'virk', CVR_API_USER: 'u' })).toThrow(
+      /CVR_API_PASSWORD/,
+    );
     expect(() =>
       loadEnv({
         ...base,
@@ -171,5 +177,126 @@ describe('env and wiring', () => {
     });
     expect(createSmsProvider(env).name).toBe('gatewayapi+twilio');
     expect(createCvrProvider(env).name).toBe('cvrapi');
+  });
+});
+
+describe('Virk CVR register (Erhvervsstyrelsen)', () => {
+  const hit = (company: object) => ({
+    hits: { total: 1, hits: [{ _source: { Vrvirksomhed: company } }] },
+  });
+  const pizza = {
+    cvrNummer: 12345678,
+    livsforloeb: [{ periode: { gyldigFra: '2015-01-01', gyldigTil: null } }],
+    virksomhedMetadata: {
+      sammensatStatus: 'NORMAL',
+      nyesteNavn: { navn: 'PIZZA ROMA ApS' },
+      nyesteVirksomhedsform: { kortBeskrivelse: 'APS', langBeskrivelse: 'Anpartsselskab' },
+      nyesteBeliggenhedsadresse: {
+        vejnavn: 'Vestergade',
+        husnummerFra: 12,
+        bogstavFra: 'A',
+        etage: '2',
+        sidedoer: 'tv',
+        postnummer: 8000,
+        postdistrikt: 'Aarhus C',
+      },
+    },
+  };
+  const provider = (f: ReturnType<typeof fakeFetch>) =>
+    new VirkCvrProvider({ user: 'user', password: 'secret', fetch: f.fn });
+
+  it('one exact term query with Basic auth; maps the company', async () => {
+    const f = fakeFetch(200, hit(pizza));
+    expect(await provider(f).lookup('12345678')).toEqual({
+      cvr: '12345678',
+      name: 'PIZZA ROMA ApS',
+      address: { street: 'Vestergade 12A, 2. tv', postcode: '8000', city: 'Aarhus C' },
+      status: 'active',
+      companyType: 'Anpartsselskab',
+    });
+    const call = f.calls[0]!;
+    expect(call.url).toBe('http://distribution.virk.dk/cvr-permanent/virksomhed/_search');
+    expect(call.init.method).toBe('POST');
+    expect(header(call, 'authorization')).toBe(
+      `Basic ${Buffer.from('user:secret').toString('base64')}`,
+    );
+    expect(JSON.parse(String(call.init.body))).toMatchObject({
+      query: { term: { 'Vrvirksomhed.cvrNummer': 12345678 } },
+      size: 1,
+    });
+  });
+
+  it('ceased when the status is not NORMAL/Aktiv or the lifetime has ended', async () => {
+    for (const company of [
+      { ...pizza, virksomhedMetadata: { ...pizza.virksomhedMetadata, sammensatStatus: 'Ophørt' } },
+      {
+        ...pizza,
+        virksomhedMetadata: { ...pizza.virksomhedMetadata, sammensatStatus: 'UNDER KONKURS' },
+      },
+      {
+        ...pizza,
+        livsforloeb: [{ periode: { gyldigFra: '2015-01-01', gyldigTil: '2022-02-01' } }],
+      },
+    ]) {
+      expect((await provider(fakeFetch(200, hit(company))).lookup('12345678'))?.status).toBe(
+        'ceased',
+      );
+    }
+    const aktiv = {
+      ...pizza,
+      virksomhedMetadata: { ...pizza.virksomhedMetadata, sammensatStatus: 'Aktiv' },
+    };
+    expect((await provider(fakeFetch(200, hit(aktiv))).lookup('12345678'))?.status).toBe('active');
+  });
+
+  it('null without a hit or for another CVR', async () => {
+    expect(
+      await provider(fakeFetch(200, { hits: { total: 0, hits: [] } })).lookup('12345678'),
+    ).toBeNull();
+    expect(
+      await provider(fakeFetch(200, hit({ ...pizza, cvrNummer: 87654321 }))).lookup('12345678'),
+    ).toBeNull();
+  });
+
+  it('wrong credentials, errors and timeouts mean "register unavailable"', async () => {
+    for (const f of [
+      fakeFetch(401, 'Unauthorized'),
+      fakeFetch(503, {}),
+      fakeFetch(200, '<html>'),
+    ]) {
+      await expect(provider(f).lookup('12345678')).rejects.toBeInstanceOf(CvrUnavailableError);
+    }
+    const down = (async () => {
+      throw new DOMException('timed out', 'TimeoutError');
+    }) as unknown as typeof fetch;
+    await expect(
+      new VirkCvrProvider({ user: 'u', password: 'p', fetch: down }).lookup('12345678'),
+    ).rejects.toBeInstanceOf(CvrUnavailableError);
+  });
+
+  it('formats house number ranges, c/o, PO boxes and free text', () => {
+    expect(
+      virkStreet({
+        vejnavn: 'Havnegade',
+        husnummerFra: 2,
+        husnummerTil: 4,
+        bogstavTil: 'B',
+        conavn: 'Jensen',
+      }),
+    ).toBe('c/o Jensen, Havnegade 2-4B');
+    expect(virkStreet({ postboks: 100 })).toBe('Postboks 100');
+    expect(virkStreet({ fritekst: ' Unit 5, Foreign Rd ' })).toBe('Unit 5, Foreign Rd');
+    expect(virkStreet(null)).toBe('');
+  });
+
+  it('the factory builds it from the env', () => {
+    const env = loadEnv({
+      ...base,
+      CVR_PROVIDER: 'virk',
+      CVR_API_USER: 'u',
+      CVR_API_PASSWORD: 'p',
+    });
+    expect(env.CVR_API_BASE_URL).toBe('http://distribution.virk.dk');
+    expect(createCvrProvider(env).name).toBe('virk');
   });
 });
