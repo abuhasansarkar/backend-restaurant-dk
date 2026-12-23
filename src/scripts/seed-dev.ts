@@ -223,6 +223,7 @@ async function seedReviews(
         acceptedAt: at,
         readyAt: at,
         completedAt: at,
+        closedAt: at,
         createdAt: at,
       })
       .returning();
@@ -627,8 +628,8 @@ async function main() {
         [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
           restaurantId: r!.id,
           weekday,
-          opensAt: '10:00',
-          closesAt: '23:00',
+          opensAt: process.argv.includes('--e2e') ? '00:00' : '10:00',
+          closesAt: process.argv.includes('--e2e') ? '24:00' : '23:00',
         })),
       );
       return r!;

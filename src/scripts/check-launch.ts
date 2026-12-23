@@ -1,0 +1,39 @@
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+import { loadEnv, InvalidEnvironmentError } from '../config/env.js';
+
+// Check a separate deployment file without inheriting development credentials.
+const file = process.argv[2] ?? '.env.launch.private';
+const input = parseEnv(readFileSync(file, 'utf8'));
+const missing = new Set<string>();
+try {
+  loadEnv(input);
+} catch (err) {
+  if (!(err instanceof InvalidEnvironmentError)) throw err;
+  for (const issue of err.issues) missing.add(issue.split(':')[0]!);
+}
+for (const key of [
+  'MEDIA_PUBLIC_BASE_URL',
+  'SMTP_URL',
+  'EMAIL_FROM',
+  'EMAIL_LEGAL_FOOTER',
+  'SALES_INBOX_EMAIL',
+  'VAPID_PUBLIC_KEY',
+  'VAPID_PRIVATE_KEY',
+  'VAPID_SUBJECT',
+  'SENTRY_DSN',
+]) {
+  if (!input[key]?.trim()) missing.add(key);
+}
+if (input.NODE_ENV !== 'production') missing.add('NODE_ENV');
+for (const key of ['APP_PUBLIC_URL', 'API_PUBLIC_URL', 'CORS_ORIGINS']) {
+  if (input[key] !== 'https://restaurant.starpay.dk') missing.add(key);
+}
+if (missing.size) {
+  process.stderr.write('Review these launch settings: ' + [...missing].sort().join(', ') + '\n');
+  process.exitCode = 1;
+} else {
+  process.stdout.write(
+    'Backend configuration validated. Live services and payment readiness require separate checks.\n',
+  );
+}

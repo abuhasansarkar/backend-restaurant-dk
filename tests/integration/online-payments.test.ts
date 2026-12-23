@@ -378,6 +378,53 @@ describe('online payments · checkout and release', () => {
     });
   });
 
+  it('releases only the paid restaurant after a mixed two-restaurant checkout', async () => {
+    const shops = [await onlineShop(), await onlineShop()];
+    const c = await fx.customer();
+    await c.call('get', '/cart');
+    for (const shop of shops) {
+      expect((await c.call('post', '/cart/items', { itemId: shop.dish.id })).status).toBe(201);
+    }
+    const checkout = await c.call(
+      'post',
+      '/checkouts',
+      {
+        groups: shops.map(({ id }) => ({
+          restaurantId: id,
+          fulfilment: 'pickup',
+          paymentMethod: 'online_card',
+        })),
+      },
+      { 'Idempotency-Key': 'mixed-' + uuidv7() },
+    );
+    expect(checkout.status, JSON.stringify(checkout.body)).toBe(201);
+    expect(checkout.body.orders).toHaveLength(2);
+    const [first, second] = checkout.body.orders as [{ id: string }, { id: string }];
+    const paid = await fx.paymentOf(first.id);
+    const declined = await fx.paymentOf(second.id);
+    expect(paid.paymentSessionId).toBeTruthy();
+    expect(declined.paymentSessionId).toBe(paid.paymentSessionId);
+    expect(declined.providerPaymentId).not.toBe(paid.providerPaymentId);
+    const success = { paymentId: paid.providerPaymentId, amountOre: paid.amountDueOre };
+    expect((await webhook('payment.succeeded', success)).status).toBe(200);
+    expect((await fx.orderRow(second.id)).status).toBe('awaiting_payment');
+    expect(
+      (
+        await webhook('payment.failed', {
+          paymentId: declined.providerPaymentId,
+          reason: 'card_declined',
+        })
+      ).status,
+    ).toBe(200);
+    expect((await webhook('payment.succeeded', success)).status).toBe(200);
+    expect(await eventsOf(first.id, ORDER_EVENTS.placed)).toHaveLength(1);
+    expect(await eventsOf(second.id, ORDER_EVENTS.placed)).toHaveLength(0);
+    expect((await fx.paymentOf(first.id)).status).toBe('paid');
+    expect((await fx.paymentOf(second.id)).status).toBe('failed');
+    const status = await c.call('get', '/checkouts/' + checkout.body.id + '/payment-status');
+    expect(status.body.status).toBe('partially_paid');
+  });
+
   it('a charge with another amount is flagged and not released', async () => {
     const s = await onlineShop();
     const { orderId } = await placedOnline(s);
