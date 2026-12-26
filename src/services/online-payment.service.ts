@@ -282,7 +282,20 @@ async function markPaid(
         and(eq(paymentSessions.id, payment.paymentSessionId), isNull(paymentSessions.confirmedAt)),
       )
       .returning({ checkoutId: paymentSessions.checkoutId });
-    if (first) {
+    const prior =
+      first &&
+      (await tx
+        .select({ id: paymentSessions.id })
+        .from(paymentSessions)
+        .where(
+          and(
+            eq(paymentSessions.checkoutId, first.checkoutId),
+            isNotNull(paymentSessions.confirmedAt),
+            sql`${paymentSessions.id} <> ${payment.paymentSessionId}`,
+          ),
+        )
+        .limit(1));
+    if (first && !prior?.length) {
       const orders = await tx
         .select({ id: restaurantOrders.id, customerId: restaurantOrders.customerId })
         .from(restaurantOrders)
@@ -683,25 +696,6 @@ export async function runPaymentExpiry(db: Db, providers: PaymentProviders, now 
   const cutoff = new Date(
     now.getTime() - (PAYMENT_SESSION_MINUTES + PAYMENT_EXPIRY_GRACE_MINUTES) * 60_000,
   );
-  const due = await db
-    .select({ id: payments.id })
-    .from(payments)
-    .innerJoin(restaurantOrders, eq(restaurantOrders.id, payments.restaurantOrderId))
-    .where(
-      and(
-        eq(payments.status, 'pending'),
-        eq(restaurantOrders.status, 'awaiting_payment'),
-        lte(restaurantOrders.createdAt, cutoff),
-      ),
-    )
-    .limit(500);
-  let expired = 0;
-  for (const { id } of due) {
-    await db.transaction(async (tx) => {
-      const payment = await lockPayment(tx, eq(payments.id, id));
-      if (payment && (await failPayment(tx, payment, 'payment_timeout', now))) expired++;
-    });
-  }
   const sessions = await db
     .update(paymentSessions)
     .set({ status: 'expired', updatedAt: now })
@@ -722,6 +716,25 @@ export async function runPaymentExpiry(db: Db, providers: PaymentProviders, now 
       .catch((err: unknown) =>
         logger.warn({ err, sessionId: s.id }, 'Closing a payment session at the provider failed'),
       );
+  }
+  const due = await db
+    .select({ id: payments.id })
+    .from(payments)
+    .innerJoin(restaurantOrders, eq(restaurantOrders.id, payments.restaurantOrderId))
+    .where(
+      and(
+        eq(payments.status, 'pending'),
+        eq(restaurantOrders.status, 'awaiting_payment'),
+        lte(restaurantOrders.createdAt, cutoff),
+      ),
+    )
+    .limit(500);
+  let expired = 0;
+  for (const { id } of due) {
+    await db.transaction(async (tx) => {
+      const payment = await lockPayment(tx, eq(payments.id, id));
+      if (payment && (await failPayment(tx, payment, 'payment_timeout', now))) expired++;
+    });
   }
   return { expired, sessions: sessions.length };
 }
@@ -747,7 +760,11 @@ export async function reconcilePayments(db: Db, providers: PaymentProviders, now
   for (const name of providers.names) {
     const provider: PaymentProvider = providers.get(name)!;
     if (!provider.listCharges) continue;
-    const charges = await provider.listCharges({ from, to });
+    const accounts = await db
+      .select({ id: paymentAccounts.accountId })
+      .from(paymentAccounts)
+      .where(eq(paymentAccounts.provider, name));
+    const charges = await provider.listCharges({ from, to, accounts: accounts.map((a) => a.id) });
     const ours = await db
       .select()
       .from(payments)
@@ -1012,6 +1029,12 @@ export function createOnlinePaymentService({
             eq(payments.status, 'pending'),
           ),
         );
+      // Stripe direct charges use one hosted page per restaurant. The status endpoint
+      // opens the next page only after the current payment has been settled.
+      if (provider.separateSessions) {
+        rows.sort((a, b) => a.order.orderNumber.localeCompare(b.order.orderNumber));
+        rows.splice(1);
+      }
       if (!rows.length || rows.some((r) => !r.account)) return null;
       const method = METHOD_OF[rows[0]!.payment.method]!;
       let created: Awaited<ReturnType<PaymentProvider['createSession']>>;
@@ -1066,7 +1089,6 @@ export function createOnlinePaymentService({
       } catch (err) {
         if (getPgErrorCode(err) !== '23505') throw err;
         // Another request opened a page first: close ours and use theirs.
-        await provider.expireSession(created.sessionId).catch(() => undefined);
         const [theirs] = await db
           .select()
           .from(paymentSessions)
@@ -1074,6 +1096,8 @@ export function createOnlinePaymentService({
             and(eq(paymentSessions.checkoutId, checkoutId), eq(paymentSessions.status, 'open')),
           )
           .limit(1);
+        if (theirs?.providerSessionId !== created.sessionId)
+          await provider.expireSession(created.sessionId).catch(() => undefined);
         return theirs ?? null;
       }
     },
@@ -1092,7 +1116,8 @@ export function createOnlinePaymentService({
     ) {
       const provider = providers.get(providerName);
       if (!provider) throw Errors.notFound('Payment provider');
-      const event = provider.verifyWebhook(rawBody, headers);
+      const event = await provider.verifyWebhook(rawBody, headers);
+      if (event === 'ignored') return { ignored: true };
       if (!event) throw OnlinePaymentErrors.webhookInvalid();
       return db.transaction(async (tx) => {
         const [stored] = await tx

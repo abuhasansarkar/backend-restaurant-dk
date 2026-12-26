@@ -2,8 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { verifySandboxSignature } from '../pos/terminal-provider.js';
 
 /**
- * Online payment providers (F25, payment architecture doc §6). One adapter per PSP; the first
- * real one is decided in D11 (Stripe Connect is the candidate). Every restaurant has its own
+ * Online payment providers (F25, payment architecture doc §6). Stripe Connect uses one hosted page
+ * per restaurant, with sequential payments. Every restaurant has its own
  * connected account and is the merchant of record (D12 recommendation: direct charges): one charge
  * per restaurant order, settled to that restaurant. The platform never holds restaurant funds and
  * takes no fee. Card data never touches our servers: customers pay on the PSP's hosted page.
@@ -97,6 +97,7 @@ export class PaymentProviderError extends Error {
 
 export interface PaymentProvider {
   readonly name: string;
+  readonly separateSessions?: boolean;
   readonly methods: readonly OnlineMethod[];
   /** A PSP-hosted onboarding (KYC) page for a restaurant; creates the account on first call. */
   createOnboardingLink(p: {
@@ -125,9 +126,12 @@ export interface PaymentProvider {
     idempotencyKey: string;
   }): Promise<{ providerRefundId: string }>;
   /** The PSP's charges in a time range; absent = the adapter cannot reconcile. */
-  listCharges?(p: { from: Date; to: Date }): Promise<ProviderCharge[]>;
+  listCharges?(p: { from: Date; to: Date; accounts: string[] }): Promise<ProviderCharge[]>;
   /** A pushed event after checking its signature against the raw body; null = rejected. */
-  verifyWebhook(rawBody: Buffer, headers: Record<string, string | undefined>): PaymentEvent | null;
+  verifyWebhook(
+    rawBody: Buffer,
+    headers: Record<string, string | undefined>,
+  ): PaymentEvent | null | Promise<PaymentEvent | null | 'ignored'>;
 }
 
 /** The adapters this process knows. The first one takes new checkouts and onboarding. */

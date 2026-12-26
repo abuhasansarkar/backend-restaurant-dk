@@ -9,6 +9,9 @@
   },
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/server.ts",
+    "infra:local": "docker compose -f docker-compose.yml -f compose.local.yml up -d --wait",
+    "check:local": "tsx src/scripts/check-local.ts",
+    "check:launch": "tsx src/scripts/check-launch.ts",
     "dev:worker": "tsx watch --clear-screen=false src/worker.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
@@ -57,6 +60,7 @@
     "rate-limiter-flexible": "^11.7.1",
     "sharp": "^0.35.6",
     "socket.io": "^4.8.4",
+    "stripe": "^23.4.0",
     "uuid": "^14.0.3",
     "web-push": "^4.0.0",
     "zod": "^4.6.7"

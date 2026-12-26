@@ -59,7 +59,7 @@ const io = attachRealtime(server, {
   origins: config.corsOrigins,
 });
 
-server.listen(env.PORT, () => {
+server.listen({ port: env.PORT, host: env.HOST }, () => {
   logger.info({ port: env.PORT, env: env.NODE_ENV }, 'API listening');
 });
 

@@ -11,6 +11,7 @@ const envBool = () => z.preprocess(emptyToUndefined, z.stringbool().optional());
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  HOST: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
@@ -157,6 +158,14 @@ const envSchema = z.object({
    * Development and tests only: a sandbox PSP stands in for the undecided provider (D11) under
    * provider name "default", with webhooks signed by this secret. Unset = no online payments.
    */
+  STRIPE_TEST_KEY: z.preprocess(
+    emptyToUndefined,
+    z.string().startsWith('sk_test_').min(16).optional(),
+  ),
+  STRIPE_CONNECT_WEBHOOK_SECRET: z.preprocess(
+    emptyToUndefined,
+    z.string().startsWith('whsec_').min(16).optional(),
+  ),
   PAYMENTS_SANDBOX_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
 
   /** Check new passwords against Have I Been Pwned (k-anonymity range API). */
@@ -170,6 +179,21 @@ const envSchema = z.object({
 });
 
 const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
+  if (env.STRIPE_TEST_KEY || env.STRIPE_CONNECT_WEBHOOK_SECRET) {
+    if (
+      !env.STRIPE_TEST_KEY ||
+      !env.STRIPE_CONNECT_WEBHOOK_SECRET ||
+      env.NODE_ENV === 'production' ||
+      env.PAYMENTS_SANDBOX_WEBHOOK_SECRET
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_TEST_KEY'],
+        message:
+          'Stripe requires both test credentials, a non-production environment and the sandbox adapter disabled',
+      });
+    }
+  }
   if (env.FRONTEND_REVALIDATE_URL && !env.REVALIDATE_SECRET) {
     ctx.addIssue({
       code: 'custom',

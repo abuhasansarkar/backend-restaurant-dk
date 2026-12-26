@@ -1,3 +1,5 @@
+import Stripe from 'stripe';
+import { StripeConnectProvider } from '../integrations/payments/stripe-connect.js';
 import {
   FakeCvrProvider,
   ManualCvrProvider,
@@ -160,8 +162,16 @@ export function createTerminalProviders(env: Env): TerminalProviders {
   );
 }
 
-/** F25: online payment providers. Only the sandbox exists until the PSP is chosen (D11). */
+/** F25: online payment providers. Stripe Connect test mode or the local sandbox. */
 export function createPaymentProviders(env: Env): PaymentProviders {
+  if (env.STRIPE_TEST_KEY && env.STRIPE_CONNECT_WEBHOOK_SECRET) {
+    return new PaymentProviders([
+      new StripeConnectProvider(
+        new Stripe(env.STRIPE_TEST_KEY, { timeout: 10000, maxNetworkRetries: 1 }),
+        env.STRIPE_CONNECT_WEBHOOK_SECRET,
+      ),
+    ]);
+  }
   return new PaymentProviders(
     env.PAYMENTS_SANDBOX_WEBHOOK_SECRET
       ? [new SandboxPaymentProvider('default', env.PAYMENTS_SANDBOX_WEBHOOK_SECRET)]

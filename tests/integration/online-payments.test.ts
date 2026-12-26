@@ -378,6 +378,50 @@ describe('online payments · checkout and release', () => {
     });
   });
 
+  it('opens separate restaurant sessions sequentially and confirms the checkout once', async () => {
+    const adapter = infra.deps.paymentsSandbox;
+    Object.defineProperty(adapter, 'separateSessions', { value: true, configurable: true });
+    try {
+      const shops = [await onlineShop(), await onlineShop()];
+      const c = await fx.customer();
+      await c.call('get', '/cart');
+      for (const shop of shops) {
+        expect((await c.call('post', '/cart/items', { itemId: shop.dish.id })).status).toBe(201);
+      }
+      const checkout = await c.call(
+        'post',
+        '/checkouts',
+        {
+          groups: shops.map(({ id }) => ({
+            restaurantId: id,
+            fulfilment: 'pickup',
+            paymentMethod: 'online_card',
+          })),
+        },
+        { 'Idempotency-Key': 'mixed-' + uuidv7() },
+      );
+      expect(checkout.status, JSON.stringify(checkout.body)).toBe(201);
+      expect(checkout.body.orders).toHaveLength(2);
+
+      const path = '/checkouts/' + checkout.body.id + '/payment-status';
+      const first = checkout.body.paymentSession.sessionId;
+      expect((await c.call('get', path)).body.session.sessionId).toBe(first);
+      await pay(first);
+      const next = (await c.call('get', path)).body;
+      expect(next.status).toBe('awaiting_payment');
+      expect(next.orders.map((o: { paymentStatus: string }) => o.paymentStatus).sort()).toEqual([
+        'paid',
+        'pending',
+      ]);
+      expect(next.session.sessionId).not.toBe(first);
+      await pay(next.session.sessionId);
+      expect((await c.call('get', path)).body.status).toBe('paid');
+      expect(await eventsOf(checkout.body.id, ORDER_EVENTS.checkoutPlaced)).toHaveLength(1);
+    } finally {
+      Reflect.deleteProperty(adapter, 'separateSessions');
+    }
+  });
+
   it('releases only the paid restaurant after a mixed two-restaurant checkout', async () => {
     const shops = [await onlineShop(), await onlineShop()];
     const c = await fx.customer();

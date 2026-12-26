@@ -11,11 +11,15 @@
 
 ## Direct merchant payments
 
-The launch requires a single checkout, separate direct charges to restaurants and no platform custody. Confirm eligibility for Denmark, DKK, seller onboarding, payment methods including MobilePay, statement descriptors, fees, dispute handling and refunds in writing before implementation.
+The selected model uses [Stripe Connect direct charges](https://docs.stripe.com/connect/direct-charges). A cart can contain several restaurants. Each online order has a separate hosted Checkout page on its restaurant's connected account. The next page becomes available on the order screen after the previous payment settles. Paid orders proceed independently. The original 30-minute payment window applies across all pages. Keep the worker running to close unpaid sessions.
 
-- [PayPal multiseller](https://developer.paypal.com/platforms/checkout/standard/customize/multiseller-payments) documents one checkout with separate seller transactions. Evaluate first. Map each purchase unit to the internal payment reference and restaurant. Store capture IDs for refunds. Verify each amount, currency and seller. Reconcile pending or timed-out captures before retrying. A partially completed order must emit individual results. Never translate it to session.completed, which releases every order.
-- [Stripe direct charges](https://docs.stripe.com/connect/direct-charges) apply to a single connected account. [Separate charges and transfers](https://docs.stripe.com/connect/separate-charges-and-transfers) create a platform charge, so that alternative falls outside the approved model.
-- [Adyen splits](https://docs.adyen.com/marketplaces/split-transactions/split-payments-at-authorization/) allocate a payment across balance accounts. Confirm direct merchant settlement and liability before reconsidering.
+### Test mode
+
+1. In an isolated development environment, clear PAYMENTS_SANDBOX_WEBHOOK_SECRET and configure STRIPE_TEST_KEY and STRIPE_CONNECT_WEBHOOK_SECRET privately. The adapter rejects live keys and production mode. Restart the API and worker.
+2. Forward Stripe **connected account** test events to /api/v1/webhooks/payments/stripe. Subscribe to account.updated, checkout.session.completed, checkout.session.expired, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, refund.created, refund.updated and charge.dispute.created. Use the signing secret for this destination. Match the event version to the installed SDK.
+3. Onboard two test restaurants through their merchant payment account screens. Verify each account can accept the intended payment methods in DKK. Enable payments.online_enabled only in that test environment. Verify card and MobilePay separately.
+4. Confirm both receipts, individual webhook releases, cancellation of the second payment, retries, refunds and reconciliation. A browser redirect alone never marks an order paid. Test-mode accounts and data must remain separate from production.
+5. Live payments require separate implementation and approval after the provider tests. Confirm production credentials, settlement, fees, dispute handling, monitoring, legal copy and physical terminal support before launch.
 
 ## Pilot acceptance
 
