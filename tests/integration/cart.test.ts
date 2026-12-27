@@ -707,3 +707,26 @@ describe('cart · owners', () => {
     expect(groupOf(res.body, s).lines[0]!.qty).toBe(1);
   });
 });
+
+it('retains a native guest cart by header without issuing a browser cart cookie', async () => {
+  const s = await shop('Native');
+  const r = await request(app)
+    .post('/api/v1/cart/items')
+    .set('X-RDK-Client', 'native')
+    .send(pizzaBody(s))
+    .expect(201);
+  const token = r.headers['x-cart-token']!;
+  expect(token).toBeTruthy();
+  expect(String(r.headers['set-cookie'])).not.toContain('rdk_cart');
+  const restored = await request(app)
+    .get('/api/v1/cart')
+    .set('X-RDK-Client', 'native')
+    .set('X-Cart-Token', token)
+    .expect(200);
+  expect(groupOf(restored.body, s).lines).toHaveLength(1);
+  await request(app)
+    .get('/api/v1/cart')
+    .set('Cookie', 'rdk_cart=' + token)
+    .set('X-RDK-Client', 'native')
+    .expect(403);
+});

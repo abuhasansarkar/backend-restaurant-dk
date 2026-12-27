@@ -136,6 +136,24 @@ describe('notifications · customer journey', () => {
     await drain(); // skip events of earlier fixtures
   });
 
+  it('checks the current browser keys and owner without moving a subscription', async () => {
+    const a = await verifiedCustomer(),
+      b = await verifiedCustomer();
+    const input = subscription(),
+      path = '/me/push-subscriptions';
+    const saved = await a.call('post', path, input);
+    expect(saved.status).toBe(201);
+    const check = (who: Client, body = input) => who.call('post', path + '/status', body);
+    expect((await check(b)).body).toEqual({ id: null });
+    expect(
+      (await check(a, { ...input, keys: { ...input.keys, auth: 'b'.repeat(22) } })).body,
+    ).toEqual({ id: null });
+    expect((await check(a)).body).toEqual({ id: saved.body.id });
+    await b.call('post', path, input);
+    expect((await check(a)).body).toEqual({ id: null });
+    expect((await check(b)).body).toEqual({ id: saved.body.id });
+  });
+
   it('pickup: confirmation, accepted (SMS without push), ready, receipt; a retry sends nothing twice', async () => {
     const s = await shop('Pizzeria Notif');
     const c = await verifiedCustomer();
@@ -322,6 +340,11 @@ describe('notifications · customer journey', () => {
       .from(notifications)
       .where(eq(notifications.recipient, guestPhone));
     expect(summary(rows)).toEqual(['order.rejected:sms:sent']);
+    expect(
+      infra.deps.push.sent.some(
+        (m) => m.target.endpoint === sub!.endpoint && m.payload.title === 'Order declined',
+      ),
+    ).toBe(true);
     const text = sms.sent.find((m) => m.to === guestPhone)!.text;
     expect(text).toMatch(
       /^Sorry, Guest Sushi could not take your order .+ \(too busy right now\)\./,
@@ -333,6 +356,22 @@ describe('notifications · customer journey', () => {
       .delete(`/api/v1/me/push-subscriptions/${subId}`)
       .set('Authorization', await bearerFor((await user('stranger')).id));
     expect(del.status).toBe(404);
+  });
+
+  it('pushes one delivery confirmation after the order auto-completes', async () => {
+    const s = await shop('Delivered Grill');
+    const { o, c } = await fx.acceptedDelivery(s, { ready: true });
+    await subscribe(c);
+    const task = await fx.onTheRoad(s, o.id);
+    const done = await fx.driverApi(s.staff.driver.bearer)('post', '/tasks/' + task + '/complete', {
+      method: 'cash',
+      collectedAmountOre: 13000,
+    });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    await drain();
+    expect(
+      summary(await messagesFor(c.user.id)).filter((x) => x.startsWith('order.delivered')),
+    ).toEqual(['order.delivered:push:sent']);
   });
 
   it('driver gets the assignment by push and in-app; a failed delivery: customer SMS, managers push', async () => {
@@ -352,6 +391,9 @@ describe('notifications · customer journey', () => {
     await drain();
 
     const { orderNumber } = await orderRow(o.id);
+    expect(
+      infra.deps.push.sent.slice(pushes).some((p) => p.payload.url === '/delivery/task/' + taskId),
+    ).toBe(true);
     const titles = infra.deps.push.sent.slice(pushes).map((p) => p.payload.title);
     expect(titles).toContain('Ny levering');
     expect(titles).toContain('Levering mislykkedes');
@@ -403,6 +445,30 @@ describe('notifications · customer journey', () => {
 });
 
 describe('notifications · admin templates', () => {
+  it('sends the admin push template only to their own subscribed browser', async () => {
+    const admin = await user('push-admin', true);
+    const auth = await bearerFor(admin.id, 'super');
+    const path = '/api/v1/admin/notification-templates/order.delivered/push/en/test';
+    const input = subscription();
+    await request(app)
+      .post('/api/v1/me/push-subscriptions')
+      .set('Authorization', auth)
+      .send(input)
+      .expect(201);
+    const start = infra.deps.push.sent.length;
+    const result = await request(app).post(path).set('Authorization', auth).expect(200);
+    expect(result.body.status).toBe('sent');
+    expect(infra.deps.push.sent.slice(start).map((m) => m.target.endpoint)).toEqual([
+      input.endpoint,
+    ]);
+    const metrics = await request(app)
+      .get('/api/v1/admin/metrics/push')
+      .set('Authorization', auth)
+      .expect(200);
+    expect(metrics.body.used).toBeGreaterThan(0);
+    expect(metrics.body.sent).toBeGreaterThan(0);
+  });
+
   it('list, view, save (validated, audited), used for the next message, preview, test send, reset', async () => {
     const admin = await user('notif-admin', true);
     const auth = await bearerFor(admin.id, 'super');

@@ -317,3 +317,19 @@ registry.registerPath({
     401: problemResponse('UNAUTHORIZED'),
   },
 });
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/checkouts/recover',
+  tags: ['Checkout'],
+  summary: 'Recover a committed checkout for the current user or verified guest',
+  request: { headers: z.object({ 'idempotency-key': z.string() }) },
+  responses: {
+    200: {
+      description: 'Committed checkout id or null',
+      ...json(z.object({ checkoutId: z.uuid().nullable() })),
+    },
+    400: problemResponse('Invalid key'),
+    403: problemResponse('Verify phone first'),
+  },
+});

@@ -327,21 +327,19 @@ export function createOrderService({ db }: { db: Db }) {
   async function detail(tx: DbOrTx, order: RestaurantOrder): Promise<MerchantOrderDetail> {
     const [parts] = await withDeliveries(tx, await loadOrderParts(tx, [{ order, slug: null }]));
     const paymentId = parts!.payment?.id;
-    const [history, transactions, refundRows] = await Promise.all([
-      statusHistory(tx, order.id),
-      paymentId
-        ? tx
-            .select()
-            .from(paymentTransactions)
-            .where(eq(paymentTransactions.paymentId, paymentId))
-            .orderBy(asc(paymentTransactions.createdAt))
-        : [],
-      tx
-        .select()
-        .from(refunds)
-        .where(eq(refunds.restaurantOrderId, order.id))
-        .orderBy(asc(refunds.createdAt)),
-    ]);
+    const history = await statusHistory(tx, order.id);
+    const transactions = await (paymentId
+      ? tx
+          .select()
+          .from(paymentTransactions)
+          .where(eq(paymentTransactions.paymentId, paymentId))
+          .orderBy(asc(paymentTransactions.createdAt))
+      : []);
+    const refundRows = await tx
+      .select()
+      .from(refunds)
+      .where(eq(refunds.restaurantOrderId, order.id))
+      .orderBy(asc(refunds.createdAt));
     return { ...parts!, history, transactions, refunds: refundRows };
   }
 

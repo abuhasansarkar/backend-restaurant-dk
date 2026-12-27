@@ -223,6 +223,7 @@ describe('online payments · restaurant account (owner)', () => {
     expect(before.status).toBe(200);
     expect(before.body).toEqual({
       provider: 'default',
+      live: false,
       account: null,
       platformEnabled: true,
       available: false,

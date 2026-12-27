@@ -1,3 +1,4 @@
+import { nativeDevices } from '../models/mobile.js';
 import { hash, verify } from '@node-rs/argon2';
 import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
@@ -34,6 +35,7 @@ export const AUTH_EVENTS = {
 } as const;
 
 export interface RequestMeta {
+  native?: boolean;
   ip?: string;
   userAgent?: string;
   requestId?: string;
@@ -170,6 +172,8 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
     const accessToken = await tokens.signAccess({
       userId: user.id,
       sessionId: familyId,
+      managed: true,
+      ...(opts.meta.native ? { native: true } : {}),
       mfa: opts.mfa,
       ...(adminRole ? { adminRole } : {}),
     });
@@ -189,6 +193,7 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
       .update(refreshTokens)
       .set({ revokedAt: new Date() })
       .where(and(eq(refreshTokens.familyId, familyId), isNull(refreshTokens.revokedAt)));
+    await tx.delete(nativeDevices).where(eq(nativeDevices.familyId, familyId));
   }
 
   async function revokeAllForUser(tx: DbOrTx, userId: string) {
@@ -196,6 +201,7 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
       .update(refreshTokens)
       .set({ revokedAt: new Date() })
       .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+    await tx.delete(nativeDevices).where(eq(nativeDevices.userId, userId));
   }
 
   return {

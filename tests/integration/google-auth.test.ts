@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Express } from 'express';
@@ -320,4 +321,23 @@ describe('Google sign-in and privacy (F22)', () => {
       await infra.deps.db.select().from(userIdentities).where(eq(userIdentities.userId, userId)),
     ).toHaveLength(0);
   });
+});
+
+it('binds native Google codes to the verifier and consumes them once', async () => {
+  const verifier = 'v'.repeat(48);
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const { res, jar } = await signInAs(
+    { email: 'nativegoogle@example.dk' },
+    '?mobileChallenge=' + challenge,
+  );
+  expect(jar.has('rdk_refresh')).toBe(false);
+  const code = new URL(res.headers.location!).hash.slice(6);
+  const exchange = (value: string) =>
+    request(app)
+      .post('/api/v1/mobile/auth/google/exchange')
+      .set('x-rdk-client', 'native')
+      .send({ code, verifier: value });
+  await exchange('a'.repeat(48)).expect(401);
+  await exchange(verifier).expect(200);
+  await exchange(verifier).expect(401);
 });

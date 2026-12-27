@@ -29,14 +29,12 @@ export async function loadOrderParts(
 ): Promise<OrderWithParts[]> {
   const ids = orders.map((o) => o.order.id);
   if (ids.length === 0) return [];
-  const [pays, items] = await Promise.all([
-    db.select().from(payments).where(inArray(payments.restaurantOrderId, ids)),
-    db
-      .select()
-      .from(orderItems)
-      .where(inArray(orderItems.restaurantOrderId, ids))
-      .orderBy(asc(orderItems.sort)),
-  ]);
+  const pays = await db.select().from(payments).where(inArray(payments.restaurantOrderId, ids));
+  const items = await db
+    .select()
+    .from(orderItems)
+    .where(inArray(orderItems.restaurantOrderId, ids))
+    .orderBy(asc(orderItems.sort));
   const mods = items.length
     ? await db
         .select()

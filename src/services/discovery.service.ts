@@ -164,24 +164,22 @@ export async function hoursFor(db: DbOrTx, ids: string[], at: Date) {
   if (ids.length === 0) return out;
   for (const id of ids) out.set(id, { weekly: [], specials: [] });
   const today = toCopenhagenParts(at).date;
-  const [weekly, specials] = await Promise.all([
-    db
-      .select()
-      .from(openingHours)
-      .where(inArray(openingHours.restaurantId, ids))
-      .orderBy(asc(openingHours.weekday), asc(openingHours.opensAt)),
-    db
-      .select()
-      .from(specialHours)
-      .where(
-        and(
-          inArray(specialHours.restaurantId, ids),
-          gte(specialHours.date, addDays(today, -1)),
-          lte(specialHours.date, addDays(today, 8)),
-        ),
-      )
-      .orderBy(asc(specialHours.date), asc(specialHours.opensAt)),
-  ]);
+  const weekly = await db
+    .select()
+    .from(openingHours)
+    .where(inArray(openingHours.restaurantId, ids))
+    .orderBy(asc(openingHours.weekday), asc(openingHours.opensAt));
+  const specials = await db
+    .select()
+    .from(specialHours)
+    .where(
+      and(
+        inArray(specialHours.restaurantId, ids),
+        gte(specialHours.date, addDays(today, -1)),
+        lte(specialHours.date, addDays(today, 8)),
+      ),
+    )
+    .orderBy(asc(specialHours.date), asc(specialHours.opensAt));
   for (const w of weekly) out.get(w.restaurantId)!.weekly.push(weeklyRow(w));
   for (const s of specials) out.get(s.restaurantId)!.specials.push(specialEntry(s));
   return out;

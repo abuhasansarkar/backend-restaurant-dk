@@ -97,6 +97,7 @@ export class PaymentProviderError extends Error {
 
 export interface PaymentProvider {
   readonly name: string;
+  readonly live?: boolean;
   readonly separateSessions?: boolean;
   readonly methods: readonly OnlineMethod[];
   /** A PSP-hosted onboarding (KYC) page for a restaurant; creates the account on first call. */

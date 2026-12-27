@@ -561,25 +561,23 @@ export function createCheckoutService({
           }
           const customerId = actor.kind === 'customer' ? actor.userId : null;
           const restaurantIds = quote.groups.map((g) => g.restaurantId);
-          const [merchantRows, allergenRows] = await Promise.all([
-            tx
-              .select({
-                restaurantId: restaurants.id,
-                cvr: merchants.cvr,
-                legalName: merchants.legalName,
-              })
-              .from(restaurants)
-              .innerJoin(merchants, eq(merchants.id, restaurants.merchantId))
-              .where(inArray(restaurants.id, restaurantIds)),
-            tx
-              .select({
-                itemId: menuItemAllergens.itemId,
-                code: menuItemAllergens.allergenCode,
-                level: menuItemAllergens.level,
-              })
-              .from(menuItemAllergens)
-              .where(inArray(menuItemAllergens.restaurantId, restaurantIds)),
-          ]);
+          const merchantRows = await tx
+            .select({
+              restaurantId: restaurants.id,
+              cvr: merchants.cvr,
+              legalName: merchants.legalName,
+            })
+            .from(restaurants)
+            .innerJoin(merchants, eq(merchants.id, restaurants.merchantId))
+            .where(inArray(restaurants.id, restaurantIds));
+          const allergenRows = await tx
+            .select({
+              itemId: menuItemAllergens.itemId,
+              code: menuItemAllergens.allergenCode,
+              level: menuItemAllergens.level,
+            })
+            .from(menuItemAllergens)
+            .where(inArray(menuItemAllergens.restaurantId, restaurantIds));
 
           const [checkout] = await tx
             .insert(checkouts)

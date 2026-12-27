@@ -51,6 +51,20 @@ export function createNotificationController({
       res.json({ publicKey: vapidPublicKey });
     }) satisfies RequestHandler,
 
+    browserStatus: (async (req, res) => {
+      res
+        .set('Cache-Control', 'private, no-store')
+        .json(
+          await notifications.browserStatus(pushOwner(req), req.valid.body as PushSubscriptionBody),
+        );
+    }) satisfies RequestHandler,
+
+    pushMetrics: (async (_req, res) => {
+      res
+        .set('Cache-Control', 'private, no-store')
+        .json({ configured: !!vapidPublicKey, ...(await notifications.pushMetrics()) });
+    }) satisfies RequestHandler,
+
     subscribe: (async (req, res) => {
       const sub = await notifications.subscribe(
         pushOwner(req),

@@ -66,14 +66,12 @@ async function details(tx: DbOrTx, rows: Combo[]): Promise<ComboDetail[]> {
   const choices = [...data.choicesBySlot.values()].flat();
   const itemIds = [...new Set(choices.map((c) => c.itemId))];
   const variantIds = [...new Set(choices.flatMap((c) => (c.variantId ? [c.variantId] : [])))];
-  const [items, variants] = await Promise.all([
-    itemIds.length
-      ? tx.select().from(menuItems).where(inArray(menuItems.id, itemIds))
-      : Promise.resolve([]),
-    variantIds.length
-      ? tx.select().from(itemVariants).where(inArray(itemVariants.id, variantIds))
-      : Promise.resolve([]),
-  ]);
+  const items = await (itemIds.length
+    ? tx.select().from(menuItems).where(inArray(menuItems.id, itemIds))
+    : Promise.resolve([]));
+  const variants = await (variantIds.length
+    ? tx.select().from(itemVariants).where(inArray(itemVariants.id, variantIds))
+    : Promise.resolve([]));
   return rows.map((combo) => ({
     combo,
     slots: (data.slotsByCombo.get(combo.id) ?? []).map((slot) => ({
@@ -128,24 +126,20 @@ async function checkRefs(
   }
   if (!input.slots) return;
   const itemIds = [...new Set(input.slots.flatMap((s) => s.choices.map((c) => c.itemId)))];
-  const [items, variants] = await Promise.all([
-    tx
-      .select({ id: menuItems.id })
-      .from(menuItems)
-      .where(
-        and(
-          inArray(menuItems.id, itemIds),
-          eq(menuItems.restaurantId, restaurantId),
-          isNull(menuItems.deletedAt),
-        ),
+  const items = await tx
+    .select({ id: menuItems.id })
+    .from(menuItems)
+    .where(
+      and(
+        inArray(menuItems.id, itemIds),
+        eq(menuItems.restaurantId, restaurantId),
+        isNull(menuItems.deletedAt),
       ),
-    tx
-      .select({ id: itemVariants.id, itemId: itemVariants.itemId })
-      .from(itemVariants)
-      .where(
-        and(inArray(itemVariants.itemId, itemIds), eq(itemVariants.restaurantId, restaurantId)),
-      ),
-  ]);
+    );
+  const variants = await tx
+    .select({ id: itemVariants.id, itemId: itemVariants.itemId })
+    .from(itemVariants)
+    .where(and(inArray(itemVariants.itemId, itemIds), eq(itemVariants.restaurantId, restaurantId)));
   const known = new Set(items.map((i) => i.id));
   input.slots.forEach((s, i) =>
     s.choices.forEach((c, j) => {

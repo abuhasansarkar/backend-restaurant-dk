@@ -24,6 +24,7 @@ export class StripeConnectProvider implements PaymentProvider {
   constructor(
     private readonly stripe: Stripe,
     private readonly secret: string,
+    readonly live = false,
   ) {}
 
   private async request<T>(call: () => Promise<T>): Promise<T> {
@@ -86,7 +87,7 @@ export class StripeConnectProvider implements PaymentProvider {
         },
         { stripeAccount: charge.accountId, idempotencyKey: 'checkout:' + charge.reference },
       );
-      if (!s.url || s.livemode || s.status !== 'open')
+      if (!s.url || s.livemode !== this.live || s.status !== 'open')
         throw new PaymentProviderError('Invalid Stripe session');
       const sessionId = scoped(charge.accountId, s.id);
       return {
@@ -115,7 +116,7 @@ export class StripeConnectProvider implements PaymentProvider {
         !intent ||
         session.currency !== 'dkk' ||
         session.payment_status !== 'paid' ||
-        session.livemode
+        session.livemode !== this.live
       )
         throw new PaymentProviderError('Invalid Stripe charge');
       const refund = await this.stripe.refunds.create(
@@ -138,7 +139,7 @@ export class StripeConnectProvider implements PaymentProvider {
       return null;
     }
     const account = e.account;
-    if (!account || e.livemode) return null;
+    if (!account || e.livemode !== this.live) return null;
     const base = { id: e.id, occurredAt: asDate(e.created) };
     switch (e.type) {
       case 'account.updated': {
@@ -224,7 +225,8 @@ export class StripeConnectProvider implements PaymentProvider {
         { stripeAccount: accountId },
       );
       for await (const s of sessions) {
-        if (!s.metadata?.restaurantPayment || s.currency !== 'dkk' || s.livemode) continue;
+        if (!s.metadata?.restaurantPayment || s.currency !== 'dkk' || s.livemode !== this.live)
+          continue;
         const pi = s.payment_intent;
         const charge = pi && typeof pi !== 'string' ? pi.latest_charge : null;
         rows.push({

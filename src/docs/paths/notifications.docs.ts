@@ -68,6 +68,43 @@ const admin = (
   } as Parameters<typeof registry.registerPath>[0]);
 
 // ---------- Push and in-app (anyone) ----------
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/me/push-subscriptions/status',
+  tags: ['Notifications'],
+  summary:
+    'Match this browser against the current user or verified guest without transferring ownership',
+  request: { body: json(nv.pushSubscriptionBody) },
+  responses: {
+    200: { description: 'Matching ID or null', ...json(z.object({ id: z.uuid().nullable() })) },
+    401: problemResponse('UNAUTHORIZED'),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/admin/metrics/push',
+  tags: ['Admin'],
+  'x-permissions': ['admin.dashboard.read'],
+  summary:
+    'Web subscriptions and current statuses of push jobs created in the last 24 hours across web and native',
+  responses: {
+    200: {
+      description: 'Provider acceptance does not confirm display',
+      ...json(
+        z.object({
+          configured: z.boolean(),
+          registered: z.number(),
+          used: z.number(),
+          queued: z.number(),
+          sent: z.number(),
+          failed: z.number(),
+          skipped: z.number(),
+          delivered: z.number(),
+        }),
+      ),
+    },
+  },
+});
 
 registry.registerPath({
   method: 'get',

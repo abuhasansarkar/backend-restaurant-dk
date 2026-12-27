@@ -1,3 +1,4 @@
+import { activeSession } from '../services/native.service.js';
 import type { Server as HttpServer, IncomingMessage } from 'node:http';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { eq } from 'drizzle-orm';
@@ -110,7 +111,12 @@ export function attachRealtime(server: HttpServer, deps: RealtimeDeps): Server {
         typeof socket.handshake.auth?.token === 'string' ? socket.handshake.auth.token : undefined;
       const accessToken = bearer ?? cookies[COOKIES.access];
       const auth = accessToken ? await deps.tokens.verifyAccess(accessToken) : null;
-      const guestToken = cookies[COOKIES.guest];
+      if ((bearer && !auth) || (auth?.managed && !(await activeSession(deps.db, auth))))
+        return next(new Error('UNAUTHORIZED'));
+      const guestToken =
+        typeof socket.handshake.auth?.guestToken === 'string'
+          ? socket.handshake.auth.guestToken
+          : cookies[COOKIES.guest];
       const guest = guestToken ? await deps.tokens.verifyGuest(guestToken) : null;
       if (!auth && !guest) return next(new Error('UNAUTHORIZED'));
       (socket.data as SocketData) = { auth, guest };
@@ -149,6 +155,27 @@ export function attachRealtime(server: HttpServer, deps: RealtimeDeps): Server {
 
     // Staff removed or demoted (F03): leave restaurant rooms within a minute.
     const timer = setInterval(() => {
+      if (data.auth?.managed && !socket.handshake.auth?.token)
+        void activeSession(deps.db, data.auth)
+          .then((active) => {
+            if (!active) socket.disconnect(true);
+          })
+          .catch(() => socket.disconnect(true));
+      const token: unknown = socket.handshake.auth?.token;
+      if (typeof token === 'string' && data.auth) {
+        void deps.tokens
+          .verifyAccess(token)
+          .then(async (claims) => {
+            if (!claims || (claims.managed && !(await activeSession(deps.db, claims))))
+              socket.disconnect(true);
+          })
+          .catch(() => socket.disconnect(true));
+      }
+      const guest: unknown = socket.handshake.auth?.guestToken;
+      if (typeof guest === 'string')
+        void deps.tokens.verifyGuest(guest).then((c) => {
+          if (!c) socket.disconnect(true);
+        });
       for (const room of socket.rooms) {
         if (!STAFF_ROOM.test(room)) continue;
         canJoin(deps, data, room)

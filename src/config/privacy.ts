@@ -172,6 +172,15 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
       payload: { onAccountDeletion: 'delete', retention: '12 months' },
     },
   },
+  native_devices: {
+    personal: {
+      token: { onAccountDeletion: 'delete', retention: SESSION },
+      family_id: { onAccountDeletion: 'delete', retention: SESSION },
+    },
+  },
+  native_tickets: {
+    personal: { receipt: { onAccountDeletion: 'delete', retention: 'up to 24 hours' } },
+  },
   push_subscriptions: {
     personal: {
       guest_key: { onAccountDeletion: 'delete', retention: 'guests: 90 days unused' },

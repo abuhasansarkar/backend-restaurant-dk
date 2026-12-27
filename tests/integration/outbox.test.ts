@@ -170,7 +170,11 @@ describe('outbox relay · failures', () => {
           aborted = true;
         });
       });
-    const r = await relayOutboxBatch(db(), hang, { timeoutMs: 50 });
+    // PostgreSQL defaultNow() has microsecond precision and the test host uses
+    // millisecond Date values. Make the row eligible before testing the real timeout.
+    const [pending] = await db().select({ due: outbox.nextAttemptAt }).from(outbox);
+    const now = () => new Date(pending!.due.getTime() + 1);
+    const r = await relayOutboxBatch(db(), hang, { timeoutMs: 50, now });
     expect(r).toMatchObject({ claimed: 1, published: 0, failed: 1 });
     expect(aborted).toBe(true);
     const [row] = await db().select().from(outbox);

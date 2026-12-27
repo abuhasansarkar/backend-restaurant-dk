@@ -1,3 +1,4 @@
+import type { Redis } from 'ioredis';
 import express, { Router } from 'express';
 import type { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
 import type { AdminOpsController } from '../controllers/admin-ops.controller.js';
@@ -34,6 +35,7 @@ import {
 
 /** /api/v1/admin. Every route: admin role + completed TOTP + a named admin permission. */
 export function adminRoutes(c: {
+  redis: Redis;
   audit: ReturnType<typeof createAuditController>;
   merchants: ReturnType<typeof createAdminMerchantsController>;
   menu: MenuController;
@@ -52,6 +54,13 @@ export function adminRoutes(c: {
 
   // Dashboard and search (F21): every admin; search sections follow the admin's permissions.
   const dashboard = authorizeAdmin('admin.dashboard.read');
+  router.get('/metrics/push', dashboard, c.notifications.pushMetrics);
+  router.get('/metrics/worker', dashboard, async (_req, res) => {
+    const data = await c.redis.get('health:worker');
+    res
+      .set('Cache-Control', 'no-store')
+      .json({ online: !!data, metrics: data ? JSON.parse(data) : null });
+  });
   router.get('/metrics/live', dashboard, ops.metrics);
   router.get('/search', dashboard, validate({ query: av.searchQuery }), ops.search);
 

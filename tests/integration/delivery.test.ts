@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { Express } from 'express';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { handleDeliveryEvent } from '../../src/jobs/handlers/delivery-events.handler.js';
 import {
   deliveryAssignments,
@@ -116,6 +116,22 @@ describe('delivery · the happy path', () => {
       status: 'out_for_delivery',
       order: { status: 'out_for_delivery' },
     });
+    const update = (bearer: string) =>
+      request(app)
+        .put('/api/v1/delivery/tasks/' + taskId + '/location')
+        .set('Authorization', bearer)
+        .send({ lat: 55.67, lng: 12.56, accuracy: 10, at: new Date().toISOString() });
+    expect((await update(s.staff.driver.bearer)).status).toBe(204);
+    const tracking = '/orders/' + o.id + '/tracking';
+    expect((await c.call('get', tracking)).body.position.lat).toBe(55.67);
+    vi.stubEnv('DELIVERY_GPS_ENABLED', 'false');
+    try {
+      expect((await update(s.staff.driver.bearer)).status).toBe(404);
+      expect((await c.call('get', tracking)).status).toBe(404);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect((await request(app).get('/api/v1' + tracking)).status).toBe(404);
     const receipt = await c.call('get', `/checkouts/${o.checkoutId}`);
     expect(receipt.body.orders[0].status).toBe('out_for_delivery');
 
@@ -135,6 +151,8 @@ describe('delivery · the happy path', () => {
     });
     expect(done.status, JSON.stringify(done.body)).toBe(200);
     expect(done.body).toMatchObject({ status: 'delivered', order: { status: 'completed' } });
+    expect((await c.call('get', tracking)).status).toBe(404);
+    expect((await update(s.staff.driver.bearer)).status).toBe(404);
     expect(done.body.customer.phone).toContain('••'); // masked once finished
     expect(done.body.navigation).toBeNull();
 

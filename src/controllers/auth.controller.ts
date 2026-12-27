@@ -1,3 +1,6 @@
+import { ACCESS_TOKEN_TTL_SECONDS } from '../services/token.service.js';
+import type { Redis } from 'ioredis';
+import { createHash } from 'node:crypto';
 import type { Request, RequestHandler, Response } from 'express';
 import type { AuthConfig } from '../config/app-config.js';
 import type { AccessService } from '../services/access.service.js';
@@ -38,6 +41,7 @@ interface Deps {
 
 const meta = (req: Request): RequestMeta => ({
   requestId: req.requestId,
+  native: req.get('x-rdk-client') === 'native',
   ...(req.ip ? { ip: req.ip } : {}),
   ...(req.get('user-agent') ? { userAgent: req.get('user-agent') } : {}),
 });
@@ -46,14 +50,25 @@ export function createAuthController({ config, authService, otpService, tokens, 
   const memberships = async (userId: string) => membershipSummary(await access.get(userId));
 
   async function respondWithSession(res: Response, session: SessionResult) {
-    setSessionCookies(res, config, session);
-    res.json(
-      sessionView(session.user, {
+    const mobile = res.locals.mobile === true;
+    if (!mobile) setSessionCookies(res, config, session);
+    res.set('Cache-Control', 'no-store');
+    const credentials = mobile
+      ? {
+          accessToken: session.accessToken,
+          refreshToken: session.refreshToken,
+          refreshExpiresAt: session.refreshExpiresAt,
+          expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+        }
+      : {};
+    res.json({
+      ...credentials,
+      ...sessionView(session.user, {
         mfa: session.mfa,
         memberships: await memberships(session.user.id),
         ...(session.adminRole ? { adminRole: session.adminRole } : {}),
       }),
-    );
+    });
   }
 
   const register: RequestHandler = async (req, res) => {
@@ -79,25 +94,31 @@ export function createAuthController({ config, authService, otpService, tokens, 
   };
 
   const refresh: RequestHandler = async (req, res) => {
-    const token = req.cookies?.[COOKIES.refresh] as string | undefined;
+    const token = res.locals.mobile
+      ? String(req.body?.refreshToken ?? '')
+      : (req.cookies?.[COOKIES.refresh] as string | undefined);
     if (!token) throw new AppError('SESSION_INVALID', 401, 'Session expired, please log in');
     try {
       await respondWithSession(res, await authService.refresh(token, meta(req)));
     } catch (err) {
-      clearSessionCookies(res, config);
+      if (!res.locals.mobile) clearSessionCookies(res, config);
       throw err;
     }
   };
 
   const logout: RequestHandler = async (req, res) => {
-    await authService.logout(req.cookies?.[COOKIES.refresh] as string | undefined);
-    clearSessionCookies(res, config);
+    await authService.logout(
+      res.locals.mobile
+        ? String(req.body?.refreshToken ?? '')
+        : (req.cookies?.[COOKIES.refresh] as string | undefined),
+    );
+    if (!res.locals.mobile) clearSessionCookies(res, config);
     res.status(204).end();
   };
 
   const logoutAll: RequestHandler = async (req, res) => {
     await authService.logoutAll(req.auth!.userId, meta(req), actorRoleFromRequest(req));
-    clearSessionCookies(res, config);
+    if (!res.locals.mobile) clearSessionCookies(res, config);
     res.status(204).end();
   };
 
@@ -124,7 +145,7 @@ export function createAuthController({ config, authService, otpService, tokens, 
 
   const resetPassword: RequestHandler = async (req, res) => {
     await authService.resetPassword(req.valid.body as ResetPasswordBody, meta(req));
-    clearSessionCookies(res, config);
+    if (!res.locals.mobile) clearSessionCookies(res, config);
     res.status(204).end();
   };
 
@@ -181,7 +202,12 @@ export function createAuthController({ config, authService, otpService, tokens, 
       );
     }
     const phone = await otpService.verify(body);
-    setGuestCookie(res, config, await tokens.signGuest({ phone }));
+    const guestToken = await tokens.signGuest({ phone });
+    if (res.locals.mobile) {
+      res.json({ guest: { phone }, guestToken });
+      return;
+    }
+    setGuestCookie(res, config, guestToken);
     res.json({ guest: { phone } });
   };
 
@@ -196,7 +222,24 @@ export function createAuthController({ config, authService, otpService, tokens, 
     );
   };
 
+  const exchangeGoogle =
+    (redis: Redis): RequestHandler =>
+    async (req, res) => {
+      const { code, verifier } = req.valid.body as { code: string; verifier: string };
+      const challenge = createHash('sha256').update(verifier).digest('base64url');
+      const raw = await redis.getdel('oauth:mobile:' + challenge + ':' + code);
+      if (!raw) throw Errors.unauthorized();
+      const { identity, locale } = JSON.parse(raw) as {
+        identity: Parameters<AuthService['signInWithGoogle']>[0];
+        locale: 'da' | 'en';
+      };
+      await respondWithSession(
+        res,
+        await authService.signInWithGoogle(identity, { locale }, meta(req)),
+      );
+    };
   return {
+    exchangeGoogle,
     register,
     login,
     verifyTotp,

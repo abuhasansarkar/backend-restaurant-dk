@@ -129,23 +129,27 @@ export async function loadMenuData(
   if (itemIds.length === 0 || restaurantIds.length === 0) return empty;
   const items = await db.select().from(menuItems).where(inArray(menuItems.id, itemIds));
   const categoryIds = [...new Set(items.map((i) => i.categoryId))];
-  const [categories, variants, links, groups, options] = await Promise.all([
-    categoryIds.length
-      ? db.select().from(menuCategories).where(inArray(menuCategories.id, categoryIds))
-      : Promise.resolve([]),
-    db
-      .select()
-      .from(itemVariants)
-      .where(inArray(itemVariants.itemId, itemIds))
-      .orderBy(asc(itemVariants.sort), asc(itemVariants.createdAt)),
-    db
-      .select()
-      .from(menuItemModifierGroups)
-      .where(inArray(menuItemModifierGroups.itemId, itemIds))
-      .orderBy(asc(menuItemModifierGroups.sort)),
-    db.select().from(modifierGroups).where(inArray(modifierGroups.restaurantId, restaurantIds)),
-    db.select().from(modifierOptions).where(inArray(modifierOptions.restaurantId, restaurantIds)),
-  ]);
+  const categories = await (categoryIds.length
+    ? db.select().from(menuCategories).where(inArray(menuCategories.id, categoryIds))
+    : Promise.resolve([]));
+  const variants = await db
+    .select()
+    .from(itemVariants)
+    .where(inArray(itemVariants.itemId, itemIds))
+    .orderBy(asc(itemVariants.sort), asc(itemVariants.createdAt));
+  const links = await db
+    .select()
+    .from(menuItemModifierGroups)
+    .where(inArray(menuItemModifierGroups.itemId, itemIds))
+    .orderBy(asc(menuItemModifierGroups.sort));
+  const groups = await db
+    .select()
+    .from(modifierGroups)
+    .where(inArray(modifierGroups.restaurantId, restaurantIds));
+  const options = await db
+    .select()
+    .from(modifierOptions)
+    .where(inArray(modifierOptions.restaurantId, restaurantIds));
   const variantsByItem = new Map<string, VariantRow[]>();
   for (const v of variants)
     variantsByItem.set(v.itemId, [...(variantsByItem.get(v.itemId) ?? []), v]);
@@ -548,12 +552,10 @@ export async function priceCart(
     ...lines.flatMap((l) => (l.itemId ? [l.itemId] : [])),
     ...comboItemIds(comboData),
   ]);
-  const [restaurantRows, menu, hours, speed] = await Promise.all([
-    loadRestaurants(db, restaurantIds),
-    loadMenuData(db, restaurantIds, [...itemIds]),
-    hoursFor(db, restaurantIds, at),
-    getSetting(db, 'discovery.delivery_speed_kmh'),
-  ]);
+  const restaurantRows = await loadRestaurants(db, restaurantIds);
+  const menu = await loadMenuData(db, restaurantIds, [...itemIds]);
+  const hours = await hoursFor(db, restaurantIds, at);
+  const speed = await getSetting(db, 'discovery.delivery_speed_kmh');
 
   const groups: PricedGroup[] = [];
   for (const restaurantId of restaurantIds) {

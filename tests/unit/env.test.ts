@@ -48,3 +48,16 @@ describe('loadEnv', () => {
     ).toThrow(/DEV_SKIP_ADMIN_TOTP/);
   });
 });
+
+it('refuses live Connect in development or with mixed credentials', () => {
+  const live = {
+    STRIPE_LIVE_ENABLED: 'true',
+    STRIPE_LIVE_KEY: 'sk_live_local_fixture_only',
+    STRIPE_LIVE_WEBHOOK_SECRET: 'whsec_test_fixture',
+  };
+  expect(() => loadEnv({ ...valid, ...live })).toThrow(/STRIPE_LIVE_ENABLED/);
+  expect(() =>
+    loadEnv({ ...valid, ...live, NODE_ENV: 'production', STRIPE_TEST_KEY: 'sk_test_fixture_only' }),
+  ).toThrow(/STRIPE_LIVE_ENABLED/);
+  expect(loadEnv(valid).STRIPE_LIVE_ENABLED).toBe(false);
+});

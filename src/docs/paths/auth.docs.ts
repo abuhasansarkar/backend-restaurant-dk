@@ -280,6 +280,10 @@ registry.registerPath({
         .string()
         .optional()
         .openapi({ description: 'Relative path to return to, e.g. /r/demo-pizzeria' }),
+      mobileChallenge: z.string().optional().openapi({
+        description:
+          'Base64url SHA-256 of the native app verifier. Requests a single-use exchange code.',
+      }),
       login_hint: z.string().optional().openapi({ description: "Pre-fills Google's chooser" }),
     }),
   },

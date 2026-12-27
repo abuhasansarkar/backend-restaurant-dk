@@ -13,6 +13,11 @@ export const logger = pino({
   redact: {
     paths: [
       'req.headers.cookie',
+      'req.headers["x-cart-token"]',
+      'req.headers["x-guest-token"]',
+      'res.headers["x-cart-token"]',
+      '*.refreshToken',
+      '*.accessToken',
       'req.headers.authorization',
       'req.headers["x-csrf-token"]',
       'res.headers["set-cookie"]',

@@ -19,7 +19,7 @@ The selected model uses [Stripe Connect direct charges](https://docs.stripe.com/
 2. Forward Stripe **connected account** test events to /api/v1/webhooks/payments/stripe. Subscribe to account.updated, checkout.session.completed, checkout.session.expired, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, refund.created, refund.updated and charge.dispute.created. Use the signing secret for this destination. Match the event version to the installed SDK.
 3. Onboard two test restaurants through their merchant payment account screens. Verify each account can accept the intended payment methods in DKK. Enable payments.online_enabled only in that test environment. Verify card and MobilePay separately.
 4. Confirm both receipts, individual webhook releases, cancellation of the second payment, retries, refunds and reconciliation. A browser redirect alone never marks an order paid. Test-mode accounts and data must remain separate from production.
-5. Live payments require separate implementation and approval after the provider tests. Confirm production credentials, settlement, fees, dispute handling, monitoring, legal copy and physical terminal support before launch.
+5. The live adapter is disabled by default. Only after provider acceptance, configure STRIPE_LIVE_KEY and STRIPE_LIVE_WEBHOOK_SECRET separately in production, remove all sandbox and test values and set STRIPE_LIVE_ENABLED=true on both API and worker. Leave payments.online_enabled off until merchant onboarding and webhook checks pass. Never copy test account records into production. Confirm production credentials, settlement, fees, dispute handling, monitoring, legal copy and physical terminal support before launch.
 
 ## Pilot acceptance
 
@@ -30,3 +30,16 @@ Use two approved restaurants with licensed menus and images. First verify indepe
 The frontend workflow checks out the backend next to the frontend. Publish the backend seed changes first. The default backend branch is feat/f14-f15-orders-staff. Set the frontend repository variable BACKEND_REF to the reviewed backend commit SHA when available. For a private backend, configure BACKEND_READ_TOKEN with read-only contents access to that repository. Run cross-repository checks only on trusted code. Fork pull requests without access to this secret need a trusted rerun.
 
 Playwright uses a fresh demo database with the --e2e flag on the seed command for all-day opening hours. The --reset flag is for throwaway test data only. A real pilot must use separate production accounts, credentials and menus.
+
+## Mobile API and rollback
+
+Apply migration 0031 before starting the updated API and worker. It adds native_devices and native_tickets. To roll back, stop new native registrations, restore the previous compatible API and worker together and retain the additive tables until retention review. Keep the old web app available. Delete or expire old device mappings before re-enabling sends.
+
+- Send X-RDK-Client: native without browser session cookies. Use POST /api/v1/mobile/auth/login, refresh and logout. Serialize refresh attempts per device. Use the refreshToken body for rotation and logout without an expired Authorization header. GET /api/v1/me/session uses Bearer access. Use /api/v1/auth/logout-all with current Bearer for all devices.
+- For Google open /api/v1/auth/google/start with mobileChallenge (base64url SHA-256 of the app verifier). The verified HTTPS /login/google link carries a fragment code for 60 seconds. Exchange it once at /api/v1/mobile/auth/google/exchange. Never log fragments, verifiers or tokens.
+- Store the X-Cart-Token response header for guest cart requests and send it on merge. Request guest_checkout OTP through /api/v1/auth/otp/request and verify at /api/v1/mobile/auth/otp/verify. Send X-Guest-Token for guest reads. Socket.IO handshake auth accepts token or guestToken. Rejoin rooms and fetch the current checkout on reconnect.
+- Register a device only after push permission. Remove it on opt-out. Use EXPO_ACCESS_TOKEN on the worker for protected Expo projects. Check receipts, expired-token cleanup and localization on physical devices.
+- GPS is accepted only after pickup. Publish no more than once every five seconds. Stop on reassignment or completion. Samples become stale at 90 seconds and expire from Redis after five minutes. ETA uses straight line distance and is approximate. Do not persist GPS keys in analytical logs.
+- GET /api/v1/admin/metrics/worker needs dashboard permission. Alert if offline for 90 seconds, queue delay exceeds 120 seconds or failures increase. Monitor payment expiry and reconciliation logs independently.
+
+Set DELIVERY_GPS_ENABLED=true only after consent and map configuration are reviewed. Set EXPO_PUSH_ENABLED=true on both API and worker after device tests. Both default off under NODE_ENV=production. Set either switch to false and restart the affected processes to disable it independently. Device deletion and local cleanup stay available.

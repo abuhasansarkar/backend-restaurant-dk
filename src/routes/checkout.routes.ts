@@ -29,6 +29,7 @@ export function checkoutRoutes(
     validate({ body: placeCheckoutBody }),
     controller.place,
   );
+  router.get('/checkouts/recover', controller.requireKey, controller.recover);
   router.get('/checkouts/:checkoutId', validate({ params: checkoutParams }), controller.get);
   router.get('/me/orders', requireAuth, validate({ query: myOrdersQuery }), controller.myOrders);
   // F14: the customer or guest cancels before the restaurant accepts.

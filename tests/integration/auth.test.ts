@@ -1,3 +1,7 @@
+import { vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { nativeTickets } from '../../src/models/mobile.js';
+import { nativeTargets, sendNative, checkReceipts } from '../../src/services/native.service.js';
 import { desc, eq, isNull } from 'drizzle-orm';
 import type { Express } from 'express';
 import request, { type Response } from 'supertest';
@@ -774,4 +778,74 @@ describe('admin login with TOTP', () => {
     expect(res.status).toBe(401);
     expect(res.body.code).toBe('CHALLENGE_EXPIRED');
   });
+});
+
+it('rotates native credentials and revokes only the signed-out phone, including push', async () => {
+  const email = await registerVerified();
+  const native = (path: string) =>
+    request(app)
+      .post('/api/v1/mobile/auth/' + path)
+      .set('X-RDK-Client', 'native');
+  const login = () => native('login').send({ email, password: PASSWORD }).expect(200);
+  const first = await login(),
+    second = await login();
+  expect(first.body.accessToken).toBeTruthy();
+  expect(String(first.headers['set-cookie'])).not.toContain('rdk_refresh');
+  const res = await native('refresh').send({ refreshToken: first.body.refreshToken }).expect(200);
+  expect(res.body.refreshToken).not.toBe(first.body.refreshToken);
+  const bearer = 'Bearer ' + res.body.accessToken;
+  await request(app)
+    .put('/api/v1/me/native-device')
+    .set('Authorization', bearer)
+    .send({ token: 'ExpoPushToken[test_native]', locale: 'da' })
+    .expect(204);
+  const db = infra.deps.db;
+  const uid = String(first.body.user.id);
+  const id = randomUUID();
+  const remote = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ data: { status: 'ok', id: 'mock-ticket' } }))
+    .mockResolvedValueOnce(
+      Response.json({
+        data: { 'mock-ticket': { status: 'error', details: { error: 'DeviceNotRegistered' } } },
+      }),
+    );
+  try {
+    vi.stubEnv('EXPO_PUSH_ENABLED', 'false');
+    try {
+      expect(await sendNative(db, uid, id)).toBe(0);
+      expect(remote).not.toHaveBeenCalled();
+      await request(app)
+        .put('/api/v1/me/native-device')
+        .set('Authorization', bearer)
+        .send({ token: 'ExpoPushToken[disabled]', locale: 'da' })
+        .expect(404);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await sendNative(db, uid, id)).toBe(1);
+    expect(await sendNative(db, uid, id)).toBe(1);
+    expect(remote).toHaveBeenCalledTimes(1);
+    await db
+      .update(nativeTickets)
+      .set({ createdAt: new Date(Date.now() - 1000000) })
+      .where(eq(nativeTickets.notificationId, id));
+    await checkReceipts(db);
+    expect(await nativeTargets(db, uid)).toHaveLength(0);
+  } finally {
+    remote.mockRestore();
+  }
+  await request(app)
+    .put('/api/v1/me/native-device')
+    .set('Authorization', bearer)
+    .send({ token: 'ExpoPushToken[other]', locale: 'en' })
+    .expect(204);
+  await native('logout').send({ refreshToken: res.body.refreshToken }).expect(204);
+  expect(await nativeTargets(db, uid)).toHaveLength(0);
+  await request(app).get('/api/v1/me/session').set('Authorization', bearer).expect(401);
+  await request(app)
+    .get('/api/v1/me/session')
+    .set('Authorization', 'Bearer ' + second.body.accessToken)
+    .expect(200);
+  await native('refresh').send({ refreshToken: res.body.refreshToken }).expect(401);
 });

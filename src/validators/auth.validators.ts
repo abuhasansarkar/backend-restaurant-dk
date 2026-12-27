@@ -76,6 +76,10 @@ export const returnPath = z
 
 /** GET /auth/google/start (a browser navigation). Bad optional values are dropped, not refused. */
 export const googleStartQuery = z.object({
+  mobileChallenge: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{43}$/)
+    .optional(),
   locale: z.enum(LOCALES).catch('da').default('da'),
   next: returnPath.optional().catch(undefined),
   /** Pre-fills Google's account chooser. */

@@ -251,14 +251,15 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
 
   async function quoteFor(tx: DbOrTx, cart: Cart | null, now: Date): Promise<CartQuote> {
     if (!cart) return priceCart(tx, { lines: [], prefs: new Map(), point: null, at: now });
-    const [items, prefs] = await Promise.all([
-      tx
-        .select()
-        .from(cartItems)
-        .where(eq(cartItems.cartId, cart.id))
-        .orderBy(asc(cartItems.createdAt), asc(cartItems.id)),
-      tx.select().from(cartRestaurantPrefs).where(eq(cartRestaurantPrefs.cartId, cart.id)),
-    ]);
+    const items = await tx
+      .select()
+      .from(cartItems)
+      .where(eq(cartItems.cartId, cart.id))
+      .orderBy(asc(cartItems.createdAt), asc(cartItems.id));
+    const prefs = await tx
+      .select()
+      .from(cartRestaurantPrefs)
+      .where(eq(cartRestaurantPrefs.cartId, cart.id));
     return priceCart(tx, {
       lines: items,
       prefs: new Map(
@@ -285,14 +286,12 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
         ),
       ),
     ];
-    const [logos, itemImages] = await Promise.all([
-      attachedMedia(
-        tx,
-        'restaurant_logo',
-        quote.groups.map((g) => g.restaurantId),
-      ),
-      attachedMedia(tx, 'menu_item', itemIds),
-    ]);
+    const logos = await attachedMedia(
+      tx,
+      'restaurant_logo',
+      quote.groups.map((g) => g.restaurantId),
+    );
+    const itemImages = await attachedMedia(tx, 'menu_item', itemIds);
     return { cart, quote, logos, itemImages };
   }
 
@@ -743,14 +742,15 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
           : null;
         const { cart } = await getOrCreate(tx, owner, now);
         if (guest) {
-          const [lines, prefs] = await Promise.all([
-            tx
-              .select()
-              .from(cartItems)
-              .where(eq(cartItems.cartId, guest.id))
-              .orderBy(asc(cartItems.createdAt)),
-            tx.select().from(cartRestaurantPrefs).where(eq(cartRestaurantPrefs.cartId, guest.id)),
-          ]);
+          const lines = await tx
+            .select()
+            .from(cartItems)
+            .where(eq(cartItems.cartId, guest.id))
+            .orderBy(asc(cartItems.createdAt));
+          const prefs = await tx
+            .select()
+            .from(cartRestaurantPrefs)
+            .where(eq(cartRestaurantPrefs.cartId, guest.id));
           for (const line of lines) {
             try {
               // A savepoint per line: one line that does not fit leaves the others in.

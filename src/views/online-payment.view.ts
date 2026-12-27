@@ -15,11 +15,13 @@ export const paymentAccountView = (a: PaymentAccount) => ({
 export const paymentAccountStateView = (s: {
   provider: string | null;
   account: PaymentAccount | null;
+  live: boolean;
   platformEnabled: boolean;
   available: boolean;
 }) => ({
   provider: s.provider,
   account: s.account ? paymentAccountView(s.account) : null,
+  live: s.live,
   platformEnabled: s.platformEnabled,
   available: s.available,
 });

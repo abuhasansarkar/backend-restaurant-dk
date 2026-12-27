@@ -164,6 +164,20 @@ export function createTerminalProviders(env: Env): TerminalProviders {
 
 /** F25: online payment providers. Stripe Connect test mode or the local sandbox. */
 export function createPaymentProviders(env: Env): PaymentProviders {
+  if (
+    env.NODE_ENV === 'production' &&
+    env.STRIPE_LIVE_ENABLED &&
+    env.STRIPE_LIVE_KEY &&
+    env.STRIPE_LIVE_WEBHOOK_SECRET
+  ) {
+    return new PaymentProviders([
+      new StripeConnectProvider(
+        new Stripe(env.STRIPE_LIVE_KEY, { timeout: 10000, maxNetworkRetries: 1 }),
+        env.STRIPE_LIVE_WEBHOOK_SECRET,
+        true,
+      ),
+    ]);
+  }
   if (env.STRIPE_TEST_KEY && env.STRIPE_CONNECT_WEBHOOK_SECRET) {
     return new PaymentProviders([
       new StripeConnectProvider(

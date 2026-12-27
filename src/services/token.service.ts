@@ -16,6 +16,8 @@ export interface AccessClaims {
   userId: string;
   /** Refresh-token family = one login session. */
   sessionId: string;
+  managed?: boolean;
+  native?: boolean;
   adminRole?: AdminRole;
   mfa: boolean;
 }
@@ -36,6 +38,7 @@ export interface OAuthStateClaims {
   locale: 'da' | 'en';
   /** Safe relative path to return to. */
   next?: string;
+  mobileChallenge?: string;
 }
 
 /** Signs and verifies our short-lived JWTs (HS256). Each token kind has its own `t` claim. */
@@ -79,6 +82,8 @@ export function createTokenService(secret: string) {
         claims.userId,
         {
           sid: claims.sessionId,
+          ...(claims.managed ? { managed: true } : {}),
+          ...(claims.native ? { native: true } : {}),
           mfa: claims.mfa,
           ...(claims.adminRole ? { adm: claims.adminRole } : {}),
         },
@@ -92,6 +97,8 @@ export function createTokenService(secret: string) {
       return {
         userId: payload.sub!,
         sessionId: payload.sid,
+        ...(payload.managed === true ? { managed: true } : {}),
+        ...(payload.native === true ? { native: true } : {}),
         mfa: payload.mfa === true,
         ...(typeof payload.adm === 'string' ? { adminRole: payload.adm as AdminRole } : {}),
       };
@@ -116,6 +123,7 @@ export function createTokenService(secret: string) {
         claims.state,
         {
           nonce: claims.nonce,
+          ...(claims.mobileChallenge ? { mc: claims.mobileChallenge } : {}),
           pkce: claims.verifier,
           loc: claims.locale,
           ...(claims.next ? { next: claims.next } : {}),
@@ -130,6 +138,7 @@ export function createTokenService(secret: string) {
       return {
         state: p.sub!,
         nonce: p.nonce,
+        ...(typeof p.mc === 'string' ? { mobileChallenge: p.mc } : {}),
         verifier: p.pkce,
         locale: p.loc === 'en' ? 'en' : 'da',
         ...(typeof p.next === 'string' ? { next: p.next } : {}),

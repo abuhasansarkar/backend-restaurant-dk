@@ -1,5 +1,9 @@
 import 'dotenv/config';
 import './instrument.js';
+import { checkReceipts } from './services/native.service.js';
+import { and, count, eq, lt } from 'drizzle-orm';
+import { paymentSessions } from './models/online-payments.js';
+import { PAYMENT_EXPIRY_GRACE_MINUTES } from './config/online-payments.js';
 import { Worker } from 'bullmq';
 import { authConfigFromEnv } from './config/app-config.js';
 import { createDb, createPool } from './config/db.js';
@@ -59,7 +63,6 @@ import { runAutoResume } from './services/restaurant-profile.service.js';
 import { createAuthService } from './services/auth.service.js';
 import { createOtpService } from './services/otp.service.js';
 import { createTokenService } from './services/token.service.js';
-import { and, eq } from 'drizzle-orm';
 import { onShutdown } from './utils/shutdown.js';
 
 const RELAY_INTERVAL_MS = 500;
@@ -141,6 +144,38 @@ const relayTimer = setInterval(() => {
 }, RELAY_INTERVAL_MS);
 
 // F30 A: outbox health once a minute (structured log; alerts on backlog and dead events).
+async function heartbeat() {
+  const counts = await notificationsQueue.getJobCounts('failed', 'waiting', 'active');
+  const [oldest] = await notificationsQueue.getWaiting(0, 0);
+  const waitingMs = oldest ? Date.now() - oldest.timestamp : 0;
+  const [row] = await db
+    .select({ total: count() })
+    .from(paymentSessions)
+    .where(
+      and(
+        eq(paymentSessions.status, 'open'),
+        lt(
+          paymentSessions.expiresAt,
+          new Date(Date.now() - (PAYMENT_EXPIRY_GRACE_MINUTES + 2) * 60000),
+        ),
+      ),
+    );
+  const overduePayments = row?.total ?? 0;
+  if (overduePayments) logger.error({ overduePayments }, 'Overdue payment sessions');
+  const metrics = { overduePayments, ...counts, waitingMs, at: new Date().toISOString() };
+  if (counts.failed || waitingMs > 120000)
+    logger.warn(metrics, 'Notification queue needs attention');
+  await queueConnection.set('health:worker', JSON.stringify(metrics), 'EX', 90);
+}
+const pulse = () =>
+  void heartbeat().catch((err: unknown) => logger.error({ err }, 'Worker heartbeat failed'));
+pulse();
+const pulseTimer = setInterval(pulse, 30000);
+const receiptsTimer = setInterval(
+  () =>
+    void checkReceipts(db).catch((err: unknown) => logger.warn({ err }, 'Expo receipts failed')),
+  60000,
+);
 const outboxMetricsTimer = setInterval(() => {
   outboxMetrics(db)
     .then((m) => {
@@ -406,6 +441,8 @@ logger.info('Worker started');
 
 onShutdown(async () => {
   stopped = true;
+  clearInterval(pulseTimer);
+  clearInterval(receiptsTimer);
   clearInterval(relayTimer);
   clearInterval(outboxMetricsTimer);
   clearInterval(cleanupTimer);

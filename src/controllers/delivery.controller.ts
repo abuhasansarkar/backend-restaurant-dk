@@ -1,3 +1,5 @@
+import { gpsEnabled } from '../config/mobile-features.js';
+import type { Redis } from 'ioredis';
 import type { Request, RequestHandler, Response } from 'express';
 import { IDEMPOTENCY_KEY_PATTERN } from '../config/checkout.js';
 import {
@@ -9,7 +11,7 @@ import type { DeliveryService, TaskRow } from '../services/delivery.service.js';
 import type { IdempotencyService } from '../services/idempotency.service.js';
 import type { OrderService, StaffContext } from '../services/order.service.js';
 import { sha256 } from '../utils/crypto.js';
-import { AppError } from '../utils/errors.js';
+import { AppError, Errors } from '../utils/errors.js';
 import { stableStringify } from '../utils/order-number.js';
 import type {
   AssignBody,
@@ -34,10 +36,12 @@ function staffContext(req: Request): StaffContext {
 }
 
 export function createDeliveryController({
+  redis,
   delivery,
   orders,
   idempotency,
 }: {
+  redis: Redis;
   delivery: DeliveryService;
   orders: OrderService;
   idempotency: IdempotencyService;
@@ -171,7 +175,32 @@ export function createDeliveryController({
     await respondOrder(req, res);
   };
 
+  const location: RequestHandler = async (req, res) => {
+    if (!gpsEnabled()) throw Errors.notFound('Location');
+    const task = await delivery.getTask(driver(req), taskId(req));
+    if (!['out_for_delivery', 'picked_up'].includes(task.assignment.status))
+      throw Errors.notFound('Active delivery');
+    const sample = req.valid.body as { at: string };
+    const age = Date.now() - Date.parse(sample.at);
+    if (age > 90000 || age < -10000)
+      throw new AppError('LOCATION_STALE', 422, 'Location timestamp outside allowed window');
+    const result = await redis.eval(
+      `local old=redis.call('get',KEYS[1])
+if old and cjson.decode(old).at>=ARGV[1] then return 0 end
+if redis.call('set',KEYS[2],'1','NX','EX',5)==false then return -1 end
+redis.call('set',KEYS[1],ARGV[2],'EX',300)
+return 1`,
+      2,
+      'gps:' + taskId(req),
+      'gps:limit:' + taskId(req),
+      new Date(sample.at).toISOString(),
+      JSON.stringify({ ...sample, at: new Date(sample.at).toISOString() }),
+    );
+    if (result === -1) throw new AppError('LOCATION_RATE_LIMIT', 429, 'Wait five seconds');
+    res.sendStatus(204);
+  };
   return {
+    location,
     startShift,
     endShift,
     currentShifts,

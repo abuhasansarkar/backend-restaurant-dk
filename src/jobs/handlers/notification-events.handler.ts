@@ -99,12 +99,14 @@ export function routeEvent(eventType: string, p: Record<string, unknown>): Route
         case 'accepted':
           return [{ ...customer('order.accepted', ['push', 'in_app']), smsIfNoPush: true }];
         case 'rejected':
-          return [customer('order.rejected', ['sms', 'email', 'in_app'])];
+          return [customer('order.rejected', ['sms', 'email', 'in_app', 'push'])];
         case 'expired':
-          return [customer('order.expired', ['sms', 'email', 'in_app'])];
+          return [customer('order.expired', ['sms', 'email', 'in_app', 'push'])];
         case 'cancelled_by_restaurant':
         case 'cancelled_by_admin':
-          return [customer('order.cancelled', ['sms', 'email', 'in_app'])];
+          return [customer('order.cancelled', ['sms', 'email', 'in_app', 'push'])];
+        case 'completed':
+          return p.fulfilment === 'delivery' ? [customer('order.delivered', ['push'])] : [];
         case 'ready':
           return p.fulfilment === 'pickup'
             ? [customer('order.ready', ['sms', 'push', 'in_app'])]
@@ -130,7 +132,7 @@ export function routeEvent(eventType: string, p: Record<string, unknown>): Route
     case PAYMENT_EVENTS.paid:
       return [customer('order.receipt', ['email', 'in_app'])];
     case PAYMENT_EVENTS.refundRecorded:
-      return [customer('refund.recorded', ['email', 'in_app'])];
+      return [customer('refund.recorded', ['email', 'in_app', 'push'])];
     case SUPPORT_SESSION_STARTED:
       return [
         {
@@ -457,10 +459,13 @@ async function contextFor(
 
 // ---------- planning ----------
 
-function staffUrl(event: DomainEventJob, audience: Audience) {
+function staffUrl(event: DomainEventJob, audience: Audience, restaurantId: string | null) {
   const orderId = typeof event.payload.orderId === 'string' ? event.payload.orderId : '';
-  if (audience === 'driver') return `/delivery/tasks/${orderId}`;
-  return `/merchant/orders/${orderId}`;
+  if (audience === 'driver') {
+    const task = event.payload.assignmentId;
+    return typeof task === 'string' ? '/delivery/task/' + task : '/delivery';
+  }
+  return restaurantId && orderId ? '/merchant/' + restaurantId + '/orders/' + orderId : '/merchant';
 }
 
 /** Active owners of a merchant, with verified emails. */
@@ -633,7 +638,8 @@ export async function planNotifications(
       );
     }
     people = applyPreferences(route, people);
-    const url = route.audience === 'customer' ? ctx.url : staffUrl(event, route.audience);
+    const url =
+      route.audience === 'customer' ? ctx.url : staffUrl(event, route.audience, restaurantId);
 
     for (const person of people) {
       const channels = [...route.channels];

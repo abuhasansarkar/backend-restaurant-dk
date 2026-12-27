@@ -13,6 +13,11 @@ import {
 /** Mounted at /me (F18): in-app messages (signed in) and push subscriptions (user or guest). */
 export function meNotificationRoutes(c: NotificationController): Router {
   const router = Router();
+  router.post(
+    '/push-subscriptions/status',
+    validate({ body: pushSubscriptionBody }),
+    c.browserStatus,
+  );
   router.post('/push-subscriptions', validate({ body: pushSubscriptionBody }), c.subscribe);
   router.delete(
     '/push-subscriptions/:id',

@@ -158,6 +158,15 @@ const envSchema = z.object({
    * Development and tests only: a sandbox PSP stands in for the undecided provider (D11) under
    * provider name "default", with webhooks signed by this secret. Unset = no online payments.
    */
+  STRIPE_LIVE_KEY: z.preprocess(
+    emptyToUndefined,
+    z.string().startsWith('sk_live_').min(24).optional(),
+  ),
+  STRIPE_LIVE_WEBHOOK_SECRET: z.preprocess(
+    emptyToUndefined,
+    z.string().startsWith('whsec_').min(16).optional(),
+  ),
+  STRIPE_LIVE_ENABLED: envBool().transform((v) => v ?? false),
   STRIPE_TEST_KEY: z.preprocess(
     emptyToUndefined,
     z.string().startsWith('sk_test_').min(16).optional(),
@@ -179,6 +188,23 @@ const envSchema = z.object({
 });
 
 const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
+  if (
+    (env.STRIPE_LIVE_ENABLED || env.STRIPE_LIVE_KEY || env.STRIPE_LIVE_WEBHOOK_SECRET) &&
+    (!env.STRIPE_LIVE_ENABLED ||
+      env.NODE_ENV !== 'production' ||
+      !env.STRIPE_LIVE_KEY ||
+      !env.STRIPE_LIVE_WEBHOOK_SECRET ||
+      env.STRIPE_TEST_KEY ||
+      env.STRIPE_CONNECT_WEBHOOK_SECRET ||
+      env.PAYMENTS_SANDBOX_WEBHOOK_SECRET)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['STRIPE_LIVE_ENABLED'],
+      message:
+        'Live Stripe requires explicit enablement, production and separate live credentials only',
+    });
+  }
   if (env.STRIPE_TEST_KEY || env.STRIPE_CONNECT_WEBHOOK_SECRET) {
     if (
       !env.STRIPE_TEST_KEY ||

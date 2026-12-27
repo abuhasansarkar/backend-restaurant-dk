@@ -137,6 +137,14 @@ describe('admin · dashboard, search, checkouts', () => {
     const acc = await s.api('post', `/${o.id}/accept`, 'manager', { prepMinutes: 10, version: 1 });
     expect(acc.status).toBe(200);
 
+    expect((await request(app).get('/api/v1/admin/metrics/push')).status).toBe(401);
+    const stats = await support.call('get', '/metrics/push');
+    expect(stats.status).toBe(200);
+    expect(stats.body).toMatchObject({
+      registered: expect.any(Number),
+      used: expect.any(Number),
+      failed: expect.any(Number),
+    });
     const m = await support.call('get', '/metrics/live');
     expect(m.status).toBe(200);
     expect(m.body.ordersToday).toBeGreaterThanOrEqual(1);

@@ -35,7 +35,10 @@ export function createCartController({
   const p = (req: Request) => req.valid.params as { lineId: string; restaurantId: string };
 
   const send = (res: Response, result: CartView & { newGuestToken?: string }, status = 200) => {
-    if (result.newGuestToken) setCartCookie(res, config, result.newGuestToken);
+    if (result.newGuestToken) {
+      if (res.locals.mobile) res.set('X-Cart-Token', result.newGuestToken);
+      else setCartCookie(res, config, result.newGuestToken);
+    }
     res.set('Cache-Control', 'private, no-store');
     res.status(status).json(cartView(result, publicUrl));
   };
@@ -72,7 +75,7 @@ export function createCartController({
     if (!req.auth) throw Errors.unauthorized();
     const token = (req.cookies as Record<string, string | undefined>)?.[COOKIES.cart];
     const result = await carts.merge(req.auth.userId, token);
-    clearCartCookie(res, config);
+    if (!res.locals.mobile) clearCartCookie(res, config);
     res.set('Cache-Control', 'private, no-store');
     res.json({ ...cartView(result, publicUrl), merge: result.merge });
   };

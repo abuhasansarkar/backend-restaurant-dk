@@ -1,3 +1,5 @@
+import { expoEnabled } from '../config/mobile-features.js';
+import { nativeTargets, sendNative } from './native.service.js';
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../config/db.js';
@@ -135,7 +137,12 @@ export async function hasPushSubscription(db: Db, recipient: string) {
     .from(pushSubscriptions)
     .where(pushOwner(recipient))
     .limit(1);
-  return !!row;
+  return (
+    !!row ||
+    (expoEnabled() &&
+      recipient.startsWith('user:') &&
+      (await nativeTargets(db, recipient.slice(5)).limit(1)).length > 0)
+  );
 }
 
 export function createNotifier(deps: NotifierDeps) {
@@ -190,7 +197,9 @@ export function createNotifier(deps: NotifierDeps) {
 
   async function sendPush(n: Notification, title: string, body: string) {
     const subs = await db.select().from(pushSubscriptions).where(pushOwner(n.recipient));
-    let sent = 0;
+    let sent = n.recipient.startsWith('user:')
+      ? await sendNative(db, n.recipient.slice(5), n.id, n.payload.url)
+      : 0;
     for (const sub of subs) {
       const result = await deps.push.send(
         sub,
@@ -340,7 +349,10 @@ export function createNotificationService({ db }: { db: Db }) {
       const [sub] = await db
         .insert(pushSubscriptions)
         .values(values)
-        .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: values })
+        .onConflictDoUpdate({
+          target: pushSubscriptions.endpoint,
+          set: { ...values, createdAt: new Date(), lastUsedAt: null },
+        })
         .returning();
       const mine = await db
         .select({ id: pushSubscriptions.id })
@@ -349,8 +361,47 @@ export function createNotificationService({ db }: { db: Db }) {
         .orderBy(desc(pushSubscriptions.createdAt));
       const extra = mine.slice(PUSH_SUBSCRIPTIONS_PER_OWNER).map((r) => r.id);
       if (extra.length)
-        await db.delete(pushSubscriptions).where(inArray(pushSubscriptions.id, extra));
+        await db
+          .delete(pushSubscriptions)
+          .where(and(ownerWhere(owner), inArray(pushSubscriptions.id, extra)));
       return sub!;
+    },
+
+    async browserStatus(
+      owner: PushOwner,
+      input: { endpoint: string; keys: { p256dh: string; auth: string } },
+    ) {
+      const [row] = await db
+        .select({ id: pushSubscriptions.id })
+        .from(pushSubscriptions)
+        .where(
+          and(
+            ownerWhere(owner),
+            eq(pushSubscriptions.endpoint, input.endpoint),
+            eq(pushSubscriptions.p256dh, input.keys.p256dh),
+            eq(pushSubscriptions.auth, input.keys.auth),
+          ),
+        )
+        .limit(1);
+      return { id: row?.id ?? null };
+    },
+
+    async pushMetrics() {
+      const since = new Date(Date.now() - 86400000).toISOString();
+      const [web] = await db
+        .select({
+          registered: sql<number>`count(*)::int`,
+          used: sql<number>`(count(*) filter(where ${pushSubscriptions.lastUsedAt} >= ${since}))::int`,
+        })
+        .from(pushSubscriptions);
+      const rows = await db
+        .select({ status: notifications.status, total: sql<number>`count(*)::int` })
+        .from(notifications)
+        .where(and(eq(notifications.channel, 'push'), sql`${notifications.createdAt} >= ${since}`))
+        .groupBy(notifications.status);
+      const counts = { queued: 0, sent: 0, failed: 0, skipped: 0, delivered: 0 };
+      for (const r of rows) counts[r.status] = r.total;
+      return { registered: web?.registered ?? 0, used: web?.used ?? 0, ...counts };
     },
 
     async unsubscribe(owner: PushOwner, id: string) {

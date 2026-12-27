@@ -90,7 +90,8 @@ export const GO_LIVE_CHECKS: GoLiveCheck[] = [
 ];
 
 export async function goLiveBlockers(db: DbOrTx, restaurant: Restaurant): Promise<GoLiveBlocker[]> {
-  const results = await Promise.all(GO_LIVE_CHECKS.map((check) => check(db, restaurant)));
+  const results: (GoLiveBlocker | null)[] = [];
+  for (const check of GO_LIVE_CHECKS) results.push(await check(db, restaurant));
   return results.filter((r): r is GoLiveBlocker => r !== null);
 }
 

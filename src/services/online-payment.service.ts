@@ -936,6 +936,7 @@ export function createOnlinePaymentService({
       const platform = await onlinePaymentsOn(db, providers);
       return {
         provider: providers.primary?.name ?? null,
+        live: providers.primary?.live === true,
         account,
         platformEnabled: platform,
         available: platform && !!account?.chargesEnabled,

@@ -1,3 +1,4 @@
+import type { Redis } from 'ioredis';
 import { createHash } from 'node:crypto';
 import type { Request, RequestHandler, Response } from 'express';
 import type { AuthConfig } from '../config/app-config.js';
@@ -38,6 +39,7 @@ interface Deps {
   authService: AuthService;
   tokens: TokenService;
   google?: GoogleProvider;
+  redis?: Redis;
 }
 
 const meta = (req: Request): RequestMeta => ({
@@ -51,7 +53,7 @@ const meta = (req: Request): RequestMeta => ({
  * redirect to the web app: `/login/google` on success (it loads the session and merges a guest
  * cart), `/login?error=…` otherwise.
  */
-export function createGoogleAuthController({ config, authService, tokens, google }: Deps) {
+export function createGoogleAuthController({ config, authService, tokens, google, redis }: Deps) {
   const cookieOptions = {
     httpOnly: true,
     secure: config.cookieSecure,
@@ -93,6 +95,7 @@ export function createGoogleAuthController({ config, authService, tokens, google
       nonce,
       verifier,
       locale: query.locale,
+      ...(query.mobileChallenge ? { mobileChallenge: query.mobileChallenge } : {}),
       ...(query.next ? { next: query.next } : {}),
     });
     res.cookie(OAUTH_COOKIE, signed, { ...cookieOptions, maxAge: OAUTH_STATE_TTL_SECONDS * 1000 });
@@ -133,6 +136,19 @@ export function createGoogleAuthController({ config, authService, tokens, google
         codeVerifier: saved.verifier,
         nonce: saved.nonce,
       });
+      if (saved.mobileChallenge && redis) {
+        const code = randomToken(32);
+        await redis.set(
+          'oauth:mobile:' + saved.mobileChallenge + ':' + code,
+          JSON.stringify({ identity, locale }),
+          'EX',
+          60,
+        );
+        res
+          .set('Cache-Control', 'no-store')
+          .redirect(302, appUrl(locale, '/login/google', {}) + '#code=' + code);
+        return;
+      }
       const session = await authService.signInWithGoogle(identity, { locale }, meta(req));
       setSessionCookies(res, config, session);
       res.set('Cache-Control', 'no-store');

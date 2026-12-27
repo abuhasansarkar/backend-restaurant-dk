@@ -115,3 +115,14 @@ describe('Stripe Connect test mode', () => {
     });
   });
 });
+
+it('separates live and test Stripe responses without charging a card', async () => {
+  const { stripe, session } = fixture();
+  const live = new StripeConnectProvider(stripe, secret, true);
+  const create = vi
+    .spyOn(stripe.checkout.sessions, 'create')
+    .mockResolvedValueOnce(session as never);
+  await expect(live.createSession(input)).rejects.toThrow();
+  create.mockResolvedValueOnce({ ...session, livemode: true } as never);
+  await expect(live.createSession(input)).resolves.toMatchObject({ url: session.url });
+});

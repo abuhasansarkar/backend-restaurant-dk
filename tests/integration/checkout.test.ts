@@ -492,6 +492,10 @@ describe('checkout · idempotency', () => {
     expect(replay.status).toBe(201);
     expect(replay.headers['idempotent-replayed']).toBe('true');
     expect(replay.body.id).toBe(created.body.id);
+    const recover = (caller: ReturnType<typeof client>) =>
+      caller.call('get', '/checkouts/recover', undefined, { 'Idempotency-Key': k });
+    expect((await recover(c)).body).toEqual({ checkoutId: created.body.id });
+    expect((await recover(await customer())).body).toEqual({ checkoutId: null });
 
     const reused = await place(c, { groups: [delivery(s)] }, k);
     expect(reused.status).toBe(422);

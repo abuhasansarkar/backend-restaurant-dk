@@ -44,6 +44,7 @@ registry.registerPath({
         z.object({
           provider: z.string().nullable(),
           account: PaymentAccountSchema.nullable(),
+          live: z.boolean(),
           platformEnabled: z.boolean(),
           available: z.boolean(),
         }),

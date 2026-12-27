@@ -129,7 +129,18 @@ export function createCheckoutController({
     });
   };
 
-  return { quote, requireKey, place, get, myOrders };
+  const recover: RequestHandler = async (req, res) => {
+    const actor = actorOf(req);
+    if (!actor) throw CheckoutErrors.phoneNotVerified();
+    const existing = await checkouts.findByIdempotency(
+      idempotencyScope(actor),
+      req.get('idempotency-key')!,
+    );
+    res
+      .set('Cache-Control', 'private, no-store')
+      .json({ checkoutId: existing?.checkout.id ?? null });
+  };
+  return { recover, quote, requireKey, place, get, myOrders };
 }
 
 export type CheckoutController = ReturnType<typeof createCheckoutController>;

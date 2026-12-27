@@ -1,3 +1,4 @@
+import { point } from './mobile.routes.js';
 import { Router } from 'express';
 import type { createDeliveryController } from '../controllers/delivery.controller.js';
 import { authorize, tenantScope } from '../middlewares/tenant.js';
@@ -21,6 +22,11 @@ export function deliveryRoutes(
   router.get('/shifts/current', controller.currentShifts);
   router.post('/shifts/:shiftId/end', validate({ params: dv.shiftParams }), controller.endShift);
 
+  router.put(
+    '/tasks/:taskId/location',
+    validate({ params: dv.taskParams, body: point }),
+    controller.location,
+  );
   router.get('/tasks', validate({ query: dv.taskListQuery }), controller.listTasks);
   router.get('/tasks/:taskId', validate({ params: dv.taskParams }), controller.getTask);
   const step = validate({ params: dv.taskParams, body: dv.taskStepBody });

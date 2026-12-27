@@ -43,17 +43,17 @@ describe('routing matrix (F18 §3)', () => {
     ['order.released', {}, ['staff:staff.order_placed:push']],
     ['order.escalated', {}, ['escalation:staff.order_escalated:sms']],
     ['order.updated', { status: 'accepted' }, ['customer:order.accepted:push+in_app(+sms)']],
-    ['order.updated', { status: 'rejected' }, ['customer:order.rejected:sms+email+in_app']],
-    ['order.updated', { status: 'expired' }, ['customer:order.expired:sms+email+in_app']],
+    ['order.updated', { status: 'rejected' }, ['customer:order.rejected:sms+email+in_app+push']],
+    ['order.updated', { status: 'expired' }, ['customer:order.expired:sms+email+in_app+push']],
     [
       'order.updated',
       { status: 'cancelled_by_restaurant' },
-      ['customer:order.cancelled:sms+email+in_app'],
+      ['customer:order.cancelled:sms+email+in_app+push'],
     ],
     [
       'order.updated',
       { status: 'cancelled_by_admin' },
-      ['customer:order.cancelled:sms+email+in_app'],
+      ['customer:order.cancelled:sms+email+in_app+push'],
     ],
     ['order.updated', { status: 'cancelled_by_customer' }, []],
     [
@@ -68,7 +68,12 @@ describe('routing matrix (F18 §3)', () => {
       ['customer:order.out_for_delivery:sms+push+in_app'],
     ],
     ['order.updated', { status: 'preparing' }, []],
-    ['order.updated', { status: 'delivered' }, []],
+    [
+      'order.updated',
+      { status: 'completed', fulfilment: 'delivery' },
+      ['customer:order.delivered:push'],
+    ],
+    ['order.updated', { status: 'completed', fulfilment: 'pickup' }, []],
     ['delivery.assigned', {}, ['driver:driver.delivery_assigned:push+in_app']],
     [
       'delivery.failed',
@@ -76,7 +81,7 @@ describe('routing matrix (F18 §3)', () => {
       ['customer:delivery.failed:sms', 'managers:staff.delivery_failed:push'],
     ],
     ['payment.paid', {}, ['customer:order.receipt:email+in_app']],
-    ['refund.recorded', {}, ['customer:refund.recorded:email+in_app']],
+    ['refund.recorded', {}, ['customer:refund.recorded:email+in_app+push']],
     ['delivery.updated', {}, []],
     ['user.registered', {}, []],
   ])('%s %j', (eventType, payload, expected) => {
@@ -95,6 +100,7 @@ describe('routing matrix (F18 §3)', () => {
         'expired',
         'cancelled_by_restaurant',
         'out_for_delivery',
+        'completed',
         'ready',
       ].map((status) => ['order.updated', { status, fulfilment: 'pickup' }] as [string, object]),
       ['delivery.assigned', {}],

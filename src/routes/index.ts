@@ -1,3 +1,4 @@
+import { mobileTransport, mobileRoutes } from './mobile.routes.js';
 import express, { Router } from 'express';
 import type { AppDeps } from '../app-deps.js';
 import { createAddressController } from '../controllers/address.controller.js';
@@ -300,6 +301,7 @@ export function apiRoutes(deps: AppDeps): Router {
     idempotency,
   });
   const deliveryController = createDeliveryController({
+    redis: deps.redis,
     delivery: createDeliveryService({ db: deps.db, access }),
     orders: orderService,
     idempotency,
@@ -354,7 +356,9 @@ export function apiRoutes(deps: AppDeps): Router {
     }),
   );
   router.use(csrfProtection(config.auth));
+  router.use(mobileTransport);
   router.use(authenticate(tokens));
+  router.use(mobileRoutes(deps, authController, access));
 
   if (config.apiDocsEnabled) {
     router.use(docsRoutes());
@@ -369,6 +373,7 @@ export function apiRoutes(deps: AppDeps): Router {
         config: config.auth,
         authService,
         tokens,
+        redis: deps.redis,
         ...(deps.google ? { google: deps.google } : {}),
       }),
     ),
@@ -801,6 +806,7 @@ export function apiRoutes(deps: AppDeps): Router {
       key: (req) => req.auth?.userId ?? req.ip ?? 'unknown',
     }),
     adminRoutes({
+      redis: deps.redis,
       audit: auditController,
       merchants: adminMerchantsController,
       menu: menuController,

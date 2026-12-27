@@ -23,3 +23,4 @@ export * from './pos.js';
 export * from './online-payments.js';
 export * from './coupons.js';
 export * from './combos.js';
+export * from './mobile.js';

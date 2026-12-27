@@ -105,24 +105,22 @@ export async function loadHours(
   fromDate: string,
   toDate: string,
 ) {
-  const [weekly, specials] = await Promise.all([
-    db
-      .select()
-      .from(openingHours)
-      .where(eq(openingHours.restaurantId, restaurantId))
-      .orderBy(asc(openingHours.weekday), asc(openingHours.opensAt)),
-    db
-      .select()
-      .from(specialHours)
-      .where(
-        and(
-          eq(specialHours.restaurantId, restaurantId),
-          gte(specialHours.date, fromDate),
-          lte(specialHours.date, toDate),
-        ),
-      )
-      .orderBy(asc(specialHours.date), asc(specialHours.opensAt)),
-  ]);
+  const weekly = await db
+    .select()
+    .from(openingHours)
+    .where(eq(openingHours.restaurantId, restaurantId))
+    .orderBy(asc(openingHours.weekday), asc(openingHours.opensAt));
+  const specials = await db
+    .select()
+    .from(specialHours)
+    .where(
+      and(
+        eq(specialHours.restaurantId, restaurantId),
+        gte(specialHours.date, fromDate),
+        lte(specialHours.date, toDate),
+      ),
+    )
+    .orderBy(asc(specialHours.date), asc(specialHours.opensAt));
   return {
     weekly: weekly.map(weeklyRow),
     specialRows: specials,
@@ -149,11 +147,9 @@ async function profileBundle(db: DbOrTx, restaurant: Restaurant, at: Date, speci
     addDays(today, -1),
     addDays(today, Math.max(specialDays, 8)),
   );
-  const [logos, covers, ratings] = await Promise.all([
-    attachedMedia(db, 'restaurant_logo', [restaurant.id]),
-    attachedMedia(db, 'restaurant_cover', [restaurant.id]),
-    ratingsFor(db, [restaurant.id]),
-  ]);
+  const logos = await attachedMedia(db, 'restaurant_logo', [restaurant.id]);
+  const covers = await attachedMedia(db, 'restaurant_cover', [restaurant.id]);
+  const ratings = await ratingsFor(db, [restaurant.id]);
   return {
     restaurant,
     logo: logos.get(restaurant.id) ?? null,

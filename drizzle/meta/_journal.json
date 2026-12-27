@@ -218,6 +218,13 @@
       "when": 1797006731099,
       "tag": "0030_google_sign_in",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798354395418,
+      "tag": "0031_native_devices",
+      "breakpoints": true
     }
   ]
 }

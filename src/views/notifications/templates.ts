@@ -103,6 +103,10 @@ export const TEMPLATES = {
     variables: ['name', 'orderNumber', 'restaurant', 'reason'],
     sample: { ...ORDER_SAMPLE, reason: 'travlt lige nu' },
     channels: {
+      push: {
+        da: { subject: 'Ordren blev afvist', body: 'Se detaljer for ordre {{orderNumber}}.' },
+        en: { subject: 'Order declined', body: 'See details for order {{orderNumber}}.' },
+      },
       sms: {
         da: {
           body: 'Beklager, {{restaurant}} kunne ikke tage din ordre {{orderNumber}} ({{reason}}). Du skal ikke betale noget. Restaurant DK',
@@ -139,6 +143,10 @@ export const TEMPLATES = {
     variables: ['name', 'orderNumber', 'restaurant'],
     sample: ORDER_SAMPLE,
     channels: {
+      push: {
+        da: { subject: 'Ordren er udl\u00f8bet', body: 'Se detaljer for ordre {{orderNumber}}.' },
+        en: { subject: 'Order expired', body: 'See details for order {{orderNumber}}.' },
+      },
       sms: {
         da: {
           body: '{{restaurant}} svarede ikke på din ordre {{orderNumber}} i tide, så den er annulleret. Du skal ikke betale noget. Restaurant DK',
@@ -175,6 +183,10 @@ export const TEMPLATES = {
     variables: ['name', 'orderNumber', 'restaurant', 'reason'],
     sample: { ...ORDER_SAMPLE, reason: 'problem i køkkenet' },
     channels: {
+      push: {
+        da: { subject: 'Ordren er annulleret', body: 'Se detaljer for ordre {{orderNumber}}.' },
+        en: { subject: 'Order cancelled', body: 'See details for order {{orderNumber}}.' },
+      },
       sms: {
         da: {
           body: '{{restaurant}} har desværre annulleret din ordre {{orderNumber}} ({{reason}}). Du skal ikke betale noget. Restaurant DK',
@@ -202,6 +214,18 @@ export const TEMPLATES = {
           subject: 'Order cancelled',
           body: '{{restaurant}} cancelled order {{orderNumber}} ({{reason}}).',
         },
+      },
+    },
+  },
+
+  'order.delivered': {
+    description: 'Customer: order delivered',
+    variables: ['orderNumber'],
+    sample: ORDER_SAMPLE,
+    channels: {
+      push: {
+        da: { subject: 'Ordre leveret', body: 'Se detaljer for ordre {{orderNumber}}.' },
+        en: { subject: 'Order delivered', body: 'See details for order {{orderNumber}}.' },
       },
     },
   },
@@ -338,6 +362,10 @@ export const TEMPLATES = {
     variables: ['name', 'orderNumber', 'restaurant', 'amount', 'reason'],
     sample: { ...ORDER_SAMPLE, amount: '20,00 kr.', reason: 'Manglende dip' },
     channels: {
+      push: {
+        da: { subject: 'Refusion registreret', body: 'Se detaljer for ordre {{orderNumber}}.' },
+        en: { subject: 'Refund recorded', body: 'See details for order {{orderNumber}}.' },
+      },
       email: {
         da: {
           subject: 'Refusion for ordre {{orderNumber}}',

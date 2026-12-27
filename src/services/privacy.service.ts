@@ -1,3 +1,4 @@
+import { nativeDevices } from '../models/mobile.js';
 import { verify } from '@node-rs/argon2';
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { ACTIVE_ASSIGNMENT_STATUSES } from '../config/delivery.js';
@@ -445,6 +446,7 @@ export async function anonymiseUser(db: Db, userId: string, now = new Date()): P
             )
           : eq(pushSubscriptions.userId, userId),
       );
+    await tx.delete(nativeDevices).where(eq(nativeDevices.userId, userId));
     await tx.delete(refreshTokens).where(eq(refreshTokens.userId, userId));
     await tx.delete(userIdentities).where(eq(userIdentities.userId, userId));
     await tx.delete(emailTokens).where(eq(emailTokens.userId, userId));
