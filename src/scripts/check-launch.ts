@@ -26,6 +26,7 @@ for (const key of [
   if (!input[key]?.trim()) missing.add(key);
 }
 if (input.NODE_ENV !== 'production') missing.add('NODE_ENV');
+if (input.HIBP_ENABLED !== 'true') missing.add('HIBP_ENABLED');
 for (const key of ['APP_PUBLIC_URL', 'API_PUBLIC_URL', 'CORS_ORIGINS']) {
   if (input[key] !== 'https://restaurant.starpay.dk') missing.add(key);
 }
