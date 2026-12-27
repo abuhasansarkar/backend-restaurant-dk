@@ -23,7 +23,7 @@ export function createApp(deps: AppDeps): Express {
     cors({
       origin: deps.config.corsOrigins,
       credentials: true,
-      exposedHeaders: ['x-request-id', 'Retry-After'],
+      exposedHeaders: ['x-request-id', 'Retry-After', 'X-Cart-Token'],
     }),
   );
   // F24: vendor webhooks are verified against the exact bytes, so they skip JSON parsing.

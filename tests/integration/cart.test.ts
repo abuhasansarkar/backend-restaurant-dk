@@ -650,12 +650,13 @@ describe('cart · owners', () => {
     ];
     const c = await customer('merger');
     await c.call('post', '/cart/items', { itemId: r2.cola.id });
-    await c.call('post', '/cart/items', { itemId: r3.cola.id });
     await c.call('post', '/cart/items', pizzaBody(r1)); // also in the guest cart below
 
     const g = client();
     await g.call('post', '/cart/items', pizzaBody(r1, { qty: 2 }));
     await g.call('post', '/cart/items', { itemId: r1.cola.id });
+    await g.call('post', '/cart/items', { itemId: r3.cola.id });
+    await g.call('put', `/cart/restaurants/${r3.id}/prefs`, { fulfilment: 'pickup' });
     await g.call('post', '/cart/items', { itemId: r4.cola.id }); // a 4th restaurant
     await g.call('put', `/cart/restaurants/${r1.id}/prefs`, { fulfilment: 'pickup' });
     await g.call('put', '/cart/address', { providerId: HOME.id });
@@ -668,12 +669,13 @@ describe('cart · owners', () => {
     const res = await signedIn.call('post', '/cart/merge');
     expect(res.status).toBe(200);
     expect(res.body.merge).toEqual({
-      moved: 2,
+      moved: 3,
       skipped: [{ itemId: r4.cola.id, qty: 1, code: 'CART_RESTAURANT_LIMIT' }],
     });
     const g1 = groupOf(res.body, r1);
     expect(g1.lines.map((l) => l.qty).sort()).toEqual([1, 3]); // pizza 1 + 2, cola 1
     expect(g1.fulfilment).toBe('delivery'); // the customer's own choice for r1 stays
+    expect(groupOf(res.body, r3).fulfilment).toBe('pickup'); // guest started this group
     expect(res.body.groups).toHaveLength(3);
     expect(res.body.address).toMatchObject({ street: 'Vestergade' }); // taken from the guest cart
     expect(signedIn.jar.has('rdk_cart')).toBe(false);

@@ -751,6 +751,14 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
             .select()
             .from(cartRestaurantPrefs)
             .where(eq(cartRestaurantPrefs.cartId, guest.id));
+          // addLine inserts a default preference. Copy guest choices first, preserving
+          // any existing customer choice, then remove groups whose lines were skipped.
+          for (const p of prefs) {
+            await tx
+              .insert(cartRestaurantPrefs)
+              .values({ ...p, cartId: cart.id })
+              .onConflictDoNothing();
+          }
           for (const line of lines) {
             try {
               // A savepoint per line: one line that does not fit leaves the others in.
@@ -767,12 +775,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
               });
             }
           }
-          // The guest's choices win for restaurants the customer had not started.
           for (const p of prefs) {
-            await tx
-              .insert(cartRestaurantPrefs)
-              .values({ ...p, cartId: cart.id })
-              .onConflictDoNothing();
             await dropEmptyGroup(tx, cart.id, p.restaurantId);
           }
           if (!cart.address && guest.address) {
