@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { authConfigFromEnv } from '../../src/config/app-config.js';
 import { InvalidEnvironmentError, loadEnv } from '../../src/config/env.js';
 
 const valid = {
@@ -46,6 +47,17 @@ describe('loadEnv', () => {
     expect(() =>
       loadEnv({ ...valid, NODE_ENV: 'production', DEV_SKIP_ADMIN_TOTP: 'true' }),
     ).toThrow(/DEV_SKIP_ADMIN_TOTP/);
+  });
+
+  it('allows DEV_SKIP_PHONE_OTP only outside production', () => {
+    expect(loadEnv(valid).DEV_SKIP_PHONE_OTP).toBe(false);
+    const dev = loadEnv({ ...valid, DEV_SKIP_PHONE_OTP: 'true' });
+    expect(authConfigFromEnv(dev).skipPhoneOtp).toBe(true);
+    // Refused at start, and ignored even if that check were bypassed.
+    expect(() => loadEnv({ ...valid, NODE_ENV: 'production', DEV_SKIP_PHONE_OTP: 'true' })).toThrow(
+      /DEV_SKIP_PHONE_OTP/,
+    );
+    expect(authConfigFromEnv({ ...dev, NODE_ENV: 'production' }).skipPhoneOtp).toBe(false);
   });
 });
 

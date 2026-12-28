@@ -186,6 +186,12 @@ const envSchema = z.object({
    * step-up actions skip the fresh code. Refused when NODE_ENV=production.
    */
   DEV_SKIP_ADMIN_TOTP: envBool().transform((v) => v ?? false),
+
+  /**
+   * Local development only: a phone number typed at checkout or in the profile is accepted without
+   * the SMS code. Refused when NODE_ENV=production.
+   */
+  DEV_SKIP_PHONE_OTP: envBool().transform((v) => v ?? false),
 });
 
 const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
@@ -306,6 +312,13 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       code: 'custom',
       path: ['DEV_SKIP_ADMIN_TOTP'],
       message: 'admin TOTP cannot be skipped in production',
+    });
+  }
+  if (env.DEV_SKIP_PHONE_OTP) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['DEV_SKIP_PHONE_OTP'],
+      message: 'the SMS code at checkout cannot be skipped in production',
     });
   }
   if (env.ADDRESS_PROVIDER !== 'dawa-compatible') {

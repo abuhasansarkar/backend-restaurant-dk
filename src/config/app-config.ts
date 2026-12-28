@@ -9,6 +9,8 @@ export interface AuthConfig {
   appPublicUrl: string;
   /** Local development only: admin sign-in and step-up without TOTP (never in production). */
   skipAdminTotp?: boolean;
+  /** Local development only: phone numbers count as verified without an SMS code (never in production). */
+  skipPhoneOtp?: boolean;
 }
 
 /** The subset of configuration the HTTP app needs. Kept separate from Env so tests can build apps easily. */
@@ -33,6 +35,7 @@ export function authConfigFromEnv(env: Env): AuthConfig {
     ...(env.COOKIE_DOMAIN ? { cookieDomain: env.COOKIE_DOMAIN } : {}),
     appPublicUrl: env.APP_PUBLIC_URL.replace(/\/$/, ''),
     skipAdminTotp: env.DEV_SKIP_ADMIN_TOTP && env.NODE_ENV !== 'production',
+    skipPhoneOtp: env.DEV_SKIP_PHONE_OTP && env.NODE_ENV !== 'production',
   };
 }
 

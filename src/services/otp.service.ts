@@ -56,6 +56,13 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
   const hashCode = (phone: string, purpose: PhoneOtpPurpose, code: string) =>
     hmacSha256(config.encryptionKey, `${purpose}:${phone}:${code}`);
 
+  /**
+   * DEV_SKIP_PHONE_OTP (local development only): checkout and profile numbers need no code.
+   * Confirming an account deletion or export (`reauth`) always does.
+   */
+  const codeSkipped = (purpose: PhoneOtpPurpose) =>
+    config.skipPhoneOtp === true && purpose !== 'reauth';
+
   function parsePhone(input: string): string {
     const phone = normalizePhone(input);
     if (!phone) throw new AppError('PHONE_INVALID', 400, 'Enter a valid mobile number');
@@ -89,8 +96,11 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
       userId?: string;
       locale: Locale;
       ip?: string;
-    }): Promise<{ phone: string; expiresInSeconds: number }> {
+    }): Promise<{ phone: string; expiresInSeconds: number; codeRequired: boolean }> {
       const phone = parsePhone(input.phone);
+      if (codeSkipped(input.purpose)) {
+        return { phone, expiresInSeconds: OTP_TTL_MS / 1000, codeRequired: false };
+      }
       await consumeLimits(phone, input.ip);
 
       const code = numericCode(6);
@@ -128,7 +138,7 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
         throw new AppError('SMS_UNAVAILABLE', 503, 'We could not send the SMS, please try again');
       }
 
-      return { phone, expiresInSeconds: OTP_TTL_MS / 1000 };
+      return { phone, expiresInSeconds: OTP_TTL_MS / 1000, codeRequired: true };
     },
 
     /** Returns the verified E.164 phone number. */
@@ -139,6 +149,7 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
       userId?: string;
     }): Promise<string> {
       const phone = parsePhone(input.phone);
+      if (codeSkipped(input.purpose)) return phone;
 
       const outcome = await db.transaction(async (tx) => {
         const [row] = await tx

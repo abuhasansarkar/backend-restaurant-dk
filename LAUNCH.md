@@ -41,6 +41,10 @@ Admins always need a 6-digit code in production. DEV_SKIP_ADMIN_TOTP=true turns 
 - First super admin: run `npm run admin:create:prod -- --email <email> --role super --first <name> --last <name>` on the live server, in a private terminal. Scan the QR code with an authenticator app and save the password. Both are shown once.
 - Other admins: invite them under Admin > Admin-brugere. The link in the email opens a page with their own QR code.
 
+## Phone code at checkout (SMS)
+
+Customers and guests always confirm their mobile number with an SMS code in production. DEV_SKIP_PHONE_OTP=true turns the code off for local development only. The API refuses to start with it when NODE_ENV=production, so leave it out or set it to false. Production needs a working SMS provider (GATEWAYAPI_TOKEN).
+
 ## Mobile API and rollback
 
 Apply migration 0032 before starting the updated API and worker (banner, cuisine, app and combo images). It only relaxes two columns and adds cuisines.id, so the previous API keeps working on it. Afterwards a super admin uploads the banners and app images under Admin > Bannere, billeder & køkkener.

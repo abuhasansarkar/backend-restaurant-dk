@@ -211,12 +211,15 @@ registry.registerPath({
   tags: ['Auth'],
   summary: 'Send an SMS code',
   description:
-    '`verify_phone` requires a signed-in user; `guest_checkout` is public. Limits: 3 per phone per 15 min, 10 per day, 5 per IP per hour.',
+    '`verify_phone` requires a signed-in user; `guest_checkout` is public. Limits: 3 per phone per 15 min, 10 per day, 5 per IP per hour. ' +
+    '`codeRequired` is false only in local development with DEV_SKIP_PHONE_OTP=true: no SMS is sent and `/auth/otp/verify` accepts any 6 digits.',
   request: body(otpRequestBody),
   responses: {
     202: {
       description: 'Code sent',
-      ...json(z.object({ phone: z.string(), expiresInSeconds: z.number() })),
+      ...json(
+        z.object({ phone: z.string(), expiresInSeconds: z.number(), codeRequired: z.boolean() }),
+      ),
     },
     400: problemResponse('PHONE_INVALID'),
     429: problemResponse('OTP_RATE_LIMITED'),

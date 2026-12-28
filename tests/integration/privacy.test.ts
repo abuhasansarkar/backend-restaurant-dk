@@ -253,6 +253,24 @@ describe('privacy · export', () => {
   });
 });
 
+describe('privacy · DEV_SKIP_PHONE_OTP', () => {
+  it('confirming an export still needs the real SMS code', async () => {
+    const c = await person();
+    const devApp = infra.makeApp({ auth: { ...testConfig().auth, skipPhoneOtp: true } });
+    infra.deps.sms.sent.length = 0;
+    const ask = await request(devApp)
+      .post('/api/v1/auth/otp/request')
+      .set('Authorization', c.bearer)
+      .send({ phone: c.user.phoneE164, purpose: 'reauth' });
+    expect(ask.body.codeRequired).toBe(true);
+    const code = /\d{6}/.exec(infra.deps.sms.sent.at(-1)!.text)![0];
+    const send = (otp: string) =>
+      request(devApp).post('/api/v1/me/exports').set('Authorization', c.bearer).send({ otp });
+    expect((await send(code === '000000' ? '111111' : '000000')).status).toBe(400);
+    expect((await send(code)).status).toBe(202);
+  });
+});
+
 describe('privacy · masking (D15)', () => {
   it('restaurants see phone and address until 24 h after the end; admins always', async () => {
     const s = await shop();

@@ -46,6 +46,7 @@ ADDRESS_PROVIDER=fake
 SMS_PROVIDER=console
 GOOGLE_SIGNIN_PROVIDER=none
 DEV_SKIP_ADMIN_TOTP=false
+DEV_SKIP_PHONE_OTP=false
 ```
 
 Set these in the sibling frontend .env file before building:

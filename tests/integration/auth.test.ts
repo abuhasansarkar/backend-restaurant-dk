@@ -572,7 +572,11 @@ describe('SMS codes', () => {
       purpose: 'verify_phone',
     });
     expect(req.status).toBe(202);
-    expect(req.body).toEqual({ phone: '+4520123401', expiresInSeconds: 300 });
+    expect(req.body).toEqual({
+      phone: '+4520123401',
+      expiresInSeconds: 300,
+      codeRequired: true,
+    });
     expect(infra.deps.sms.sent.at(-1)!.text).toContain('Din kode');
 
     const res = await client.post('/api/v1/auth/otp/verify', {
@@ -610,6 +614,31 @@ describe('SMS codes', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ guest: { phone: '+4520123403' } });
     expect(guest.cookies.get('rdk_guest')).toBeTruthy();
+  });
+
+  it('DEV_SKIP_PHONE_OTP accepts numbers without a code (local development only)', async () => {
+    const base = testConfig();
+    const devApp = infra.makeApp({ auth: { ...base.auth, skipPhoneOtp: true } });
+    const guest = new Client(devApp);
+    const body = { phone: '20123499', purpose: 'guest_checkout' } as const;
+    const sentBefore = infra.deps.sms.sent.length;
+    const asked = await guest.post('/api/v1/auth/otp/request', body);
+    expect(asked.status).toBe(202);
+    expect(asked.body).toMatchObject({ phone: '+4520123499', codeRequired: false });
+    expect(infra.deps.sms.sent.length).toBe(sentBefore);
+    const done = await guest.post('/api/v1/auth/otp/verify', { ...body, code: '000000' });
+    expect(done.body).toEqual({ guest: { phone: '+4520123499' } });
+    expect(guest.cookies.get('rdk_guest')).toBeTruthy();
+    // A number still has to be a real one.
+    const wrong = await guest.post('/api/v1/auth/otp/request', { ...body, phone: '123' });
+    expect(wrong.status).toBe(400);
+
+    // The normal app refuses the same made-up code.
+    const refused = await new Client(app).post('/api/v1/auth/otp/verify', {
+      ...body,
+      code: '000000',
+    });
+    expect(refused.body.code).toBe('OTP_EXPIRED');
   });
 
   it('counts wrong attempts and expires the code after 5', async () => {
