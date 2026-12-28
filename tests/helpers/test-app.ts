@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
 import type { Express } from 'express';
@@ -6,7 +7,7 @@ import type { AppDeps } from '../../src/app-deps.js';
 import { createApp } from '../../src/app.js';
 import type { AppConfig } from '../../src/config/app-config.js';
 import { createDb, createPool } from '../../src/config/db.js';
-import { createRedis } from '../../src/config/redis.js';
+import { createApiRedis } from '../../src/config/redis.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { FakeAddressProvider } from '../../src/integrations/address/fake-address-provider.js';
 import { FakeCvrProvider } from '../../src/integrations/cvr/cvr-provider.js';
@@ -79,7 +80,8 @@ export async function startTestInfra(): Promise<TestInfra> {
   const pool = createPool(pgContainer.getConnectionUri(), 10);
   const db = createDb(pool);
   await runMigrations(db);
-  const redis = createRedis(redisContainer.getConnectionUrl(), 'test');
+  const redis = createApiRedis(redisContainer.getConnectionUrl(), 'test');
+  await once(redis, 'ready');
   const posSandbox = new SandboxTerminalProvider('default', TEST_POS_SECRET);
   const paymentsSandbox = new SandboxPaymentProvider('default', TEST_PAYMENTS_SECRET, {
     ledger: true,

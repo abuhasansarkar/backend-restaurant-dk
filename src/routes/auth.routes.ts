@@ -6,6 +6,7 @@ import type { createStaffController } from '../controllers/staff.controller.js';
 import { PAIRING_RATE_LIMIT } from '../config/staff.js';
 import { acceptInviteBody, pairDeviceBody } from '../validators/staff.validators.js';
 import { requireAuth } from '../middlewares/authenticate.js';
+import { sha256 } from '../utils/crypto.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
 import { validate } from '../middlewares/validate.js';
 import {
@@ -26,6 +27,15 @@ const emailKey = (req: Request) =>
   String((req.body as { email?: unknown } | undefined)?.email ?? '')
     .trim()
     .toLowerCase() || 'none';
+
+/** The signed part of the challenge token: its signature could be re-encoded to look different. */
+const challengeKey = (req: Request) =>
+  sha256(
+    String((req.body as { challengeToken?: unknown } | undefined)?.challengeToken ?? '')
+      .split('.')
+      .slice(0, 2)
+      .join('.'),
+  );
 
 export function authRoutes(deps: AppDeps, controller: ReturnType<typeof createAuthController>) {
   const router = Router();
@@ -60,6 +70,8 @@ export function authRoutes(deps: AppDeps, controller: ReturnType<typeof createAu
   router.post(
     '/admin/totp/verify',
     limit('auth:totp:ip', 10, 15 * MIN),
+    // Whatever the IP: a new challenge needs the password again, which is limited per email.
+    limit('auth:totp:challenge', 5, 15 * MIN, challengeKey),
     validate({ body: totpVerifyBody }),
     controller.verifyTotp,
   );

@@ -35,18 +35,21 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
       keyPrefix: 'rl:otp:phone15m',
       points: 3,
       duration: 15 * 60,
+      rejectIfRedisNotReady: true,
     }),
     phoneDay: new RateLimiterRedis({
       storeClient: redis,
       keyPrefix: 'rl:otp:phone1d',
       points: 10,
       duration: 24 * 3600,
+      rejectIfRedisNotReady: true,
     }),
     ip: new RateLimiterRedis({
       storeClient: redis,
       keyPrefix: 'rl:otp:ip1h',
       points: 5,
       duration: 3600,
+      rejectIfRedisNotReady: true,
     }),
   };
 

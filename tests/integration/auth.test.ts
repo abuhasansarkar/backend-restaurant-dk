@@ -717,6 +717,48 @@ describe('admin login with TOTP', () => {
     expect(replay.body.code).toBe('TOTP_INVALID');
   });
 
+  it('ends a challenge after five tries, whatever the IP address', async () => {
+    await infra.deps.redis.flushall();
+    const { email, secret } = await createAdmin();
+    const proxied = infra.makeApp({ trustProxy: 1 });
+    const login = await new Client(proxied).post('/api/v1/auth/login', {
+      email,
+      password: PASSWORD,
+    });
+    const [header, payload, signature] = String(login.body.challengeToken).split('.');
+    const attempt = (code: string, n: number, token = login.body.challengeToken as string) =>
+      request(proxied)
+        .post('/api/v1/auth/admin/totp/verify')
+        .set('X-Forwarded-For', `198.51.100.${n}`)
+        .send({ challengeToken: token, code });
+    for (let n = 1; n <= 5; n++) {
+      expect((await attempt(totpCode(secret, timeStep() - 5), n)).status).toBe(401);
+    }
+    const right = totpCode(secret, timeStep());
+    expect((await attempt(right, 6)).status).toBe(429);
+    // A differently written signature is still the same challenge.
+    expect((await attempt(right, 7, `${header}.${payload}.${signature}=`)).status).toBe(429);
+  });
+
+  it('refuses the access token of an ended admin session at once', async () => {
+    await infra.deps.redis.flushall();
+    const { email, secret } = await createAdmin();
+    const client = new Client(app);
+    const login = await client.post('/api/v1/auth/login', { email, password: PASSWORD });
+    await client.post('/api/v1/auth/admin/totp/verify', {
+      challengeToken: login.body.challengeToken,
+      code: totpCode(secret, timeStep()),
+    });
+    const access = `rdk_access=${client.cookies.get('rdk_access')}`;
+    const metrics = () => request(app).get('/api/v1/admin/metrics/live').set('Cookie', access);
+    expect((await metrics()).status).toBe(200);
+    expect((await client.post('/api/v1/auth/logout-all', {})).status).toBeLessThan(300);
+    expect((await metrics()).status).toBe(401);
+    // Public pages keep working with the old cookie.
+    const status = await request(app).get('/api/v1/status').set('Cookie', access);
+    expect(status.status).toBe(200);
+  });
+
   it('DEV_SKIP_ADMIN_TOTP signs admins in without the code (local development only)', async () => {
     const { email } = await createAdmin();
     const base = testConfig();

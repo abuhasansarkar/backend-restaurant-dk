@@ -26,3 +26,5 @@ export const ADMIN_INVITE_EVENTS = { invited: 'admin.invited' } as const;
 export const ADMIN_INVITE_RATE_LIMIT = { points: 20, durationSeconds: 900 } as const;
 /** Admin API requests per admin per minute (on top of the general limit). */
 export const ADMIN_RATE_LIMIT = { points: 300, durationSeconds: 60 } as const;
+/** Actions that ask for a fresh TOTP code: tries per admin per 15 minutes. */
+export const STEP_UP_RATE_LIMIT = { points: 10, durationSeconds: 900 } as const;

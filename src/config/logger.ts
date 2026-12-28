@@ -1,4 +1,5 @@
 import { pino } from 'pino';
+import { serializeError } from '../utils/redact-error.js';
 
 const isTest = process.env.NODE_ENV === 'test';
 const isDev = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === undefined;
@@ -10,6 +11,7 @@ const isDev = process.env.NODE_ENV === 'development' || process.env.NODE_ENV ===
 export const logger = pino({
   level: isTest ? 'silent' : (process.env.LOG_LEVEL ?? 'info'),
   base: { service: 'restaurant-dk-api' },
+  serializers: { err: serializeError },
   redact: {
     paths: [
       'req.headers.cookie',

@@ -7,6 +7,7 @@ import { Server, type Socket } from 'socket.io';
 import type { Db } from '../config/db.js';
 import { logger } from '../config/logger.js';
 import { ROOM_RECHECK_MS } from '../config/orders.js';
+import { WAIT_FOR_REDIS } from '../config/redis.js';
 import { roleHasPermission } from '../config/permissions.js';
 import { checkouts } from '../models/orders.js';
 import type { AccessService } from '../services/access.service.js';
@@ -112,7 +113,9 @@ export function attachRealtime(server: HttpServer, deps: RealtimeDeps): Server {
     },
   });
   if (deps.redis) {
-    io.adapter(createAdapter(deps.redis.duplicate(), deps.redis.duplicate()));
+    io.adapter(
+      createAdapter(deps.redis.duplicate(WAIT_FOR_REDIS), deps.redis.duplicate(WAIT_FOR_REDIS)),
+    );
   }
 
   const nsp = io.of(RT_NAMESPACE);

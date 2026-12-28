@@ -2,7 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { Express } from 'express';
 import request from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   DAC7_CONSIDERATION_SETTING,
   DAC7_EXCLUSIONS_SETTING,
@@ -247,7 +247,20 @@ beforeAll(async () => {
   quiet = { merchantId: q.merchantId };
 });
 
+// Each test starts with fresh rate-limit counters.
+beforeEach(async () => {
+  await infra.deps.redis.flushall();
+});
+
 describe('DAC7 export · access', () => {
+  it('limits the codes an admin can try, before looking at them', async () => {
+    const guesser = await admin('super');
+    for (let i = 0; i < 10; i++) {
+      expect((await guesser.exportCsv(`year=${Y}`, '000000')).status).toBe(401);
+    }
+    expect((await guesser.exportCsv(`year=${Y}`)).status).toBe(429);
+  });
+
   it('super only, with a fresh TOTP code; an open year needs an audited override', async () => {
     const forbidden = await support.exportCsv(`year=${Y}`);
     expect(forbidden.status).toBe(403);

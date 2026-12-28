@@ -1,4 +1,6 @@
 import type { RequestHandler } from 'express';
+import type { Db } from '../config/db.js';
+import { activeSession } from '../services/native.service.js';
 import type { TokenService } from '../services/token.service.js';
 import { COOKIES } from '../utils/cookies.js';
 import { Errors } from '../utils/errors.js';
@@ -21,6 +23,20 @@ export function authenticate(tokens: TokenService): RequestHandler {
     if (guestToken) {
       const guest = await tokens.verifyGuest(guestToken);
       if (guest) req.guest = guest;
+    }
+    next();
+  };
+}
+
+/**
+ * An access token outlives its session by up to 15 minutes. Not for admins: after a logout, a role
+ * change or removed admin access the request counts as signed out at once (admin API and support
+ * sessions).
+ */
+export function endedAdminSessions(db: Db): RequestHandler {
+  return async (req, _res, next) => {
+    if (req.auth?.adminRole && req.auth.managed && !(await activeSession(db, req.auth))) {
+      delete req.auth;
     }
     next();
   };

@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Request } from 'express';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from '../config/logger.js';
+import { serializeError } from '../utils/redact-error.js';
 
 /**
  * Address lookups, delivery quotes, discovery, restaurant pages with a point and search carry what
@@ -53,6 +54,7 @@ export function httpLogger(logger: Logger) {
       return 'info';
     },
     serializers: {
+      err: serializeError,
       req: (req: { id: string; method: string; url: string }) => ({
         id: req.id,
         method: req.method,

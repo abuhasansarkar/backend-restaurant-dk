@@ -49,6 +49,49 @@ describe('loadEnv', () => {
   });
 });
 
+describe('production configuration', () => {
+  const production = {
+    ...valid,
+    NODE_ENV: 'production',
+    APP_PUBLIC_URL: 'https://example.dk',
+    API_PUBLIC_URL: 'https://example.dk',
+    CORS_ORIGINS: 'https://example.dk',
+    SMTP_URL: 'smtp://user:pass@mail.example.dk:587?requireTLS=true',
+    EMAIL_FROM: 'Example <no-reply@example.dk>',
+    EMAIL_LEGAL_FOOTER: 'Example ApS|CVR 12345678|Testvej 1',
+    SALES_INBOX_EMAIL: 'sales@example.dk',
+    SMS_PROVIDER: 'gatewayapi',
+    GATEWAYAPI_TOKEN: 'token',
+    ADDRESS_PROVIDER: 'dawa-compatible',
+    ADDRESS_API_URL: 'https://address.example.dk',
+    S3_BUCKET: 'bucket',
+    MEDIA_PUBLIC_BASE_URL: 'https://cdn.example.dk',
+  };
+
+  it('accepts a complete configuration', () => {
+    expect(loadEnv(production).NODE_ENV).toBe('production');
+    expect(loadEnv({ ...production, SMTP_URL: 'smtps://u:p@mail.example.dk:465' })).toBeDefined();
+  });
+
+  it.each([
+    ['JWT_ACCESS_SECRET', 'change-me-to-a-long-random-secret-at-least-32-chars'],
+    ['APP_PUBLIC_URL', 'http://example.dk'],
+    ['API_PUBLIC_URL', undefined],
+    ['CORS_ORIGINS', undefined],
+    ['CORS_ORIGINS', '*'],
+    ['CORS_ORIGINS', 'https://example.dk/'],
+    ['SMTP_URL', undefined],
+    ['SMTP_URL', 'smtp://user:pass@mail.example.dk:587'],
+    ['EMAIL_FROM', undefined],
+    ['EMAIL_LEGAL_FOOTER', undefined],
+    ['SALES_INBOX_EMAIL', undefined],
+    ['MEDIA_PUBLIC_BASE_URL', 'http://cdn.example.dk'],
+    ['S3_ENDPOINT', 'https://account.r2.cloudflarestorage.com'],
+  ])('refuses an unsafe or left-over %s (%s)', (key, value) => {
+    expect(() => loadEnv({ ...production, [key]: value })).toThrow(new RegExp(`- ${key}:`));
+  });
+});
+
 it('refuses live Connect in development or with mixed credentials', () => {
   const live = {
     STRIPE_LIVE_ENABLED: 'true',

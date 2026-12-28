@@ -25,7 +25,9 @@ import { adminCancelBody, orderParams } from '../validators/order.validators.js'
 import { MENU_LIMITS } from '../config/menu.js';
 import { importQuery as menuImportQuery } from '../validators/menu.validators.js';
 import { authorizeAdmin } from '../middlewares/tenant.js';
+import { rateLimit } from '../middlewares/rateLimit.js';
 import { validate } from '../middlewares/validate.js';
+import { STEP_UP_RATE_LIMIT } from '../config/admin.js';
 import { adminAuditQuery } from '../validators/audit.validators.js';
 import {
   applicationListQuery,
@@ -388,6 +390,12 @@ export function adminRoutes(c: {
   router.get(
     '/exports/dac7',
     authorizeAdmin('admin.export.dac7'),
+    rateLimit(c.redis, {
+      keyPrefix: 'admin:step-up',
+      ...STEP_UP_RATE_LIMIT,
+      failOpen: false,
+      key: (req) => req.auth!.userId,
+    }),
     validate({ query: av.dac7ExportQuery }),
     c.dac7.export,
   );

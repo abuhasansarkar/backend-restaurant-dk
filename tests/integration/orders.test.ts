@@ -12,6 +12,7 @@ import { createNotifier } from '../../src/services/notification.service.js';
 import { auditLogs } from '../../src/models/audit.js';
 import { orderStatusHistory } from '../../src/models/orders.js';
 import { outbox } from '../../src/models/platform.js';
+import { WAIT_FOR_REDIS } from '../../src/config/redis.js';
 import { createRealtimeEmitter, type RealtimeEmitter } from '../../src/realtime/emitter.js';
 import { attachRealtime, ROOMS, RT_NAMESPACE, RT_PATH } from '../../src/realtime/socket.js';
 import { createAccessService } from '../../src/services/access.service.js';
@@ -473,7 +474,7 @@ describe('orders · notifications and real-time', () => {
       });
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       url = `http://127.0.0.1:${(server.address() as AddressInfo).port}${RT_NAMESPACE}`;
-      emitter = createRealtimeEmitter(infra.deps.redis.duplicate());
+      emitter = createRealtimeEmitter(infra.deps.redis.duplicate(WAIT_FOR_REDIS));
     });
     afterAll(async () => {
       for (const s of sockets) s.close();

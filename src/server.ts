@@ -18,7 +18,7 @@ import {
   createGoogleProvider,
   createPaymentProviders,
 } from './config/providers.js';
-import { createRedis } from './config/redis.js';
+import { createApiRedis } from './config/redis.js';
 import { attachRealtime } from './realtime/socket.js';
 import { createAccessService } from './services/access.service.js';
 import { createTokenService } from './services/token.service.js';
@@ -27,7 +27,7 @@ import { onShutdown } from './utils/shutdown.js';
 const env = loadEnv();
 const pool = createPool(env.DATABASE_URL, env.DATABASE_POOL_MAX);
 const db = createDb(pool);
-const redis = createRedis(env.REDIS_URL, 'restaurant-dk-api');
+const redis = createApiRedis(env.REDIS_URL);
 
 const config = appConfigFromEnv(env);
 const app = createApp({

@@ -16,6 +16,7 @@ import { merchants, restaurants, type StaffRole } from '../../src/models/merchan
 import { outbox } from '../../src/models/platform.js';
 import { staffDevices, staffInvites } from '../../src/models/staff.js';
 import { users } from '../../src/models/users.js';
+import { WAIT_FOR_REDIS } from '../../src/config/redis.js';
 import { createRealtimeEmitter } from '../../src/realtime/emitter.js';
 import { attachRealtime, RT_NAMESPACE, RT_PATH } from '../../src/realtime/socket.js';
 import { createAccessService, type AccessService } from '../../src/services/access.service.js';
@@ -775,7 +776,7 @@ describe('staff · sockets', () => {
         mailer,
         sms: infra.deps.sms,
         appPublicUrl: 'http://localhost:3000',
-        realtime: createRealtimeEmitter(infra.deps.redis.duplicate()),
+        realtime: createRealtimeEmitter(infra.deps.redis.duplicate(WAIT_FOR_REDIS)),
       },
     );
     expect(await closed).toBe('io server disconnect');

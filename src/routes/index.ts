@@ -20,7 +20,7 @@ import { createDiscoveryController } from '../controllers/discovery.controller.j
 import { createMerchantController } from '../controllers/merchant.controller.js';
 import { createOnboardingController } from '../controllers/onboarding.controller.js';
 import { createRestaurantController } from '../controllers/restaurant.controller.js';
-import { authenticate } from '../middlewares/authenticate.js';
+import { authenticate, endedAdminSessions } from '../middlewares/authenticate.js';
 import { MENU_LIMITS } from '../config/menu.js';
 import { csrfProtection } from '../middlewares/csrf.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
@@ -361,6 +361,7 @@ export function apiRoutes(deps: AppDeps): Router {
   router.use(mobileTransport);
   router.use(authenticate(tokens));
   router.use(mobileRoutes(deps, authController, access));
+  router.use(endedAdminSessions(deps.db));
 
   if (config.apiDocsEnabled) {
     router.use(docsRoutes());

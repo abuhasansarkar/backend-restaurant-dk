@@ -23,6 +23,7 @@ export function rateLimit(redis: Redis, options: RateLimitOptions): RequestHandl
     keyPrefix: `rl:${options.keyPrefix}`,
     points: options.points,
     duration: options.durationSeconds,
+    rejectIfRedisNotReady: true,
   });
   const keyOf = options.key ?? ((req: Request) => req.ip ?? 'unknown');
   const failOpen = options.failOpen ?? true;

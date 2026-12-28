@@ -27,6 +27,13 @@ for (const key of [
 }
 if (input.NODE_ENV !== 'production') missing.add('NODE_ENV');
 if (input.HIBP_ENABLED !== 'true') missing.add('HIBP_ENABLED');
+// Behind the one proxy: 0 gives every visitor the same IP (one shared rate limit), more lets
+// visitors choose theirs.
+if (input.TRUST_PROXY !== '1') missing.add('TRUST_PROXY');
+if (input.API_DOCS_ENABLED === 'true') missing.add('API_DOCS_ENABLED');
+if (['debug', 'trace'].includes(input.LOG_LEVEL ?? '')) missing.add('LOG_LEVEL');
+// The API must not be reachable around the proxy.
+if (!input.HOST?.trim()) missing.add('HOST');
 for (const key of ['APP_PUBLIC_URL', 'API_PUBLIC_URL', 'CORS_ORIGINS']) {
   if (input[key] !== 'https://restaurant.starpay.dk') missing.add(key);
 }

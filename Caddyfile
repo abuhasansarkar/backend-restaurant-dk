@@ -1,9 +1,18 @@
 restaurant.starpay.dk {
+    encode zstd gzip
     @api path /api/v1 /api/v1/* /socket.io /socket.io/*
+    # The API sets its own security headers (helmet).
     handle @api {
         reverse_proxy 127.0.0.1:4000
     }
     handle {
+        # The website sets none itself: no framing of the login, merchant and admin pages.
+        header {
+            Strict-Transport-Security "max-age=31536000"
+            X-Frame-Options DENY
+            X-Content-Type-Options nosniff
+            Referrer-Policy strict-origin-when-cross-origin
+        }
         reverse_proxy 127.0.0.1:3000
     }
 }

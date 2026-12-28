@@ -119,11 +119,12 @@ const envSchema = z.object({
   /** Shared with the web app; sent as the x-revalidate-secret header. */
   REVALIDATE_SECRET: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
 
-  // --- File storage (F07): any S3-compatible store (AWS S3, Cloudflare R2, Scaleway, MinIO locally) ---
+  // --- File storage (F07): AWS S3, MinIO locally, or another S3-compatible store that supports
+  // presigned POST uploads (Cloudflare R2 does not) ---
   /** Unset = uploads answer 503 STORAGE_NOT_CONFIGURED (required in production). */
   S3_BUCKET: z.preprocess(emptyToUndefined, z.string().min(3).optional()),
   S3_REGION: z.string().default('eu-north-1'),
-  /** Custom endpoint (R2, Scaleway, MinIO); unset = AWS. */
+  /** Custom endpoint (MinIO and other stores); unset = AWS. */
   S3_ENDPOINT: z.preprocess(emptyToUndefined, z.url().optional()),
   S3_FORCE_PATH_STYLE: envBool().transform((v) => v ?? false),
   /** Unset = the AWS SDK default credential chain (e.g. an IAM role). */
@@ -356,6 +357,42 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       message: 'cookies must be Secure in production',
     });
   }
+  // Development defaults and example values that would start fine and fail (or leak) later.
+  const refuse = (key: keyof typeof env, bad: boolean, message: string) => {
+    if (bad) ctx.addIssue({ code: 'custom', path: [key], message });
+  };
+  const notHttps = (url: string | undefined) => !!url && !url.startsWith('https://');
+  refuse('JWT_ACCESS_SECRET', /^change-me/i.test(env.JWT_ACCESS_SECRET), 'is the example value');
+  refuse('APP_PUBLIC_URL', notHttps(env.APP_PUBLIC_URL), 'must be https in production');
+  refuse('API_PUBLIC_URL', notHttps(env.API_PUBLIC_URL), 'must be https in production');
+  refuse('MEDIA_PUBLIC_BASE_URL', notHttps(env.MEDIA_PUBLIC_BASE_URL), 'must be https');
+  refuse(
+    'CORS_ORIGINS',
+    env.CORS_ORIGINS.length === 0 ||
+      env.CORS_ORIGINS.some((o) => !URL.canParse(o) || new URL(o).origin !== o || notHttps(o)),
+    'must list https origins without a path, e.g. https://example.dk',
+  );
+  refuse(
+    'SMTP_URL',
+    !/^smtps:\/\//.test(env.SMTP_URL) && !/^smtp:\/\/.*[?&]requireTLS=true\b/.test(env.SMTP_URL),
+    'must use TLS in production: smtps://… or smtp://…?requireTLS=true',
+  );
+  refuse('EMAIL_FROM', /@localhost\b/.test(env.EMAIL_FROM), 'is the development address');
+  refuse(
+    'EMAIL_LEGAL_FOOTER',
+    env.EMAIL_LEGAL_FOOTER.includes('CVR 00000000'),
+    'needs the real company name, CVR and address',
+  );
+  refuse(
+    'SALES_INBOX_EMAIL',
+    env.SALES_INBOX_EMAIL.endsWith('.test'),
+    'is the development address',
+  );
+  refuse(
+    'S3_ENDPOINT',
+    !!env.S3_ENDPOINT && new URL(env.S3_ENDPOINT).hostname.endsWith('.r2.cloudflarestorage.com'),
+    'Cloudflare R2 has no presigned POST, which uploads use',
+  );
 });
 
 export type Env = z.infer<typeof envSchema>;
