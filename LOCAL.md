@@ -15,7 +15,7 @@ npm run dev
 ```
 
 In another backend terminal, run `npm run dev:worker`. In a frontend terminal, run
-`npm run dev:local`. Open http://localhost:3001. Run `npm run check:local` in a
+`npm run dev:local`. Open http://localhost:3000. Run `npm run check:local` in a
 separate backend terminal to check readiness, navigation, the sitemap, storage
 and mail delivery to Mailpit. This sends one message to the local inbox.
 
@@ -33,10 +33,10 @@ and a Docker Compose release supporting !override.
 
 ```dotenv
 HOST=127.0.0.1
-PORT=4001
-APP_PUBLIC_URL=http://localhost:3001
-CORS_ORIGINS=http://localhost:3001
-API_PUBLIC_URL=http://localhost:4001
+PORT=4000
+APP_PUBLIC_URL=http://localhost:3000
+CORS_ORIGINS=http://localhost:3000
+API_PUBLIC_URL=http://localhost:4000
 DATABASE_URL=postgres://restaurant:restaurant@localhost:15433/restaurant_dk
 REDIS_URL=redis://localhost:16379
 SMTP_URL=smtp://127.0.0.1:11025
@@ -51,10 +51,10 @@ DEV_SKIP_ADMIN_TOTP=false
 Set these in the sibling frontend .env file before building:
 
 ```dotenv
-NEXT_PUBLIC_API_URL=http://localhost:4001
-NEXT_PUBLIC_SITE_URL=http://localhost:3001
-E2E_API_URL=http://localhost:4001
-E2E_BASE_URL=http://localhost:3001
+NEXT_PUBLIC_API_URL=http://localhost:4000
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+E2E_API_URL=http://localhost:4000
+E2E_BASE_URL=http://localhost:3000
 ```
 
 For a production-mode local check, build the frontend while the API is ready,

@@ -8,6 +8,7 @@ import {
   outboxBackoffMs,
   publishWithTimeout,
 } from '../../src/jobs/outbox-relay.job.js';
+import { originAllowed } from '../../src/realtime/socket.js';
 import { httpLogger, redactUrl } from '../../src/middlewares/httpLogger.js';
 import type { OutboxRow } from '../../src/models/platform.js';
 import { outboxAlerts } from '../../src/services/outbox.service.js';
@@ -105,5 +106,22 @@ describe('F30 C · HTTP log redaction', () => {
       '/api/v1/admin/search?[redacted]',
       '/api/v1/auth/reset?token=[redacted]&lang=da',
     ]);
+  });
+});
+
+describe('live connection origin', () => {
+  const sites = ['https://restaurant.example'];
+  it.each([
+    [undefined, 'api.example', true],
+    ['https://restaurant.example', 'api.example', true],
+    ['https://api.example', 'api.example', true],
+    ['http://10.0.2.2:4000', '10.0.2.2:4000', true],
+    ['http://10.0.2.2:3000', '10.0.2.2:4000', false],
+    ['https://evil.example', 'api.example', false],
+    ['https://api.example.evil.example', 'api.example', false],
+    ['null', 'api.example', false],
+    ['https://evil.example', undefined, false],
+  ])('origin %s on host %s: %s', (origin, host, ok) => {
+    expect(originAllowed(origin, host, sites)).toBe(ok);
   });
 });

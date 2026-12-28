@@ -65,6 +65,19 @@ function parseCookies(header: string | undefined): Record<string, string> {
   return out;
 }
 
+/**
+ * React Native sends the API's own address as the Origin, so the API's own host is accepted next to
+ * the listed websites. A browser never lets a page choose either header, so other sites stay out.
+ */
+export function originAllowed(
+  origin: string | undefined,
+  host: string | undefined,
+  allowed: readonly string[],
+): boolean {
+  if (!origin || allowed.includes(origin)) return true;
+  return !!host && URL.canParse(origin) && new URL(origin).host === host.toLowerCase();
+}
+
 /** May this connection be in this room? Re-checked on every join and periodically. */
 export async function canJoin(deps: RealtimeDeps, data: SocketData, room: string) {
   const m = ROOM_PATTERN.exec(room);
@@ -95,8 +108,7 @@ export function attachRealtime(server: HttpServer, deps: RealtimeDeps): Server {
     cors: { origin: deps.origins, credentials: true },
     // Cookies authenticate the socket, so a cross-site page must not open one (CSWSH).
     allowRequest: (req: IncomingMessage, done) => {
-      const origin = req.headers.origin;
-      done(null, !origin || deps.origins.includes(origin));
+      done(null, originAllowed(req.headers.origin, req.headers.host, deps.origins));
     },
   });
   if (deps.redis) {

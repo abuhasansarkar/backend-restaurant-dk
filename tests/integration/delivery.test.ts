@@ -109,6 +109,18 @@ describe('delivery · the happy path', () => {
     const early = await d('post', `/tasks/${taskId}/picked-up`);
     expect(early.body).toMatchObject({ code: 'ORDER_NOT_READY', status: 'accepted' });
     await markReady(s, o.id);
+    // The driver's screen waits for the kitchen, so it is told as soon as the food is ready.
+    const told = await infra.deps.db
+      .select({ payload: outbox.payload })
+      .from(outbox)
+      .where(and(eq(outbox.aggregateId, taskId), eq(outbox.eventType, 'delivery.updated')));
+    expect(told.map((e) => e.payload)).toContainEqual(
+      expect.objectContaining({
+        driverUserId: s.staff.driver.id,
+        status: 'accepted',
+        orderStatus: 'ready',
+      }),
+    );
     expect((await d('post', `/tasks/${taskId}/picked-up`)).body.status).toBe('picked_up');
 
     const road = await d('post', `/tasks/${taskId}/out-for-delivery`);

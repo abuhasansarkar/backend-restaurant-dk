@@ -258,6 +258,34 @@ export async function transition(
       });
     }
   }
+  // F16: the food is ready, so a waiting driver may pick it up now. Their app only hears `delivery.*`.
+  if (final === 'ready') {
+    const [waiting] = await tx
+      .select()
+      .from(deliveryAssignments)
+      .where(
+        and(
+          eq(deliveryAssignments.restaurantOrderId, order.id),
+          inArray(deliveryAssignments.status, ['assigned', 'accepted']),
+        ),
+      );
+    if (waiting) {
+      await enqueueEvent(tx, {
+        aggregate: 'delivery_assignment',
+        aggregateId: waiting.id,
+        eventType: DELIVERY_EVENTS.updated,
+        payload: {
+          assignmentId: waiting.id,
+          orderId: order.id,
+          restaurantId: waiting.restaurantId,
+          driverUserId: waiting.driverUserId,
+          status: waiting.status,
+          version: waiting.version,
+          orderStatus: final,
+        },
+      });
+    }
+  }
   await enqueueEvent(tx, {
     aggregate: 'restaurant_order',
     aggregateId: order.id,

@@ -42,21 +42,21 @@ export const TEMPLATES = {
       email: {
         da: {
           subject: 'Tak for din bestilling',
-          body: 'Hej {{name}}\n\nVi har sendt din bestilling videre:\n\n{{orders}}\n\nI alt: {{total}}. {{payment}}\n\nFølg din bestilling her:\n{{link}}',
+          body: 'Hej {{name}}\n\nVi har sendt din bestilling videre:\n\n{{orders}}\n\nI alt: {{total}} {{payment}}\n\nFølg din bestilling her:\n{{link}}',
         },
         en: {
           subject: 'Thank you for your order',
-          body: 'Hi {{name}}\n\nWe have passed your order on:\n\n{{orders}}\n\nTotal: {{total}}. {{payment}}\n\nFollow your order here:\n{{link}}',
+          body: 'Hi {{name}}\n\nWe have passed your order on:\n\n{{orders}}\n\nTotal: {{total}} {{payment}}\n\nFollow your order here:\n{{link}}',
         },
       },
       in_app: {
         da: {
           subject: 'Bestilling sendt',
-          body: 'I alt {{total}}. Vi giver besked, når restauranten svarer.',
+          body: 'I alt {{total}} Vi giver besked, når restauranten svarer.',
         },
         en: {
           subject: 'Order sent',
-          body: 'Total {{total}}. We will let you know when the restaurant replies.',
+          body: 'Total {{total}} We will let you know when the restaurant replies.',
         },
       },
     },

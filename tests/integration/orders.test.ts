@@ -508,6 +508,12 @@ describe('orders · notifications and real-time', () => {
       await expect(
         connect({ token: token(s.staff.kitchen.bearer), origin: 'https://evil.example' }),
       ).rejects.toThrow();
+      // The phone apps send the API's own address as the Origin.
+      const app = await connect({
+        token: token(s.staff.kitchen.bearer),
+        origin: new URL(url).origin,
+      });
+      expect(app.connected).toBe(true);
     });
 
     it('staff join their restaurant (drivers and other merchants cannot) and receive events via Redis', async () => {
