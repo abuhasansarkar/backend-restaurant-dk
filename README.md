@@ -137,6 +137,8 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
 
 ## Merchant onboarding (F05)
 
+- Applicants choose: company details from the CVR register, or typed by themselves (`manual: true` with `legalName` and `address`). A valid CVR number is needed either way. Typed details stay `cvrVerified: false` until an admin confirms them; the checklist keeps what the register said (`register.result`, `register.name`). A ceased company is refused both ways.
+- When the register does not answer, the API logs `CVR register unavailable` with the reason (`HTTP 401` = wrong or revoked login) and applicants type their details.
 - Local flow: `CVR_PROVIDER=fake` (any valid CVR is an active test company; `10000017` ceased, `10000025` not found, `99xxxxxx` register unavailable). Applications email `SALES_INBOX_EMAIL` (see Mailpit).
 - New go-live requirements go into `GO_LIVE_CHECKS` in `src/services/restaurant-setup.service.ts`.
 - CVR lookups: `CVR_PROVIDER=virk` uses the official register (Erhvervsstyrelsen, `CVR_API_USER`/`CVR_API_PASSWORD`, plain HTTP only); `cvrapi` uses cvrapi.dk; `manual` leaves checks to admins; `fake` is for development, the demo seed and Postman.

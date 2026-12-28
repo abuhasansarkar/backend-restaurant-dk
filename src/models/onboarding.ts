@@ -80,8 +80,13 @@ export const posDevices = pgTable(
 
 export interface ApplicationChecklist {
   cvrVerified: boolean;
+  /** null = the register did not confirm it (no answer, or no such company). */
   cvrActive: boolean | null;
   companyName: string;
+  /** The applicant typed the company details. Missing on applications from before 2026-12-28. */
+  enteredManually?: boolean;
+  /** What the CVR register said at application time, to compare with typed details. */
+  register?: { result: 'found' | 'not_found' | 'unavailable'; name: string | null };
   posMatches: { posDeviceId: string; serialNo: string; matchResult: PosMatchResult }[];
 }
 

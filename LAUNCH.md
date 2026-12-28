@@ -55,3 +55,11 @@ Apply migration 0031 before starting the updated API and worker. It adds native_
 - GET /api/v1/admin/metrics/worker needs dashboard permission. Alert if offline for 90 seconds, queue delay exceeds 120 seconds or failures increase. Monitor payment expiry and reconciliation logs independently.
 
 Set DELIVERY_GPS_ENABLED=true only after consent and map configuration are reviewed. Set EXPO_PUSH_ENABLED=true on both API and worker after device tests. Both default off under NODE_ENV=production. Set either switch to false and restart the affected processes to disable it independently. Device deletion and local cleanup stay available.
+
+## CVR register
+
+- Applicants choose between a lookup in the official register (Virk, Erhvervsstyrelsen) and typing the company details. Without a register login everything still works: every company is then checked by hand.
+- To switch lookups on, fill in CVR_API_USER and CVR_API_PASSWORD, then set CVR_PROVIDER=virk and restart the API. With virk and an empty login the API refuses to start.
+- Check it once after the launch: sign in as a new owner, open /merchant/apply and look up 24256790 (Novo Nordisk A/S). Do not send the application.
+- If the log says `CVR register unavailable`: HTTP 401 means a wrong or revoked login; TimeoutError means the server cannot reach distribution.virk.dk on port 80. Allow that outgoing connection.
+- The register answers on plain HTTP only, so its login travels unencrypted. It only gives read access to public company data; never reuse that password elsewhere.

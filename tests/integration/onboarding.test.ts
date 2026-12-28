@@ -275,6 +275,65 @@ describe('applying', () => {
     ).toBe('POS_SERIAL_CLAIMED');
   });
 
+  it('typed company details: the applicant skips the register, an admin compares and confirms', async () => {
+    const u = async () => (await createUser('typed')).id;
+    const typed = {
+      manual: true,
+      legalName: 'Egen Pizza ApS',
+      address: { street: 'Bygade 9', postcode: '5000', city: 'Odense C' },
+    };
+    const detail = async (id: string) =>
+      (
+        await request(app)
+          .get(`/api/v1/admin/merchant-applications/${id}`)
+          .set('Authorization', salesAuth)
+      ).body;
+
+    // The register answers, but the typed details are used and stay unverified.
+    const cvr = nextCvr();
+    const res = await apply(await u(), { ...typed, cvr });
+    expect(res.status).toBe(201);
+    expect(res.body.merchant).toMatchObject({ name: 'Egen Pizza ApS', cvr, cvrVerified: false });
+    const found = await detail(res.body.application.id);
+    expect(found.merchant.address).toEqual(typed.address);
+    expect(found.checklist).toMatchObject({
+      cvrVerified: false,
+      cvrActive: true,
+      enteredManually: true,
+      register: { result: 'found', name: `Testvirksomhed ${cvr} ApS` },
+    });
+    const approve = await request(app)
+      .post(`/api/v1/admin/merchant-applications/${res.body.application.id}/approve`)
+      .set('Authorization', salesAuth)
+      .send({ note: 'checked' });
+    expect(approve.body.code).toBe('CVR_NOT_VERIFIED');
+
+    // Unknown to the register (a brand-new company): only possible with typed details.
+    expect((await apply(await u(), { cvr: FAKE_CVR.notFound })).body.code).toBe('CVR_NOT_FOUND');
+    const unknown = await apply(await u(), { ...typed, cvr: FAKE_CVR.notFound });
+    expect(unknown.status).toBe(201);
+    expect((await detail(unknown.body.application.id)).checklist.register).toEqual({
+      result: 'not_found',
+      name: null,
+    });
+
+    // Typing does not get around the other rules.
+    expect((await apply(await u(), { ...typed, cvr: FAKE_CVR.ceased })).body.code).toBe(
+      'CVR_NOT_ACTIVE',
+    );
+    expect((await apply(await u(), { ...typed, cvr: '12345678' })).body.code).toBe('CVR_INVALID');
+    expect((await apply(await u(), { manual: true })).body.code).toBe('CVR_DETAILS_REQUIRED');
+    expect((await apply(await u(), { ...typed, cvr })).body.code).toBe('MERCHANT_EXISTS');
+
+    // Without `manual` the register's details win over typed ones.
+    const own = nextCvr();
+    const registered = await apply(await u(), { ...typed, manual: false, cvr: own });
+    expect(registered.body.merchant).toMatchObject({
+      name: `Testvirksomhed ${own} ApS`,
+      cvrVerified: true,
+    });
+  });
+
   it('stores a bank account only encrypted', async () => {
     const user = await createUser('dac7');
     const res = await apply(user.id, { bankAccount: { regNo: '1234', accountNo: '0012345678' } });
@@ -413,7 +472,7 @@ describe('admin review', () => {
     );
   });
 
-  it('requires manual CVR confirmation when the register was unavailable', async () => {
+  it('requires manual CVR confirmation when the details were not from the register', async () => {
     const owner = await createUser('manual-cvr');
     const res = await apply(owner.id, {
       cvr: nextCvr('unavailable'),

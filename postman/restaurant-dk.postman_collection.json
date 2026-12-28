@@ -5769,7 +5769,7 @@
                 "applications"
               ]
             },
-            "description": "Requires a verified email and the current terms version. Applying again while pending returns the existing application (200).\n\nSign in as the **customer** first (an account without a merchant). Uses the unclaimed demo terminal; approve it in Admin."
+            "description": "Requires a verified email and the current terms version. Applying again while pending returns the existing application (200). Company details come from the CVR register, or from legalName and address with manual: true; typed details stay unverified until an admin confirms them.\n\nSign in as the **customer** first (an account without a merchant). Uses the unclaimed demo terminal; approve it in Admin."
           }
         },
         {
@@ -6154,13 +6154,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-28T07:38:23.371Z",
+                  "value": "2026-12-28T18:00:58.344Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-28T07:38:23.371Z",
+                  "value": "2026-12-28T18:00:58.344Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -6535,13 +6535,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-28T07:38:23.371Z",
+                  "value": "2026-12-28T18:00:58.344Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-28T07:38:23.371Z",
+                  "value": "2026-12-28T18:00:58.344Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -7168,13 +7168,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-28T07:38:23.373Z",
+                  "value": "2026-12-28T18:00:58.349Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-28T07:38:23.373Z",
+                  "value": "2026-12-28T18:00:58.349Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -8449,7 +8449,7 @@
                 },
                 {
                   "key": "before",
-                  "value": "2026-12-28T07:38:23.373Z",
+                  "value": "2026-12-28T18:00:58.350Z",
                   "disabled": true,
                   "description": "optional"
                 }
@@ -10238,13 +10238,13 @@
                 },
                 {
                   "key": "from",
-                  "value": "2026-12-28T07:38:23.374Z",
+                  "value": "2026-12-28T18:00:58.355Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-28T07:38:23.374Z",
+                  "value": "2026-12-28T18:00:58.355Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -16275,13 +16275,13 @@
               "query": [
                 {
                   "key": "from",
-                  "value": "2026-12-28T07:38:23.375Z",
+                  "value": "2026-12-28T18:00:58.356Z",
                   "disabled": true,
                   "description": "optional"
                 },
                 {
                   "key": "to",
-                  "value": "2026-12-28T07:38:23.375Z",
+                  "value": "2026-12-28T18:00:58.356Z",
                   "disabled": true,
                   "description": "optional"
                 },
@@ -16467,7 +16467,7 @@
                 "approve"
               ]
             },
-            "description": "A note is required when a terminal does not match our sales records. If the CVR register was unavailable at application time, cvrVerifiedManually must be true.\n\n**Permissions:** `admin.merchant.review`"
+            "description": "A note is required when a terminal does not match our sales records. If the company details were typed by the applicant (checklist.cvrVerified = false), cvrVerifiedManually must be true.\n\n**Permissions:** `admin.merchant.review`"
           },
           "event": [
             {

@@ -10,7 +10,7 @@ export const merchantEmails = {
   applied(name: string, cvr: string, link: string, cvrVerified: boolean): Email {
     return {
       subject: `New merchant application: ${name} (CVR ${cvr})`,
-      text: `${name} (CVR ${cvr}) applied to join Restaurant DK.${cvrVerified ? '' : '\n⚠️ The CVR register was unavailable: verify the company manually.'}\n\nReview: ${link}`,
+      text: `${name} (CVR ${cvr}) applied to join Restaurant DK.${cvrVerified ? '' : '\n⚠️ The company details were typed by the applicant, not taken from the CVR register: verify them manually.'}\n\nReview: ${link}`,
     };
   },
   posClaimed(name: string, serial: string, link: string): Email {

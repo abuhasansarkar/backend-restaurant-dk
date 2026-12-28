@@ -12,7 +12,12 @@ export const cvrParams = z.object({ cvr: z.string().max(20) });
 
 export const applyBody = z.object({
   cvr: z.string().max(20),
-  /** Only needed when the CVR register is unavailable (CVR_DETAILS_REQUIRED). */
+  /**
+   * true = the applicant types the company details instead of using the CVR register. The company
+   * is then unverified until an admin confirms it.
+   */
+  manual: z.boolean().optional(),
+  /** Needed with `manual`, and when the CVR register is unavailable (CVR_DETAILS_REQUIRED). */
   legalName: z.string().trim().min(2).max(200).optional(),
   address: z
     .object({

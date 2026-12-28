@@ -198,7 +198,7 @@ registry.registerPath({
     400: problemResponse('CVR_INVALID'),
     404: problemResponse('CVR_NOT_FOUND'),
     429: problemResponse('RATE_LIMITED'),
-    503: problemResponse('CVR_UNAVAILABLE (enter legalName and address manually)'),
+    503: problemResponse('CVR_UNAVAILABLE (apply with manual: true, legalName and address)'),
     ...userErrors,
   },
 });
@@ -206,13 +206,13 @@ registry.registerPath({
 registry.registerPath({
   ...route('onboarding.apply'),
   summary: 'Apply as a merchant (creates the merchant, owner membership and terminal claim)',
-  description: `Requires a verified email and the current terms version. Applying again while pending returns the existing application (200).`,
+  description: `Requires a verified email and the current terms version. Applying again while pending returns the existing application (200). Company details come from the CVR register, or from legalName and address with manual: true; typed details stay unverified until an admin confirms them.`,
   request: { body: json(applyBody) },
   responses: {
     201: { description: 'Application created', ...json(MyApplicationSchema) },
     200: { description: 'Existing pending application', ...json(MyApplicationSchema) },
     400: problemResponse(
-      'CVR_INVALID, CVR_NOT_ACTIVE, CVR_DETAILS_REQUIRED, TERMS_NOT_ACCEPTED, POS_SERIAL_INVALID, PHONE_INVALID',
+      'CVR_INVALID, CVR_NOT_ACTIVE, CVR_DETAILS_REQUIRED (legalName and address), TERMS_NOT_ACCEPTED, POS_SERIAL_INVALID, PHONE_INVALID',
     ),
     403: problemResponse('EMAIL_NOT_VERIFIED'),
     409: problemResponse('MERCHANT_EXISTS, POS_SERIAL_CLAIMED, MEMBER_OF_OTHER_MERCHANT'),

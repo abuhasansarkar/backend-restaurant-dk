@@ -39,7 +39,7 @@ export const merchants = pgTable(
     legalName: text('legal_name').notNull(),
     cvr: text('cvr').notNull(),
     status: text('status', { enum: MERCHANT_STATUSES }).notNull().default('applied'),
-    /** false = the CVR register was unavailable and an admin must verify the company by hand. */
+    /** false = the applicant typed the details (own choice, or the register was down): an admin must verify them. */
     cvrVerified: boolean('cvr_verified').notNull().default(false),
     companyType: text('company_type'),
     addressStreet: text('address_street'),
