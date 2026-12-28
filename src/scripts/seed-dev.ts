@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { hash } from '@node-rs/argon2';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { authConfigFromEnv } from '../config/app-config.js';
 import { createDb, createPool, type Db } from '../config/db.js';
@@ -38,7 +38,7 @@ import type { CreateZoneBody } from '../validators/zone.validators.js';
 import { createMenuService } from '../services/menu.service.js';
 import { encrypt } from '../utils/crypto.js';
 import { otpauthUrl } from '../utils/totp.js';
-import { cityTerminalSerial, DEMO } from './demo-data.js';
+import { cityTerminalSerial, DEMO, demoStaffEmail } from './demo-data.js';
 
 /**
  * Local demo data for trying the API by hand (Postman, the docs UI). Development only.
@@ -401,19 +401,24 @@ async function reset(db: Db, redis: Redis) {
     .select({ id: users.id })
     .from(users)
     .where(
-      inArray(users.email, [
-        email('admin'),
-        ...DEMO.extraAdmins.map((a) => email(a.local)),
-        email('owner'),
-        email('customer'),
-        // Created by accepting the Postman staff invite (F15).
-        email('invitee'),
-        ...STAFF.map((r) => email(r)),
-        ...REVIEWERS.map((r) => email(r.local)),
-        // `npm run db:seed:food`: city owners and test customers.
-        ...DEMO.cityOwners.map((o) => email(o.local)),
-        ...DEMO.cityCustomers.map((c) => email(c.local)),
-      ]),
+      or(
+        // `npm run db:seed:ecosystem`: one login per role and restaurant.
+        ...STAFF.map((r) => like(users.email, demoStaffEmail(r, '%'))),
+        inArray(users.email, [
+          email('admin'),
+          ...DEMO.extraAdmins.map((a) => email(a.local)),
+          email('owner'),
+          email('customer'),
+          // Created by accepting the Postman staff invite (F15).
+          email('invitee'),
+          ...STAFF.map((r) => email(r)),
+          ...REVIEWERS.map((r) => email(r.local)),
+          // `npm run db:seed:food`: city owners and test customers.
+          ...DEMO.cityOwners.map((o) => email(o.local)),
+          ...DEMO.cityCustomers.map((c) => email(c.local)),
+          ...DEMO.orderCustomers.map((c) => email(c.local)),
+        ]),
+      ),
     );
   // The demo merchant, and the one created by approving the demo application (Postman).
   const demoMerchants = await db

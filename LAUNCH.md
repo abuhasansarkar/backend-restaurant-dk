@@ -31,6 +31,13 @@ The frontend workflow checks out the backend next to the frontend. Publish the b
 
 Playwright uses a fresh demo database with the --e2e flag on the seed command for all-day opening hours. The --reset flag is for throwaway test data only. A real pilot must use separate production accounts, credentials and menus.
 
+## Admin sign-in (2FA)
+
+Admins always need a 6-digit code in production. DEV_SKIP_ADMIN_TOTP=true turns the code off for local development only. The API refuses to start with it when NODE_ENV=production, so leave it out or set it to false.
+
+- First super admin: run `npm run admin:create:prod -- --email <email> --role super --first <name> --last <name>` on the live server, in a private terminal. Scan the QR code with an authenticator app and save the password. Both are shown once.
+- Other admins: invite them under Admin > Admin-brugere. The link in the email opens a page with their own QR code.
+
 ## Mobile API and rollback
 
 Apply migration 0032 before starting the updated API and worker (banner, cuisine, app and combo images). It only relaxes two columns and adds cuisines.id, so the previous API keeps working on it. Afterwards a super admin uploads the banners and app images under Admin > Bannere, billeder & køkkener.

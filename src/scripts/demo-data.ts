@@ -103,7 +103,30 @@ export const DEMO = {
       address: 'Overgade 10, 5000',
     },
   ],
+  /**
+   * `npm run db:seed:ecosystem`: customers behind the demo orders and reviews. Some of them have
+   * orders in progress, so to place new orders use `buyers`.
+   */
+  orderCustomers: [
+    { local: 'emma', firstName: 'Emma', lastName: 'Nielsen', phone: '+4520305001' },
+    { local: 'noah', firstName: 'Noah', lastName: 'Hansen', phone: '+4520305002' },
+    { local: 'freja', firstName: 'Freja', lastName: 'Larsen', phone: '+4520305003' },
+    { local: 'oliver', firstName: 'Oliver', lastName: 'Holm', phone: '+4520305004' },
+    { local: 'clara', firstName: 'Clara', lastName: 'Schmidt', phone: '+4520305005' },
+    { local: 'malik', firstName: 'Malik', lastName: 'Demir', phone: '+4520305006' },
+    { local: 'ida', firstName: 'Ida', lastName: 'Winther', phone: '+4520305007' },
+    { local: 'viktor', firstName: 'Viktor', lastName: 'Bang', phone: '+4520305008' },
+  ],
+  /** The customers to order with, one per city; `address` is known to the local address search. */
+  buyers: [
+    { local: 'customer', postcodes: /^[12]/, address: 'Vesterbrogade 10' },
+    { local: 'kunde.aarhus', postcodes: /^8/, address: 'Søndergade 20, 8000' },
+    { local: 'kunde.odense', postcodes: /^5/, address: 'Vestergade 10, 5000' },
+  ],
 } as const;
+
+/** One login per role and restaurant, e.g. `kitchen.sushi@demo.test` for `demo-sushi`. */
+export const demoStaffEmail = (role: string, key: string) => `${role}.${key}@${DEMO.domain}`;
 
 /** Serial number of the verified demo POS terminal of a city owner. */
 export const cityTerminalSerial = (cvr: string) => `SN-CITY-${cvr}`;

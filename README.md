@@ -29,6 +29,8 @@ npm run db:seed:dev            # demo accounts, a live "Demo Pizzeria" with a me
 npm run db:seed:dev -- --reset # start over (also clears local auth rate limits)
 npm run db:seed:food           # 17 live demo restaurants (Copenhagen, Aarhus, Odense) with menus and dish photos from ../food-images
 npm run db:seed:food -- --always-open   # open all day (testing at night); --normal-hours = 10–23 again
+npm run db:seed:ecosystem      # after db:seed:food: staff logins per restaurant, combos, coupons, two weeks of orders and reviews, orders in progress
+npm run db:seed:ecosystem -- --live     # add a fresh set of orders in progress
 npm run postman                # regenerates postman/restaurant-dk.postman_collection.json from the OpenAPI docs
 ```
 
@@ -64,6 +66,14 @@ Addresses to type in the address search (with a real `ADDRESS_PROVIDER`):
 
 `db:seed:dev -- --reset` also removes the city owners, their restaurants and the test customers.
 
+#### The whole flow with demo orders (`db:seed:ecosystem`)
+
+Every live demo restaurant gets its own logins, `<role>.<restaurant>@demo.test` with the roles `manager`, `cashier`, `kitchen` and `driver`. The restaurant part is its slug without `demo-`, e.g. `kitchen.sushi@demo.test` or `driver.aarhus-pizza-bar@demo.test`. They see only that restaurant.
+
+Each restaurant also gets a meal deal, the coupon `VELKOMMEN10` (10 %, from 100 kr.), two weeks of orders with deliveries, payments and reviews, and one order at every open step: accepted, cooking, ready at the counter, ready with the driver, on the way, and scheduled for tomorrow. New orders expire after 8 minutes when nobody accepts them, so place those yourself.
+
+Order as `customer@demo.test` (Copenhagen), `kunde.aarhus@demo.test` or `kunde.odense@demo.test`. The customers behind the demo orders (`emma@`, `noah@`, …) have orders in progress and soon reach the limit for unpaid orders.
+
 ### Automated API tests (Postman / Newman)
 
 `npm run postman` writes three things to `postman/`:
@@ -91,17 +101,17 @@ The checkout steps need open restaurants: run the full collection while Demo Piz
 
 ## Scripts
 
-| Script                               | What it does                                                                                                                                             |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dev` / `dev:worker`                 | API / worker with reload                                                                                                                                 |
-| `build` → `start` / `start:worker`   | Compile to `dist/` and run                                                                                                                               |
-| `typecheck` · `lint` · `format`      | Quality checks                                                                                                                                           |
-| `test:unit`                          | Fast tests, no Docker                                                                                                                                    |
-| `test:integration`                   | Real PostGIS + Redis through Testcontainers (Docker required; the first run pulls images)                                                                |
-| `db:generate`                        | Create a migration from `src/models` changes (commit it)                                                                                                 |
-| `db:migrate` / `db:migrate:prod`     | Apply migrations (dev / compiled release step)                                                                                                           |
-| `storage:setup`                      | Create/configure the local MinIO bucket (public `public/*`, lifecycle). Not for production buckets                                                       |
-| `admin:create` / `admin:create:prod` | Create a platform admin: `npm run admin:create -- --email a@b.dk --role super`. Prints the TOTP setup URL (password from `ADMIN_PASSWORD`, or generated) |
+| Script                               | What it does                                                                                                                                                                      |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev` / `dev:worker`                 | API / worker with reload                                                                                                                                                          |
+| `build` → `start` / `start:worker`   | Compile to `dist/` and run                                                                                                                                                        |
+| `typecheck` · `lint` · `format`      | Quality checks                                                                                                                                                                    |
+| `test:unit`                          | Fast tests, no Docker                                                                                                                                                             |
+| `test:integration`                   | Real PostGIS + Redis through Testcontainers (Docker required; the first run pulls images)                                                                                         |
+| `db:generate`                        | Create a migration from `src/models` changes (commit it)                                                                                                                          |
+| `db:migrate` / `db:migrate:prod`     | Apply migrations (dev / compiled release step)                                                                                                                                    |
+| `storage:setup`                      | Create/configure the local MinIO bucket (public `public/*`, lifecycle). Not for production buckets                                                                                |
+| `admin:create` / `admin:create:prod` | Create a platform admin: `npm run admin:create -- --email a@b.dk --role super`. Prints a QR code to scan with an authenticator app (password from `ADMIN_PASSWORD`, or generated) |
 
 > **Windows note:** run the tests with `npm test…`, not `npx vitest`. The wrapper in `scripts/vitest.mjs` fixes a Vitest problem when the shell reports a lower-case drive letter (`d:\`), which happens in Git Bash.
 

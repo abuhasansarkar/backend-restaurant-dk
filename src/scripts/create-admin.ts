@@ -8,13 +8,14 @@ import { ADMIN_ROLES, adminUsers, users, type AdminRole } from '../models/users.
 import { normalizeEmail } from '../services/auth.service.js';
 import { encrypt, randomToken } from '../utils/crypto.js';
 import { checkPasswordPolicy } from '../utils/password-policy.js';
+import { terminalQr } from '../utils/qr.js';
 import { generateTotpSecret, otpauthUrl } from '../utils/totp.js';
 
 /**
  * Creates a platform admin (there is deliberately no HTTP endpoint for this).
  *   npm run admin:create -- --email anna@example.dk --role super --first Anna --last Jensen
  * Password: ADMIN_PASSWORD env var, or a random one is generated and printed once.
- * Prints the otpauth:// URL to add to an authenticator app (TOTP is mandatory for admins).
+ * Prints a QR code to scan with an authenticator app (TOTP is mandatory for admins in production).
  */
 /* eslint-disable no-console -- CLI output */
 const { values } = parseArgs({
@@ -73,9 +74,9 @@ try {
 
   console.log(`\nAdmin created: ${email} (role: ${values.role})`);
   if (generated) console.log(`Password (shown once): ${password}`);
-  console.log(
-    `\nAdd this to an authenticator app (or render it as a QR code):\n${otpauthUrl(secret, email)}\n`,
-  );
+  const url = otpauthUrl(secret, email);
+  console.log(`\nScan this with an authenticator app (shown once):\n\n${terminalQr(url)}\n`);
+  console.log(`Cannot scan it? Enter this key in the app: ${secret}\n${url}\n`);
 } catch (err) {
   console.error('Could not create admin (does the email already exist?)', err);
   process.exitCode = 1;

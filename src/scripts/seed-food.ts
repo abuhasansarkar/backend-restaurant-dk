@@ -54,7 +54,7 @@ import { cityTerminalSerial, DEMO } from './demo-data.js';
 import { buildCityRestaurants, DEMO_MODIFIER_GROUPS, groupCodesOf } from './demo-food-cities.js';
 import { BANNERS, EXTRA_DISHES, EXTRA_RESTAURANTS } from './demo-food-extra.js';
 
-/** One dish: `img` is a file name in the photo folder (or null for drinks without a photo). */
+/** One dish: `img` is a file name in the photo folder (null for drinks: they get a drawing). */
 interface Dish {
   sku: string;
   category: string;
@@ -1155,6 +1155,42 @@ function menuCsv(dishes: Dish[]): string {
   return [head, ...rows].join('\n');
 }
 
+/** Drinks have no photo in the folder: a drawn can of soda or bottle of sparkling water. */
+function drinkPng(name: string): Promise<Buffer> {
+  const water = /danskvand/i.test(name);
+  const bubbles = [
+    [330, 560, 9],
+    [452, 610, 7],
+    [380, 660, 11],
+    [430, 500, 6],
+    [350, 440, 7],
+  ]
+    .map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff" opacity=".7"/>`)
+    .join('');
+  const bottle = `
+    <rect x="362" y="130" width="76" height="44" rx="8" fill="#1D4ED8"/>
+    <path d="M368 174h64v70c0 40 48 60 48 120v270c0 24-16 40-40 40h-80c-24 0-40-16-40-40V364c0-60 48-80 48-120z" fill="#BAE6FD" stroke="#7DD3FC" stroke-width="6"/>
+    <path d="M320 430h160v110H320z" fill="#fff" opacity=".9"/>
+    <path d="M400 446c18 24 28 38 28 52a28 28 0 0 1-56 0c0-14 10-28 28-52z" fill="#0EA5E9"/>`;
+  const can = `
+    <path d="M318 190h164l18 40v400l-18 40H318l-18-40V230z" fill="#EA580C"/>
+    <path d="M318 190h164l18 40H300zM300 630h200l-18 40H318z" fill="#D6D3D1"/>
+    <ellipse cx="400" cy="190" rx="82" ry="14" fill="#E7E5E4"/>
+    <path d="M300 500c70-70 130 40 200-40v90c-70 80-130-30-200 40z" fill="#FED7AA"/>
+    <path d="M324 240h22v380h-22z" fill="#fff" opacity=".35"/>`;
+  return sharp(
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1200" viewBox="0 0 800 800">
+        <rect width="800" height="800" fill="${water ? '#E0F2FE' : '#FFEDD5'}"/>
+        <ellipse cx="400" cy="690" rx="170" ry="22" fill="#1C1917" opacity=".12"/>
+        ${water ? bottle + bubbles : can}
+      </svg>`,
+    ),
+  )
+    .png()
+    .toBuffer();
+}
+
 /** A round logo with the restaurant's initials (no third-party branding). */
 async function logoPng(color: string, initials: string): Promise<Buffer> {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512">
@@ -1540,10 +1576,17 @@ async function main() {
         .from(menuItems)
         .where(and(eq(menuItems.restaurantId, restaurant.id), isNull(menuItems.deletedAt)));
       for (const dish of r.dishes) {
-        if (!dish.img) continue;
+        const drawn = !dish.img && dish.category === 'Drikke';
+        if (!dish.img && !drawn) continue;
         const item = items.find((i) => i.sku === dish.sku);
         if (!item || (await hasRealImage(db, storage, 'menu_item', item.id))) continue;
-        const id = await storeImage(db, storage, restaurant.id, 'menu_item', await read(dish.img));
+        const id = await storeImage(
+          db,
+          storage,
+          restaurant.id,
+          'menu_item',
+          dish.img ? await read(dish.img) : await drinkPng(dish.da),
+        );
         await db.transaction((tx) =>
           attachMedia(tx, {
             mediaId: id,
