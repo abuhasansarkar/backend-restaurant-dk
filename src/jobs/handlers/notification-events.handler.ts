@@ -547,7 +547,7 @@ async function planReviewPublished(db: Db, event: DomainEventJob): Promise<Plann
     .where(eq(restaurants.id, p.restaurantId))
     .limit(1);
   if (!restaurant) return [];
-  const url = `/merchant/restaurants/${p.restaurantId}/reviews`;
+  const url = `/merchant/${p.restaurantId}/reviews`;
   const planned: PlannedNotification[] = [];
   for (const person of await staffOf(db, p.restaurantId, ['manager'])) {
     if (!person.userId) continue;
@@ -586,7 +586,7 @@ async function planSupportSession(db: Db, event: DomainEventJob): Promise<Planne
       restaurant: restaurant.name,
       reason: String(p.reason ?? ''),
       until,
-      url: '/merchant/activity',
+      url: `/merchant/${p.restaurantId}/activity`,
     };
     for (const channel of ['email', 'in_app'] as const) {
       const recipient =

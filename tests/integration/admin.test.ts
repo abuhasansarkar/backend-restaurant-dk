@@ -603,6 +603,25 @@ describe('admin · support sessions', () => {
       `in_app:${owner!.id}`,
     ]);
     expect(planned.find((p) => p.channel === 'email')!.recipient).toBe(owner!.email);
+    // The message opens this restaurant's activity log in the web app.
+    expect(planned.map((p) => p.payload.url)).toEqual([
+      `/merchant/${s.id}/activity`,
+      `/merchant/${s.id}/activity`,
+    ]);
+    const review = await planNotifications(
+      infra.deps.db,
+      {
+        outboxId: event!.id,
+        aggregate: 'review',
+        aggregateId: s.id,
+        eventType: 'review.published',
+        payload: { restaurantId: s.id, rating: 5 },
+        occurredAt: event!.createdAt.toISOString(),
+      },
+      'https://app.example.dk',
+    );
+    expect(review.length).toBeGreaterThan(0);
+    for (const p of review) expect(p.payload.url).toBe(`/merchant/${s.id}/reviews`);
 
     const listed = await support.call('get', '/support-sessions');
     expect(listed.body.items.map((x: { id: string }) => x.id)).toContain(id);
