@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PLATFORM_IMAGE_SLOT_NAMES } from '../config/media.js';
 import { ADMIN_REASON, COMPLAINT_MESSAGE_MAX, COMPLAINT_SUBJECT_MAX } from '../config/admin.js';
 import { DAC7_FIRST_YEAR, DAC7_OVERRIDE_REASON_MIN } from '../config/dac7.js';
 import { SETTING_KEYS } from '../config/settings.js';
@@ -101,6 +102,8 @@ const cuisineFields = {
   nameDa: z.string().trim().min(1).max(60),
   nameEn: z.string().trim().min(1).max(60),
   sort: z.number().int().min(0).max(10_000).optional(),
+  /** A ready platform upload with purpose `cuisine`; null removes the image. */
+  imageMediaId: z.uuid().nullable().optional(),
 };
 export const createCuisineBody = z
   .object({ code: z.string().regex(/^[a-z0-9_-]{1,40}$/), ...cuisineFields })
@@ -119,7 +122,10 @@ const city = z.string().trim().min(1).max(60);
 const bannerFields = {
   titleDa: z.string().trim().min(1).max(120),
   titleEn: z.string().trim().min(1).max(120).nullable().optional(),
-  imageUrl: httpsUrl,
+  /** A ready platform upload with purpose `banner`. Send this or `imageUrl`. */
+  imageMediaId: z.uuid().optional(),
+  /** An image hosted elsewhere; replaces an uploaded one. */
+  imageUrl: httpsUrl.optional(),
   /** An https URL, or an app path such as /restauranter/pizza (never `//host`). */
   linkUrl: z
     .union([httpsUrl, z.string().regex(/^\/(?!\/)[A-Za-z0-9/_\-?=&.%]{0,300}$/)])
@@ -131,9 +137,17 @@ const bannerFields = {
   active: z.boolean().optional(),
   sort: z.number().int().min(0).max(10_000).optional(),
 };
+const oneImage = (b: { imageMediaId?: string | undefined; imageUrl?: string | undefined }) =>
+  !(b.imageMediaId && b.imageUrl);
+const ONE_IMAGE = { message: 'Send imageMediaId or imageUrl, not both', path: ['imageMediaId'] };
 export const createBannerBody = z
   .object(bannerFields)
   .strict()
+  .refine((b) => b.imageMediaId || b.imageUrl, {
+    message: 'An image is required',
+    path: ['imageMediaId'],
+  })
+  .refine(oneImage, ONE_IMAGE)
   .refine((b) => !b.endsAt || new Date(b.endsAt) > new Date(b.startsAt), {
     message: 'Must be after startsAt',
     path: ['endsAt'],
@@ -142,7 +156,12 @@ export const updateBannerBody = z
   .object(bannerFields)
   .partial()
   .strict()
-  .refine((b) => Object.keys(b).length > 0, 'Nothing to change');
+  .refine((b) => Object.keys(b).length > 0, 'Nothing to change')
+  .refine(oneImage, ONE_IMAGE);
+
+export const platformImageParams = z.object({ slot: z.enum(PLATFORM_IMAGE_SLOT_NAMES) });
+/** A ready platform upload with purpose `platform`; null goes back to the built-in look. */
+export const platformImageBody = z.object({ imageMediaId: z.uuid().nullable() }).strict();
 
 const postcode = z.string().regex(/^\d{4}$/, 'A 4-digit postcode');
 const areaFields = {

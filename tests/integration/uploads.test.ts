@@ -12,7 +12,9 @@ import { media } from '../../src/models/media.js';
 import { merchants, restaurants, type StaffRole } from '../../src/models/merchants.js';
 import { posDevices } from '../../src/models/onboarding.js';
 import { outbox } from '../../src/models/platform.js';
-import { users } from '../../src/models/users.js';
+import { auditLogs } from '../../src/models/audit.js';
+import { menuCategories, menuItems } from '../../src/models/menu.js';
+import { adminUsers, users, type AdminRole } from '../../src/models/users.js';
 import { createAccessService } from '../../src/services/access.service.js';
 import { processMedia } from '../../src/services/image-processing.js';
 import { cleanupMedia } from '../../src/services/media.service.js';
@@ -334,6 +336,303 @@ describe('logo and cover', () => {
     expect((await patch({ logoMediaId: null })).body.code).toBe('LOGO_REQUIRED');
     const pub = await request(app).get(`/api/v1/restaurants/${ok.body.slug}`);
     expect(pub.body.logo.card.avif).toBe(`${publicBase}/public/media/${logo2}/card.avif`);
+  });
+});
+
+// ---------- the platform's own images ----------
+
+async function admin(role: AdminRole) {
+  const user = await createUser(`admin-${role}`);
+  await infra.deps.db.insert(adminUsers).values({ userId: user.id, role, totpSecretEnc: 'test' });
+  const auth = `Bearer ${await tokens.signAccess({
+    userId: user.id,
+    sessionId: uuidv7(),
+    mfa: true,
+    adminRole: role,
+  })}`;
+  return (method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: object) => {
+    const r = request(app)[method](`/api/v1/admin${path}`).set('Authorization', auth);
+    return body ? r.send(body) : r;
+  };
+}
+type AdminCall = Awaited<ReturnType<typeof admin>>;
+
+/** Presign → upload → complete → process, as a super admin. */
+async function platformImage(call: AdminCall, purpose: string, file?: Buffer) {
+  const body = file ?? (await pngImage());
+  const res = await call('post', '/uploads/presign', {
+    purpose,
+    contentType: 'image/png',
+    size: body.length,
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  expect(res.body.upload.fields.key).toBe(`originals/platform/${res.body.media.id}`);
+  expect((await uploadTo(res.body.upload, body)).status).toBe(204);
+  const id = res.body.media.id as string;
+  expect((await call('post', `/uploads/${id}/complete`)).status).toBe(202);
+  await processMedia({ db: infra.deps.db, storage }, id);
+  return id;
+}
+
+describe('platform images (super admin)', () => {
+  const slot = { purpose: 'banner', contentType: 'image/png', size: 1000 };
+
+  it('only super admins can upload or change them', async () => {
+    const f = await fixture('No Platform');
+    const customer = await bearer((await createUser('customer')).id);
+    const routes = [
+      ['post', '/uploads/presign', slot],
+      ['get', `/uploads/${uuidv7()}`, undefined],
+      ['post', `/uploads/${uuidv7()}/complete`, undefined],
+      ['get', '/platform-images', undefined],
+      ['put', '/platform-images/home_hero', { imageMediaId: null }],
+      ['post', '/banners', { titleDa: 'x', imageUrl: 'https://a.dk/b.jpg', startsAt: new Date() }],
+      ['patch', '/cuisines/pizza', { imageMediaId: null }],
+    ] as const;
+    for (const [method, path, body] of routes) {
+      const url = `/api/v1/admin${path}`;
+      const anonymous = await request(app)[method](url).send(body);
+      expect(anonymous.status, path).toBe(401);
+      for (const auth of [customer, f.owner, f.staff.manager]) {
+        const res = await request(app)[method](url).set('Authorization', auth).send(body);
+        expect(res.status, path).toBe(403);
+      }
+      for (const role of ['support', 'sales'] as const) {
+        const call = await admin(role);
+        expect((await call(method, path, body)).status, `${role} ${path}`).toBe(403);
+      }
+    }
+    // A restaurant's uploads do not even exist for customers.
+    expect((await presign(f, { ...slot, purpose: 'logo' }, customer)).status).toBe(404);
+  });
+
+  it('restaurant and platform images never mix', async () => {
+    const f = await fixture('Separate Sushi');
+    const superA = await admin('super');
+    // Each side has its own purposes.
+    for (const purpose of ['banner', 'cuisine', 'platform']) {
+      expect((await presign(f, { ...slot, purpose }, f.owner)).body.code).toBe('VALIDATION_FAILED');
+    }
+    for (const purpose of ['logo', 'cover', 'menu_item', 'combo']) {
+      expect((await superA('post', '/uploads/presign', { ...slot, purpose })).body.code).toBe(
+        'VALIDATION_FAILED',
+      );
+    }
+    const banner = await platformImage(superA, 'banner');
+    const cover = await readyImage(f, 'cover');
+    // Neither side can read or attach the other's image.
+    expect(
+      (await request(app).get(`${f.base}/uploads/${banner}`).set('Authorization', f.owner)).status,
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .patch(f.base)
+          .set('Authorization', f.owner)
+          .send({ coverMediaId: banner })
+      ).body.code,
+    ).toBe('MEDIA_NOT_FOUND');
+    expect((await superA('get', `/uploads/${cover}`)).status).toBe(404);
+    expect(
+      (await superA('put', '/platform-images/home_hero', { imageMediaId: cover })).body.code,
+    ).toBe('MEDIA_NOT_FOUND');
+    expect(
+      (await superA('put', '/platform-images/home_hero', { imageMediaId: banner })).body.code,
+    ).toBe('MEDIA_WRONG_PURPOSE');
+    // The database refuses it too.
+    await expect(
+      infra.deps.db
+        .update(media)
+        .set({ restaurantId: f.restaurant.id })
+        .where(eq(media.id, banner)),
+    ).rejects.toThrow();
+  });
+
+  it('banners: upload, replace, external url, delete', async () => {
+    const superA = await admin('super');
+    const listed = async (id: string) =>
+      (await request(app).get('/api/v1/banners')).body.items.find(
+        (b: { id: string }) => b.id === id,
+      );
+    const startsAt = new Date(Date.now() - 1000).toISOString();
+    expect((await superA('post', '/banners', { titleDa: 'Tom', startsAt })).status).toBe(400);
+
+    const first = await platformImage(superA, 'banner', await pngImage(2400, 1200));
+    const both = { imageMediaId: first, imageUrl: 'https://a.dk/b.jpg' };
+    expect((await superA('post', '/banners', { titleDa: 'To', startsAt, ...both })).status).toBe(
+      400,
+    );
+    const made = await superA('post', '/banners', {
+      titleDa: 'Uge 1',
+      startsAt,
+      imageMediaId: first,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const id = made.body.id as string;
+    const shown = await listed(id);
+    expect(shown.imageUrl).toBe(`${publicBase}/public/media/${first}/full.webp`);
+    expect(shown.image.full).toMatchObject({ width: 1920, height: 960 }); // larger than a dish photo
+    expect((await fetch(shown.imageUrl)).status).toBe(200);
+    // The same upload cannot serve two banners.
+    expect(
+      (await superA('post', '/banners', { titleDa: 'Kopi', startsAt, imageMediaId: first })).body
+        .code,
+    ).toBe('MEDIA_IN_USE');
+
+    // Changing only the title keeps the image.
+    await superA('patch', `/banners/${id}`, { titleDa: 'Uge 2' });
+    expect((await listed(id)).imageUrl).toContain(first);
+
+    const second = await platformImage(superA, 'banner');
+    await superA('patch', `/banners/${id}`, { imageMediaId: second });
+    expect((await listed(id)).imageUrl).toContain(second);
+    const attached = async (mediaId: string) =>
+      (await infra.deps.db.select().from(media).where(eq(media.id, mediaId)))[0]!.attachedToId;
+    expect(await attached(first)).toBeNull();
+
+    await superA('patch', `/banners/${id}`, { imageUrl: 'https://a.dk/b.jpg' });
+    expect(await listed(id)).toMatchObject({ image: null, imageUrl: 'https://a.dk/b.jpg' });
+    expect(await attached(second)).toBeNull();
+
+    const third = await platformImage(superA, 'banner');
+    await superA('patch', `/banners/${id}`, { imageMediaId: third });
+    expect((await superA('delete', `/banners/${id}`)).status).toBe(204);
+    expect(await listed(id)).toBeUndefined();
+    expect(await attached(third)).toBeNull();
+  });
+
+  it('cuisines carry the chosen image', async () => {
+    const superA = await admin('super');
+    const cuisine = async () =>
+      (await request(app).get('/api/v1/cuisines')).body.items.find(
+        (c: { code: string }) => c.code === 'image-test',
+      );
+    const image = await platformImage(superA, 'cuisine');
+    const made = await superA('post', '/cuisines', {
+      code: 'image-test',
+      nameDa: 'Billede',
+      nameEn: 'Image',
+      imageMediaId: image,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body.image.card.webp).toContain(image);
+    expect(made.body.id).toBeUndefined();
+    expect(await cuisine()).toEqual({
+      code: 'image-test',
+      nameDa: 'Billede',
+      nameEn: 'Image',
+      image: expect.objectContaining({ thumb: expect.anything() }),
+    });
+    await superA('patch', '/cuisines/image-test', { nameEn: 'Picture' });
+    expect((await cuisine()).image).not.toBeNull();
+    const removed = await superA('patch', '/cuisines/image-test', { imageMediaId: null });
+    expect(removed.body).toMatchObject({ nameEn: 'Picture', image: null });
+    expect((await superA('delete', '/cuisines/image-test')).status).toBe(204);
+  });
+
+  it('fixed places in the apps: set, replace, back to the built-in look, audited', async () => {
+    const superA = await admin('super');
+    const hero = async () =>
+      (await request(app).get('/api/v1/platform-images')).body.items.find(
+        (i: { slot: string }) => i.slot === 'home_hero',
+      );
+    expect(await hero()).toEqual({ slot: 'home_hero', image: null });
+    const one = await platformImage(superA, 'platform');
+    const set = await superA('put', '/platform-images/home_hero', { imageMediaId: one });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    expect(set.body.items).toHaveLength(7);
+    expect((await hero()).image.full.webp).toContain(one);
+    expect((await superA('put', '/platform-images/nope', { imageMediaId: null })).status).toBe(400);
+
+    // Housekeeping never deletes an image in use.
+    await cleanupMedia(infra.deps.db, storage, new Date(Date.now() + 25 * 3600_000));
+    expect((await fetch((await hero()).image.full.webp)).status).toBe(200);
+
+    const two = await platformImage(superA, 'platform');
+    await superA('put', '/platform-images/home_hero', { imageMediaId: two });
+    expect((await hero()).image.full.webp).toContain(two);
+    await superA('put', '/platform-images/home_hero', { imageMediaId: null });
+    expect((await hero()).image).toBeNull();
+    const log = await infra.deps.db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, 'admin.platform_image_changed'));
+    expect(log.map((l) => l.after)).toEqual(
+      expect.arrayContaining([
+        { imageMediaId: one },
+        { imageMediaId: two },
+        { imageMediaId: null },
+      ]),
+    );
+  });
+});
+
+describe('combo photo', () => {
+  it('owner sets, keeps, replaces and removes it; customers see it on the menu', async () => {
+    const f = await fixture('Combo Corner');
+    const db = infra.deps.db;
+    const [category] = await db
+      .insert(menuCategories)
+      .values({ restaurantId: f.restaurant.id, nameDa: 'Pizza' })
+      .returning();
+    const [item] = await db
+      .insert(menuItems)
+      .values({
+        restaurantId: f.restaurant.id,
+        categoryId: category!.id,
+        nameDa: 'Margherita',
+        basePriceOre: 8000,
+        allergensDeclaredAt: new Date(),
+      })
+      .returning();
+    await db
+      .update(restaurants)
+      .set({
+        status: 'live',
+        addressStreet: 'Algade 1',
+        addressPostcode: '8000',
+        addressCity: 'Aarhus C',
+        location: { lat: 56.15, lng: 10.2 },
+      })
+      .where(eq(restaurants.id, f.restaurant.id));
+    const call = (method: 'post' | 'patch' | 'get' | 'delete', path = '', body?: object) =>
+      request(app)[method](`${f.base}/menu/combos${path}`).set('Authorization', f.owner).send(body);
+    const onMenu = async () =>
+      (await request(app).get(`/api/v1/restaurants/${f.restaurant.slug}/menu`)).body.combos?.[0];
+
+    const photo = await readyImage(f, 'combo');
+    const made = await call('post', '', {
+      nameDa: 'Menu',
+      priceOre: 9900,
+      slots: [{ nameDa: 'Pizza', choices: [{ itemId: item!.id }] }],
+      imageMediaId: photo,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body.image.card.webp).toContain(photo);
+    expect((await onMenu()).image.card.webp).toContain(photo);
+
+    const { id } = made.body as { id: string };
+    const kept = await call('patch', `/${id}`, { version: made.body.version, priceOre: 9500 });
+    expect(kept.body.image.card.webp).toContain(photo);
+    const dish = await readyImage(f, 'menu_item');
+    expect(
+      (await call('patch', `/${id}`, { version: kept.body.version, imageMediaId: dish })).body.code,
+    ).toBe('MEDIA_WRONG_PURPOSE');
+    const removed = await call('patch', `/${id}`, {
+      version: kept.body.version,
+      imageMediaId: null,
+    });
+    expect(removed.body.image).toBeNull();
+    expect((await onMenu()).image).toBeNull();
+
+    const again = await call('patch', `/${id}`, {
+      version: removed.body.version,
+      imageMediaId: photo,
+    });
+    expect(again.body.image.card.webp).toContain(photo);
+    expect((await call('delete', `/${id}`)).status).toBe(204);
+    const [row] = await db.select().from(media).where(eq(media.id, photo));
+    expect(row!.attachedToId).toBeNull();
   });
 });
 

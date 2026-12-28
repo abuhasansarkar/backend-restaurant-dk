@@ -12,7 +12,6 @@ import {
   type UploadContentType,
 } from '../config/media.js';
 import type { ObjectStorage } from '../integrations/storage/object-storage.js';
-import type { RestaurantTenantContext } from '../middlewares/tenant.js';
 import { media, type Media, type MediaAttachmentType } from '../models/media.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors } from '../utils/errors.js';
@@ -25,20 +24,31 @@ const PURPOSE_OF: Record<MediaAttachmentType, MediaPurpose> = {
   restaurant_logo: 'logo',
   restaurant_cover: 'cover',
   menu_item: 'menu_item',
+  combo: 'combo',
+  banner: 'banner',
+  cuisine: 'cuisine',
+  platform_slot: 'platform',
 };
 
+/** Whose image it is: a restaurant's, or the platform's (null). */
+export interface MediaOwner {
+  restaurantId: string | null;
+}
+const ownedBy = ({ restaurantId }: MediaOwner) =>
+  restaurantId === null ? isNull(media.restaurantId) : eq(media.restaurantId, restaurantId);
+
 /**
- * Attaches a ready image of the same restaurant to an entity, replacing (detaching) the previous
+ * Attaches a ready image of the same owner to an entity, replacing (detaching) the previous
  * one. Use inside the transaction that changes the entity. Returns the previous media id.
  */
 export async function attachMedia(
   tx: DbOrTx,
-  input: { mediaId: string; restaurantId: string; type: MediaAttachmentType; entityId: string },
+  input: MediaOwner & { mediaId: string; type: MediaAttachmentType; entityId: string },
 ): Promise<string | null> {
   const [row] = await tx
     .select()
     .from(media)
-    .where(and(eq(media.id, input.mediaId), eq(media.restaurantId, input.restaurantId)))
+    .where(and(eq(media.id, input.mediaId), ownedBy(input)))
     .limit(1)
     .for('update');
   if (!row) throw new AppError('MEDIA_NOT_FOUND', 400, 'Image not found');
@@ -62,6 +72,20 @@ export async function attachMedia(
     .set({ attachedToType: input.type, attachedToId: input.entityId, attachedAt: new Date() })
     .where(eq(media.id, row.id));
   return previous;
+}
+
+/** The media id attached to an entity now (for audits and no-op checks). */
+export async function attachedMediaId(
+  db: DbOrTx,
+  type: MediaAttachmentType,
+  entityId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ id: media.id })
+    .from(media)
+    .where(and(eq(media.attachedToType, type), eq(media.attachedToId, entityId)))
+    .limit(1);
+  return row?.id ?? null;
 }
 
 /** Detaches the image of an entity (it becomes an orphan and is cleaned up). */
@@ -175,11 +199,11 @@ export async function cleanupMedia(
 }
 
 export function createMediaService({ db, storage }: { db: Db; storage: ObjectStorage }) {
-  async function getForTenant(tenant: RestaurantTenantContext, mediaId: string) {
+  async function getFor(owner: MediaOwner, mediaId: string) {
     const [row] = await db
       .select()
       .from(media)
-      .where(and(eq(media.id, mediaId), eq(media.restaurantId, tenant.restaurantId)))
+      .where(and(eq(media.id, mediaId), ownedBy(owner)))
       .limit(1);
     if (!row) throw Errors.notFound('Upload');
     return row;
@@ -188,7 +212,7 @@ export function createMediaService({ db, storage }: { db: Db; storage: ObjectSto
   return {
     /** Step 1: a presigned POST straight to storage (the API never handles the file bytes). */
     async presign(
-      tenant: RestaurantTenantContext,
+      owner: MediaOwner,
       userId: string,
       input: { purpose: MediaPurpose; contentType: UploadContentType; size: number },
     ) {
@@ -198,7 +222,7 @@ export function createMediaService({ db, storage }: { db: Db; storage: ObjectSto
         });
       }
       const id = uuidv7();
-      const key = originalKey(tenant.restaurantId, id);
+      const key = originalKey(owner.restaurantId, id);
       const post = await storage.presignPost({
         key,
         contentType: input.contentType,
@@ -209,7 +233,7 @@ export function createMediaService({ db, storage }: { db: Db; storage: ObjectSto
         .insert(media)
         .values({
           id,
-          restaurantId: tenant.restaurantId,
+          restaurantId: owner.restaurantId,
           purpose: input.purpose,
           contentType: input.contentType,
           declaredBytes: input.size,
@@ -228,8 +252,8 @@ export function createMediaService({ db, storage }: { db: Db; storage: ObjectSto
     },
 
     /** Step 2: the client uploaded the file; start processing. Idempotent. */
-    async complete(tenant: RestaurantTenantContext, mediaId: string) {
-      const current = await getForTenant(tenant, mediaId);
+    async complete(owner: MediaOwner, mediaId: string) {
+      const current = await getFor(owner, mediaId);
       if (current.status !== 'pending') return current;
       const object = await storage.head(current.originalKey);
       if (!object) {
@@ -241,7 +265,7 @@ export function createMediaService({ db, storage }: { db: Db; storage: ObjectSto
           .set({ status: 'processing', uploadedBytes: object.size })
           .where(and(eq(media.id, mediaId), eq(media.status, 'pending')))
           .returning();
-        if (!row) return getForTenant(tenant, mediaId); // completed concurrently
+        if (!row) return getFor(owner, mediaId); // completed concurrently
         await enqueueEvent(tx, {
           aggregate: 'media',
           aggregateId: row.id,
@@ -252,7 +276,7 @@ export function createMediaService({ db, storage }: { db: Db; storage: ObjectSto
       });
     },
 
-    get: getForTenant,
+    get: getFor,
   };
 }
 

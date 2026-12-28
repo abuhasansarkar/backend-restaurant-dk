@@ -270,6 +270,7 @@ describe('the public combo (comboAt) and filters', () => {
     descriptionDa: null,
     descriptionEn: null,
     priceOre: 11900,
+    image: null,
     slots: [
       {
         id: pizzas.id,

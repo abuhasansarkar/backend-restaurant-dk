@@ -187,6 +187,7 @@ export interface CartView {
   logos: Map<string, Media>;
   /** Dish photos by menu item id (for the cart's line thumbnails). */
   itemImages: Map<string, Media>;
+  comboImages: Map<string, Media>;
 }
 
 export function createCartService({ db, addresses }: { db: Db; addresses: AddressService }) {
@@ -292,7 +293,14 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
       quote.groups.map((g) => g.restaurantId),
     );
     const itemImages = await attachedMedia(tx, 'menu_item', itemIds);
-    return { cart, quote, logos, itemImages };
+    const comboImages = await attachedMedia(tx, 'combo', [
+      ...new Set(
+        quote.groups.flatMap((g) =>
+          g.lines.map((l) => l.line.comboId).filter((id): id is string => !!id),
+        ),
+      ),
+    ]);
+    return { cart, quote, logos, itemImages, comboImages };
   }
 
   /** Runs a cart change in a transaction; returns the new state (and a new guest token). */

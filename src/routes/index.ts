@@ -216,6 +216,7 @@ export function apiRoutes(deps: AppDeps): Router {
     ops: createAdminOpsService({ db: deps.db }),
     complaints: createComplaintService({ db: deps.db }),
     catalog: createAdminCatalogService({ db: deps.db }),
+    publicUrl: (key: string) => deps.storage.publicUrl(key),
     settings: createSettingsAdminService({ db: deps.db }),
     adminUsers: createAdminUsersService({
       db: deps.db,
@@ -244,6 +245,7 @@ export function apiRoutes(deps: AppDeps): Router {
   const zoneController = createZoneController({ zones: createZoneService({ db: deps.db }) });
   const comboController = createComboController({
     combos: createComboService({ db: deps.db, redis: deps.redis }),
+    publicUrl,
   });
   const couponController = createCouponController({
     coupons: createCouponService({ db: deps.db }),
@@ -766,6 +768,8 @@ export function apiRoutes(deps: AppDeps): Router {
       deps.redis,
     ),
   );
+  // Public: the images super admins chose for the fixed places in the apps.
+  router.get('/platform-images', adminOpsController.publicPlatformImages);
   // Public (F21): banners for discovery, and whether the marketplace is open at a postcode.
   router.get(
     '/banners',
@@ -813,6 +817,8 @@ export function apiRoutes(deps: AppDeps): Router {
       orders: orderController,
       notifications: notificationController,
       ops: adminOpsController,
+      media: mediaController,
+      presignLimit,
       reviews: reviewController,
       onlinePayments: onlinePaymentController,
       dac7: createDac7Controller({

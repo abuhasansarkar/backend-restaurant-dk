@@ -6,7 +6,7 @@
 - Validate the populated backend settings with `node --import tsx src/scripts/check-launch.ts path-to-private-file` after npm ci. This checks configuration only. Confirm mailboxes, address lookup, object storage permissions, SMS delivery and alert routing separately.
 - Use managed PostGIS and Redis on private connections. Take a backup and verify a restore into a separate database before applying migrations. In backend run npm ci, npm run build and npm run db:migrate:prod once. Start npm run start and npm run start:worker under service supervision. Never run demo seed scripts against a live database.
 - Bind the public proxy to ports 80 and 443. The Caddyfile assumes one proxy on the same machine. Restrict ports 3000 and 4000 to local traffic. Point restaurant.starpay.dk at this host after confirming DNS ownership. Verify the API locally at /health/ready on port 4000 before building frontend.
-- Set the frontend production variables before npm ci and npm run build. Confirm the support address and map service. Start npm run start on port 3000. Verify HTTPS, sign-in, websocket updates, customer and merchant pages and an authenticated order. Monitor API errors, failed jobs and payment discrepancies. Roll back to the previous compatible application image if checks fail.
+- Set the frontend production variables before npm ci and npm run build. The live API must be running and reachable during that build, or sitemap.xml is built without the restaurants. Confirm the support address and map service. Start npm run start on port 3000. Verify HTTPS, sign-in, websocket updates, customer and merchant pages and an authenticated order. Monitor API errors, failed jobs and payment discrepancies. Roll back to the previous compatible application image if checks fail.
 - Keep online ordering disabled until the provider is approved and tested. Keep the legal approval flag false until the published text has been approved.
 
 ## Direct merchant payments
@@ -32,6 +32,8 @@ The frontend workflow checks out the backend next to the frontend. Publish the b
 Playwright uses a fresh demo database with the --e2e flag on the seed command for all-day opening hours. The --reset flag is for throwaway test data only. A real pilot must use separate production accounts, credentials and menus.
 
 ## Mobile API and rollback
+
+Apply migration 0032 before starting the updated API and worker (banner, cuisine, app and combo images). It only relaxes two columns and adds cuisines.id, so the previous API keeps working on it. Afterwards a super admin uploads the banners and app images under Admin > Bannere, billeder & køkkener.
 
 Apply migration 0031 before starting the updated API and worker. It adds native_devices and native_tickets. To roll back, stop new native registrations, restore the previous compatible API and worker together and retain the additive tables until retention review. Keep the old web app available. Delete or expire old device mappings before re-enabling sends.
 

@@ -3,7 +3,11 @@ import { ADMIN_INVITE_TTL_HOURS, SUPPORT_SESSION_MINUTES } from '../../config/ad
 import { SETTING_KEYS } from '../../config/settings.js';
 import { COMPLAINT_CATEGORIES, COMPLAINT_SOURCES, COMPLAINT_STATUSES } from '../../models/admin.js';
 import * as av from '../../validators/admin.validators.js';
+import { PLATFORM_IMAGE_SLOT_NAMES } from '../../config/media.js';
+import { platformPresignBody } from '../../validators/media.validators.js';
 import { problemResponse, registry } from '../registry.js';
+import { MediaSchema, UploadSlotSchema } from './media.docs.js';
+import { ImageSchema } from './restaurant.docs.js';
 
 // ---------- Schemas (F21) ----------
 
@@ -83,7 +87,8 @@ const BannerSchema = registry.register(
     id: z.uuid(),
     titleDa: z.string(),
     titleEn: z.string().nullable(),
-    imageUrl: z.string(),
+    image: ImageSchema.openapi({ description: 'null for an external image' }),
+    imageUrl: z.string().openapi({ description: 'The uploaded or external image, as one URL' }),
     linkUrl: z.string().nullable(),
     startsAt: z.iso.datetime(),
     endsAt: z.iso.datetime().nullable(),
@@ -110,7 +115,16 @@ const CuisineSchema = z.object({
   nameEn: z.string(),
   sort: z.number().int(),
   restaurants: z.number().int().optional(),
+  image: ImageSchema,
 });
+
+const PlatformImageSchema = registry.register(
+  'PlatformImage',
+  z.object({
+    slot: z.enum(PLATFORM_IMAGE_SLOT_NAMES),
+    image: ImageSchema.openapi({ description: 'null = the app shows its built-in look' }),
+  }),
+);
 
 const SettingSchema = registry.register(
   'AppSetting',
@@ -464,7 +478,8 @@ path(
   'Add a banner',
   { ...body(av.createBannerBody) },
   { 201: { description: 'Added', ...json(BannerSchema) } },
-  'https images and links (or an app path). `cities` are service area names; empty = everywhere.',
+  'The image is a ready upload (`imageMediaId`, purpose `banner`) or an external https URL (`imageUrl`). ' +
+    'Links are https or an app path. `cities` are service area names; empty = everywhere.',
 );
 path(
   'patch',
@@ -481,6 +496,61 @@ path(
   'Delete a banner',
   { params: idParam },
   { 204: { description: 'Deleted' }, ...notFound },
+);
+
+// The platform's own images: restaurants manage theirs through the merchant routes.
+const mediaIdParam = z.object({ mediaId: z.uuid() });
+path(
+  'post',
+  '/uploads/presign',
+  'admin.settings.write',
+  'Start uploading a platform image',
+  { ...body(platformPresignBody) },
+  {
+    201: { description: 'Upload slot', ...json(UploadSlotSchema) },
+    400: problemResponse('VALIDATION_FAILED, FILE_TOO_LARGE'),
+    429: problemResponse('RATE_LIMITED'),
+    503: problemResponse('STORAGE_NOT_CONFIGURED'),
+  },
+  'Purposes `banner`, `cuisine` and `platform` (fixed places in the apps). Works like the restaurant upload.',
+);
+path(
+  'post',
+  '/uploads/{mediaId}/complete',
+  'admin.settings.write',
+  'The file is uploaded: start processing (idempotent)',
+  { params: mediaIdParam },
+  {
+    202: { description: 'Processing', ...json(MediaSchema) },
+    200: { description: 'Already processed (ready or failed)', ...json(MediaSchema) },
+    ...notFound,
+    ...conflict('UPLOAD_MISSING'),
+  },
+);
+path(
+  'get',
+  '/uploads/{mediaId}',
+  'admin.settings.write',
+  'Upload status and variant URLs (poll until ready or failed)',
+  { params: mediaIdParam },
+  { 200: { description: 'Upload', ...json(MediaSchema) }, ...notFound },
+);
+path(
+  'get',
+  '/platform-images',
+  'admin.settings.write',
+  'Images of the fixed places in the apps',
+  {},
+  { 200: { description: 'Every slot', ...list(PlatformImageSchema) } },
+);
+path(
+  'put',
+  '/platform-images/{slot}',
+  'admin.settings.write',
+  'Choose the image of a place in the apps',
+  { params: av.platformImageParams, ...body(av.platformImageBody) },
+  { 200: { description: 'Every slot', ...list(PlatformImageSchema) } },
+  'A ready upload with purpose `platform`; null goes back to the built-in look.',
 );
 
 path(
@@ -723,6 +793,15 @@ path(
 
 registry.registerPath({
   method: 'get',
+  path: '/api/v1/platform-images',
+  tags: ['Public'],
+  summary: 'Images super admins chose for fixed places in the apps',
+  description: 'Every slot; `image` is null where the app shows its built-in look. Cached 60 s.',
+  responses: { 200: { description: 'Platform images', ...list(PlatformImageSchema) } },
+});
+
+registry.registerPath({
+  method: 'get',
   path: '/api/v1/banners',
   tags: ['Public'],
   summary: 'Banners to show now',
@@ -736,6 +815,7 @@ registry.registerPath({
           id: z.uuid(),
           title: z.string(),
           titleEn: z.string().nullable(),
+          image: ImageSchema,
           imageUrl: z.string(),
           linkUrl: z.string().nullable(),
         }),

@@ -10,7 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { MEDIA_PURPOSES, UPLOAD_CONTENT_TYPES } from '../config/media.js';
+import { MEDIA_PURPOSES, PLATFORM_MEDIA_PURPOSES, UPLOAD_CONTENT_TYPES } from '../config/media.js';
 import { createdAt, idColumn, updatedAt } from './columns.js';
 import { restaurants } from './merchants.js';
 import { users } from './users.js';
@@ -19,7 +19,15 @@ export const MEDIA_STATUSES = ['pending', 'processing', 'ready', 'failed'] as co
 export type MediaStatus = (typeof MEDIA_STATUSES)[number];
 
 /** What an image is attached to: one image per (type, entity). */
-export const MEDIA_ATTACHMENT_TYPES = ['restaurant_logo', 'restaurant_cover', 'menu_item'] as const;
+export const MEDIA_ATTACHMENT_TYPES = [
+  'restaurant_logo',
+  'restaurant_cover',
+  'menu_item',
+  'combo',
+  'banner',
+  'cuisine',
+  'platform_slot',
+] as const;
 export type MediaAttachmentType = (typeof MEDIA_ATTACHMENT_TYPES)[number];
 
 export interface MediaFile {
@@ -43,9 +51,8 @@ export const media = pgTable(
   'media',
   {
     id: idColumn(),
-    restaurantId: uuid('restaurant_id')
-      .notNull()
-      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    /** null = an image of the platform itself (banner, cuisine, app image). */
+    restaurantId: uuid('restaurant_id').references(() => restaurants.id, { onDelete: 'cascade' }),
     purpose: text('purpose', { enum: MEDIA_PURPOSES }).notNull(),
     status: text('status', { enum: MEDIA_STATUSES }).notNull().default('pending'),
     contentType: text('content_type', { enum: UPLOAD_CONTENT_TYPES }).notNull(),
@@ -67,6 +74,13 @@ export const media = pgTable(
   },
   (t) => [
     index('media_restaurant_idx').on(t.restaurantId),
+    // A restaurant's image and a platform image can never be mixed up.
+    check(
+      'media_owner_matches_purpose',
+      sql`(${t.restaurantId} is null) = (${t.purpose} in (${sql.raw(
+        PLATFORM_MEDIA_PURPOSES.map((p) => `'${p}'`).join(', '),
+      )}))`,
+    ),
     check(
       'media_attachment_pair',
       sql`(${t.attachedToType} is null) = (${t.attachedToId} is null)`,

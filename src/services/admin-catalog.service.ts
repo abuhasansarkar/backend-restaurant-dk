@@ -1,13 +1,18 @@
 import { and, asc, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
+import { PLATFORM_IMAGE_SLOT_NAMES, PLATFORM_IMAGE_SLOTS } from '../config/media.js';
+import type { PlatformImageSlot } from '../config/media.js';
 import { banners, serviceAreas, type Banner, type ServiceArea } from '../models/admin.js';
 import { cuisines, restaurantCuisines } from '../models/hours.js';
+import type { Media, MediaAttachmentType } from '../models/media.js';
+import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors, getPgErrorCode } from '../utils/errors.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
+import { attachedMedia, attachedMediaId, attachMedia, detachMedia } from './media.service.js';
 
 /*
- * Platform catalog (F21): cuisine tags, discovery banners and service areas (where the
- * marketplace is open). Super admins only; every change is audited.
+ * Platform catalog (F21): cuisine tags, discovery banners, the apps' own images and service areas
+ * (where the marketplace is open). Super admins only; every change is audited.
  */
 
 export const CatalogErrors = {
@@ -34,12 +39,16 @@ export interface CuisineBody {
   nameDa: string;
   nameEn: string;
   sort?: number | undefined;
+  imageMediaId?: string | null | undefined;
 }
+
+export type BannerWithImage = Banner & { image: Media | null };
 
 export interface BannerBody {
   titleDa: string;
   titleEn?: string | null | undefined;
-  imageUrl: string;
+  imageMediaId?: string | undefined;
+  imageUrl?: string | undefined;
   linkUrl?: string | null | undefined;
   startsAt: string;
   endsAt?: string | null | undefined;
@@ -52,6 +61,30 @@ export interface AreaBody {
   name: string;
   postcodes: string[];
   active?: boolean | undefined;
+}
+
+/** Sets (null: removes) the platform image of something. */
+const setImage = (tx: DbOrTx, type: MediaAttachmentType, entityId: string, id: string | null) =>
+  id === null
+    ? detachMedia(tx, type, entityId)
+    : attachMedia(tx, { mediaId: id, restaurantId: null, type, entityId });
+
+async function withImages(db: DbOrTx, rows: Banner[]): Promise<BannerWithImage[]> {
+  const images = await attachedMedia(
+    db,
+    'banner',
+    rows.map((b) => b.id),
+  );
+  return rows.map((b) => ({ ...b, image: images.get(b.id) ?? null }));
+}
+
+/** Every fixed place in the apps with the image chosen for it, if any. */
+export async function platformImages(db: Db) {
+  const images = await attachedMedia(db, 'platform_slot', Object.values(PLATFORM_IMAGE_SLOTS));
+  return PLATFORM_IMAGE_SLOT_NAMES.map((slot) => ({
+    slot,
+    image: images.get(PLATFORM_IMAGE_SLOTS[slot]) ?? null,
+  }));
 }
 
 /** Banners a customer sees now (in a city, or everywhere). */
@@ -71,11 +104,12 @@ export async function activeBanners(db: Db, city: string | undefined, now = new 
   } else {
     where.push(sql`cardinality(${banners.cities}) = 0`);
   }
-  return db
+  const rows = await db
     .select()
     .from(banners)
     .where(and(...where))
     .orderBy(asc(banners.sort), asc(banners.startsAt));
+  return (await withImages(db, rows)).filter((b) => b.image || b.imageUrl);
 }
 
 /**
@@ -90,6 +124,11 @@ export async function serviceAreaFor(db: Db, postcode: string) {
   if (!active.length) return { available: true, area: null, configured: false };
   const area = active.find((a) => a.postcodes.includes(postcode));
   return { available: area !== undefined, area: area?.name ?? null, configured: true };
+}
+
+/** A cuisine as the admin list shows it (without its internal id). */
+async function cuisineOut(tx: DbOrTx, { id, ...row }: typeof cuisines.$inferSelect) {
+  return { ...row, image: (await attachedMedia(tx, 'cuisine', [id])).get(id) ?? null };
 }
 
 const normalizePostcodes = (codes: string[]) => [...new Set(codes.map((c) => c.trim()))].sort();
@@ -114,6 +153,7 @@ export function createAdminCatalogService({ db }: { db: Db }) {
     async cuisines() {
       const rows = await db
         .select({
+          id: cuisines.id,
           code: cuisines.code,
           nameDa: cuisines.nameDa,
           nameEn: cuisines.nameEn,
@@ -122,7 +162,16 @@ export function createAdminCatalogService({ db }: { db: Db }) {
         })
         .from(cuisines)
         .orderBy(asc(cuisines.sort), asc(cuisines.code));
-      return rows.map((r) => ({ ...r, restaurants: Number(r.restaurants) }));
+      const images = await attachedMedia(
+        db,
+        'cuisine',
+        rows.map((r) => r.id),
+      );
+      return rows.map(({ id, ...r }) => ({
+        ...r,
+        restaurants: Number(r.restaurants),
+        image: images.get(id) ?? null,
+      }));
     },
 
     async createCuisine(body: CuisineBody & { code: string }, ctx: AuditContext) {
@@ -137,13 +186,14 @@ export function createAdminCatalogService({ db }: { db: Db }) {
               sort: body.sort ?? 0,
             })
             .returning();
+          if (body.imageMediaId) await setImage(tx, 'cuisine', row!.id, body.imageMediaId);
           await recordAudit(tx, ctx, {
             action: 'admin.cuisine_created',
             entity: 'cuisine',
             entityId: body.code,
-            after: row!,
+            after: { ...row!, imageMediaId: body.imageMediaId ?? null },
           });
-          return row!;
+          return cuisineOut(tx, row!);
         });
       } catch (err) {
         if (isUniqueViolation(err)) throw CatalogErrors.cuisineExists(body.code);
@@ -155,23 +205,27 @@ export function createAdminCatalogService({ db }: { db: Db }) {
       return db.transaction(async (tx) => {
         const [before] = await tx.select().from(cuisines).where(eq(cuisines.code, code)).limit(1);
         if (!before) throw Errors.notFound('Cuisine');
+        const imageBefore = await attachedMediaId(tx, 'cuisine', before.id);
         const [row] = await tx
           .update(cuisines)
           .set({
-            ...(body.nameDa !== undefined ? { nameDa: body.nameDa } : {}),
-            ...(body.nameEn !== undefined ? { nameEn: body.nameEn } : {}),
-            ...(body.sort !== undefined ? { sort: body.sort } : {}),
+            nameDa: body.nameDa ?? before.nameDa,
+            nameEn: body.nameEn ?? before.nameEn,
+            sort: body.sort ?? before.sort,
           })
           .where(eq(cuisines.code, code))
           .returning();
+        if (body.imageMediaId !== undefined) {
+          await setImage(tx, 'cuisine', before.id, body.imageMediaId);
+        }
         await recordAudit(tx, ctx, {
           action: 'admin.cuisine_updated',
           entity: 'cuisine',
           entityId: code,
-          before,
-          after: row!,
+          before: { ...before, imageMediaId: imageBefore },
+          after: { ...row!, imageMediaId: await attachedMediaId(tx, 'cuisine', before.id) },
         });
-        return row!;
+        return cuisineOut(tx, row!);
       });
     },
 
@@ -184,6 +238,7 @@ export function createAdminCatalogService({ db }: { db: Db }) {
           .from(restaurantCuisines)
           .where(eq(restaurantCuisines.cuisineCode, code));
         if (Number(used?.n ?? 0) > 0) throw CatalogErrors.cuisineInUse(code, Number(used!.n));
+        await setImage(tx, 'cuisine', before.id, null);
         await tx.delete(cuisines).where(eq(cuisines.code, code));
         await recordAudit(tx, ctx, {
           action: 'admin.cuisine_deleted',
@@ -196,7 +251,11 @@ export function createAdminCatalogService({ db }: { db: Db }) {
 
     // ---------- banners ----------
 
-    banners: () => db.select().from(banners).orderBy(asc(banners.sort), asc(banners.startsAt)),
+    banners: async () =>
+      withImages(
+        db,
+        await db.select().from(banners).orderBy(asc(banners.sort), asc(banners.startsAt)),
+      ),
 
     async createBanner(body: BannerBody, ctx: AuditContext) {
       return db.transaction(async (tx) => {
@@ -205,7 +264,7 @@ export function createAdminCatalogService({ db }: { db: Db }) {
           .values({
             titleDa: body.titleDa,
             titleEn: body.titleEn ?? null,
-            imageUrl: body.imageUrl,
+            imageUrl: body.imageUrl ?? null,
             linkUrl: body.linkUrl ?? null,
             startsAt: new Date(body.startsAt),
             endsAt: body.endsAt ? new Date(body.endsAt) : null,
@@ -214,13 +273,19 @@ export function createAdminCatalogService({ db }: { db: Db }) {
             sort: body.sort ?? 0,
           })
           .returning();
+        if (body.imageMediaId) await setImage(tx, 'banner', row!.id, body.imageMediaId);
         await recordAudit(tx, ctx, {
           action: 'admin.banner_created',
           entity: 'banner',
           entityId: row!.id,
-          after: { titleDa: row!.titleDa, startsAt: row!.startsAt, cities: row!.cities },
+          after: {
+            titleDa: row!.titleDa,
+            startsAt: row!.startsAt,
+            cities: row!.cities,
+            imageMediaId: body.imageMediaId ?? null,
+          },
         });
-        return row!;
+        return (await withImages(tx, [row!]))[0]!;
       });
     },
 
@@ -231,7 +296,9 @@ export function createAdminCatalogService({ db }: { db: Db }) {
         const patch: Partial<Banner> = {};
         if (body.titleDa !== undefined) patch.titleDa = body.titleDa;
         if (body.titleEn !== undefined) patch.titleEn = body.titleEn;
-        if (body.imageUrl !== undefined) patch.imageUrl = body.imageUrl;
+        // An uploaded image and an external one replace each other.
+        if (body.imageMediaId !== undefined) patch.imageUrl = null;
+        else if (body.imageUrl !== undefined) patch.imageUrl = body.imageUrl;
         if (body.linkUrl !== undefined) patch.linkUrl = body.linkUrl;
         if (body.startsAt !== undefined) patch.startsAt = new Date(body.startsAt);
         if (body.endsAt !== undefined) patch.endsAt = body.endsAt ? new Date(body.endsAt) : null;
@@ -245,19 +312,23 @@ export function createAdminCatalogService({ db }: { db: Db }) {
             errors: [{ path: ['endsAt'], message: 'Must be after startsAt' }],
           });
         }
+        const imageBefore = await attachedMediaId(tx, 'banner', id);
         const [row] = await tx
           .update(banners)
           .set({ ...patch, updatedAt: new Date() })
           .where(eq(banners.id, id))
           .returning();
+        if (body.imageMediaId !== undefined || body.imageUrl !== undefined) {
+          await setImage(tx, 'banner', id, body.imageMediaId ?? null);
+        }
         await recordAudit(tx, ctx, {
           action: 'admin.banner_updated',
           entity: 'banner',
           entityId: id,
-          before,
-          after: row!,
+          before: { ...before, imageMediaId: imageBefore },
+          after: { ...row!, imageMediaId: await attachedMediaId(tx, 'banner', id) },
         });
-        return row!;
+        return (await withImages(tx, [row!]))[0]!;
       });
     },
 
@@ -265,6 +336,7 @@ export function createAdminCatalogService({ db }: { db: Db }) {
       await db.transaction(async (tx) => {
         const [before] = await tx.delete(banners).where(eq(banners.id, id)).returning();
         if (!before) throw Errors.notFound('Banner');
+        await setImage(tx, 'banner', id, null);
         await recordAudit(tx, ctx, {
           action: 'admin.banner_deleted',
           entity: 'banner',
@@ -272,6 +344,28 @@ export function createAdminCatalogService({ db }: { db: Db }) {
           before: { titleDa: before.titleDa },
         });
       });
+    },
+
+    // ---------- app images ----------
+
+    platformImages: () => platformImages(db),
+
+    /** Chooses the image of a fixed place in the apps, or (null) its built-in look. */
+    async setPlatformImage(slot: PlatformImageSlot, mediaId: string | null, ctx: AuditContext) {
+      const slotId = PLATFORM_IMAGE_SLOTS[slot];
+      await db.transaction(async (tx) => {
+        const before = await attachedMediaId(tx, 'platform_slot', slotId);
+        if (before === mediaId) return;
+        await setImage(tx, 'platform_slot', slotId, mediaId);
+        await recordAudit(tx, ctx, {
+          action: 'admin.platform_image_changed',
+          entity: 'platform_image',
+          entityId: slot,
+          before: { imageMediaId: before },
+          after: { imageMediaId: mediaId },
+        });
+      });
+      return platformImages(db);
     },
 
     // ---------- service areas ----------

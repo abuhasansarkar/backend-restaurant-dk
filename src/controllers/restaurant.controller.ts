@@ -20,6 +20,7 @@ import {
 import type { DiscoveryService } from '../services/discovery.service.js';
 import type { RestaurantDetailQuery } from '../validators/discovery.validators.js';
 import { eligibilityView } from '../views/discovery.view.js';
+import { imageOf } from '../views/media.view.js';
 
 export function createRestaurantController({
   profile,
@@ -141,8 +142,10 @@ export function createRestaurantController({
   };
 
   const listCuisines: RequestHandler = async (_req, res) => {
-    res.set('Cache-Control', 'public, max-age=3600');
-    res.json({ items: await profile.listCuisines() });
+    // Short: super admins change names and images, and expect to see it.
+    res.set('Cache-Control', 'public, max-age=60');
+    const items = await profile.listCuisines();
+    res.json({ items: items.map((c) => ({ ...c, image: imageOf(c.image, publicUrl) })) });
   };
 
   return {

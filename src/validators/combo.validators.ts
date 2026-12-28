@@ -55,6 +55,8 @@ const fields = {
   categoryId: z.uuid().nullable().optional(),
   isAvailable: z.boolean().optional(),
   sort: z.number().int().min(0).max(100_000).optional(),
+  /** A ready upload with purpose `combo`; null removes the photo. */
+  imageMediaId: z.uuid().nullable().optional(),
 };
 
 export const createComboBody = z.object({ ...fields, slots }).strict();
@@ -72,6 +74,7 @@ export const updateComboBody = z
     categoryId: fields.categoryId,
     isAvailable: fields.isAvailable,
     sort: fields.sort,
+    imageMediaId: fields.imageMediaId,
     slots: slots.optional(),
   })
   .strict()

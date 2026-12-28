@@ -2,13 +2,14 @@ import { and, eq } from 'drizzle-orm';
 import sharp from 'sharp';
 import type { Db } from '../config/db.js';
 import {
-  IMAGE_VARIANTS,
+  imageVariantsFor,
   MAX_INPUT_PIXELS,
   MIN_IMAGE_SIDE,
   PROCESSING_TIMEOUT_MS,
   UPLOAD_MAX_BYTES,
   VARIANT_CACHE_CONTROL,
   variantKey,
+  type MediaPurpose,
 } from '../config/media.js';
 import type { ObjectStorage } from '../integrations/storage/object-storage.js';
 import { media, type MediaVariant, type MediaVariants } from '../models/media.js';
@@ -79,6 +80,7 @@ export async function processImage(
   mediaId: string,
   input: Buffer,
   timeoutMs = PROCESSING_TIMEOUT_MS,
+  purpose: MediaPurpose = 'menu_item',
 ): Promise<ProcessedImage> {
   if (input.length > UPLOAD_MAX_BYTES) throw new MediaRejection('FILE_TOO_LARGE');
   const format = detectFormat(input);
@@ -106,7 +108,7 @@ export async function processImage(
   const run = async (): Promise<ProcessedImage> => {
     const files: ProcessedImage['files'] = new Map();
     const variants: MediaVariants = {};
-    for (const [name, size] of Object.entries(IMAGE_VARIANTS)) {
+    for (const [name, size] of Object.entries(imageVariantsFor(purpose))) {
       const resized = () =>
         open().resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true });
       const encode = async (ext: 'webp' | 'avif' | 'jpeg') => {
@@ -182,7 +184,7 @@ export async function processMedia(
 
   let result: ProcessedImage;
   try {
-    result = await processImage(mediaId, input, opts.timeoutMs);
+    result = await processImage(mediaId, input, opts.timeoutMs, row.purpose);
   } catch (err) {
     if (err instanceof MediaRejection) return markFailed(err.code);
     throw err;

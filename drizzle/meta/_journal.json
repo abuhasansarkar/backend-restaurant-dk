@@ -225,6 +225,13 @@
       "when": 1798354395418,
       "tag": "0031_native_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798436245348,
+      "tag": "0032_platform_images",
+      "breakpoints": true
     }
   ]
 }

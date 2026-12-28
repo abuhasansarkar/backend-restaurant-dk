@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { MerchantRouteId } from '../../routes/merchant/merchant-route-table.js';
 import * as cv from '../../validators/combo.validators.js';
 import { problemResponse, registry } from '../registry.js';
+import { ImageSchema } from './restaurant.docs.js';
 import { json, restaurantParams, route, tenantErrors } from './merchant.docs.js';
 
 // ---------- Schemas (F28) ----------
@@ -58,6 +59,7 @@ export const PublicComboSchema = registry.register(
       description:
         'The price with the cheapest picks: price + the lowest supplements each slot needs',
     }),
+    image: ImageSchema.openapi({ description: 'The combo’s own photo, if it has one' }),
     slots: z.array(
       z.object({
         id: z.uuid(),
@@ -99,6 +101,7 @@ const ComboSchema = registry.register(
     isAvailable: z.boolean(),
     sort: z.number().int(),
     version: z.number().int().openapi({ description: 'Send it back with PATCH' }),
+    image: ImageSchema,
     slots: z.array(
       z.object({
         id: z.uuid(),

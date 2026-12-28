@@ -468,7 +468,7 @@ const BODIES: Record<string, unknown> = {
       closesAt: weekday >= 5 ? '23:00' : '22:00',
     })),
   },
-  [`POST ${R}/special-hours`]: { date: '2026-12-24', closed: true, note: 'Juleaften' },
+  [`POST ${R}/special-hours`]: { date: '2027-12-24', closed: true, note: 'Juleaften' },
   [`POST ${R}/pause`]: { minutes: 30, reason: 'busy' },
   [`PATCH ${R}/prep-time`]: { minutes: 30 },
   [`POST ${R}/uploads/presign`]: { purpose: 'logo', contentType: 'image/png', size: 20000 },
@@ -609,6 +609,9 @@ const BODIES: Record<string, unknown> = {
   'POST /api/v1/delivery/tasks/{taskId}/complete': rawJson(
     '{\n  "method": "cash",\n  "collectedAmountOre": {{taskAmountDue}}\n}',
   ),
+  'PUT /api/v1/delivery/tasks/{taskId}/location': rawJson(
+    '{\n  "lat": 55.6744,\n  "lng": 12.564,\n  "accuracy": 10,\n  "at": "{{$isoTimestamp}}"\n}',
+  ),
   'POST /api/v1/delivery/tasks/{taskId}/fail': { reason: 'no_answer', note: 'Ringede to gange' },
   'PATCH /api/v1/merchant/staff/{membershipId}/roles': {
     roles: [
@@ -709,6 +712,8 @@ const BODIES: Record<string, unknown> = {
     text: 'Called the restaurant; they confirm a driver was ill.',
   },
   'POST /api/v1/admin/cuisines': { code: '{{cuisineCode}}', nameDa: 'Nordisk', nameEn: 'Nordic' },
+  // null = the built-in look; upload an image first to choose one.
+  'PUT /api/v1/admin/platform-images/{slot}': { imageMediaId: null },
   'PATCH /api/v1/admin/cuisines/{code}': { nameEn: 'New Nordic', sort: 90 },
   'POST /api/v1/admin/banners': {
     titleDa: 'Gratis levering i december',
@@ -929,6 +934,7 @@ function pathVar(path: string, name: string): string {
   // F21 back office (`key` and `code` are taken by the template and postcode requests).
   if (name === 'key' && path.includes('/admin/settings/')) return 'settingKey';
   if (name === 'code' && path.includes('/admin/cuisines/')) return 'cuisineCode';
+  if (name === 'slot') return 'platformImageSlot';
   if (name === 'userId' && path.includes('/admin/admin-users/')) return 'adminUserId';
   // F23
   if (name === 'orderId' && /\/(review|reorder)$/.test(path)) return 'reviewOrderId';
@@ -1746,6 +1752,7 @@ for (const [folder, list] of entries) {
       by(`POST ${D}/tasks/{taskId}/accept`),
       by(`POST ${D}/tasks/{taskId}/picked-up`),
       by(`POST ${D}/tasks/{taskId}/out-for-delivery`),
+      by(`PUT ${D}/tasks/{taskId}/location`),
       by(`POST ${D}/tasks/{taskId}/fail`),
       loginRequest('manager', 'managerEmail'),
       by(`POST ${O}/delivery-retry`),
@@ -2203,6 +2210,7 @@ const variables: Record<string, string> = {
   complaintId: '',
   complaintVersion: '1',
   cuisineCode: 'nordic-demo',
+  platformImageSlot: 'app_login',
   bannerId: '',
   serviceAreaId: '',
   settingKey: 'checkout.max_restaurants',

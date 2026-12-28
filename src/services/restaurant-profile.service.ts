@@ -710,10 +710,21 @@ export function createRestaurantProfileService({ db, access }: { db: Db; access:
     },
 
     async listCuisines() {
-      return db
-        .select({ code: cuisines.code, nameDa: cuisines.nameDa, nameEn: cuisines.nameEn })
+      const rows = await db
+        .select({
+          id: cuisines.id,
+          code: cuisines.code,
+          nameDa: cuisines.nameDa,
+          nameEn: cuisines.nameEn,
+        })
         .from(cuisines)
         .orderBy(asc(cuisines.sort), asc(sql`${cuisines.nameDa}`));
+      const images = await attachedMedia(
+        db,
+        'cuisine',
+        rows.map((c) => c.id),
+      );
+      return rows.map(({ id, ...c }) => ({ ...c, image: images.get(id) ?? null }));
     },
   };
 }

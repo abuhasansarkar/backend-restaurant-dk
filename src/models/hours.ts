@@ -73,6 +73,8 @@ export const specialHours = pgTable(
 /** Cuisine tags (seeded in the migration; list approved before launch, F06 checklist). */
 export const cuisines = pgTable('cuisines', {
   code: text('code').primaryKey(),
+  /** What its image is attached to (media rows refer to uuids). */
+  id: uuid('id').notNull().unique().defaultRandom(),
   nameDa: text('name_da').notNull(),
   nameEn: text('name_en').notNull(),
   sort: integer('sort').notNull().default(0),

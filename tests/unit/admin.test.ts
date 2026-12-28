@@ -175,6 +175,13 @@ describe('admin validators', () => {
       false,
     );
     expect(av.updateBannerBody.safeParse({}).success).toBe(false);
+    // Exactly one image: an upload or an external url.
+    const { imageUrl, ...noImage } = base;
+    const imageMediaId = '0197f1d0-0000-7000-8000-000000000001';
+    expect(av.createBannerBody.safeParse(noImage).success).toBe(false);
+    expect(av.createBannerBody.safeParse({ ...noImage, imageMediaId }).success).toBe(true);
+    expect(av.createBannerBody.safeParse({ ...base, imageMediaId }).success).toBe(false);
+    expect(av.updateBannerBody.safeParse({ imageUrl, imageMediaId }).success).toBe(false);
   });
 
   it('service areas and cuisines', () => {

@@ -61,7 +61,14 @@ const lineView = (l: PricedLine, view: CartView, url: PublicUrl) => ({
   comboId: l.line.comboId,
   nameDa: l.item?.nameDa ?? l.combo?.nameDa ?? null,
   nameEn: l.item?.nameEn ?? l.combo?.nameEn ?? null,
-  image: imageOf(l.line.itemId ? view.itemImages.get(l.line.itemId) : undefined, url),
+  image: imageOf(
+    l.line.itemId
+      ? view.itemImages.get(l.line.itemId)
+      : l.line.comboId
+        ? view.comboImages.get(l.line.comboId)
+        : undefined,
+    url,
+  ),
   variant: l.selection?.variant
     ? {
         id: l.selection.variant.id,

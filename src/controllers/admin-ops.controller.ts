@@ -1,9 +1,13 @@
 import type { Request, RequestHandler, Response } from 'express';
 import type { SettingKey } from '../config/settings.js';
 import type { Db } from '../config/db.js';
+import type { PlatformImageSlot } from '../config/media.js';
+import type { Media } from '../models/media.js';
+import { imageOf, type PublicUrl } from '../views/media.view.js';
 import type { AdminRole } from '../models/users.js';
 import {
   activeBanners,
+  platformImages,
   serviceAreaFor,
   type AdminCatalogService,
 } from '../services/admin-catalog.service.js';
@@ -20,6 +24,7 @@ import {
   checkoutOrderAdminView,
   complaintView,
   merchantAdminView,
+  platformImagesView,
   publicBannerView,
   restaurantAdminView,
   serviceAreaView,
@@ -37,8 +42,13 @@ export function createAdminOpsController(deps: {
   settings: SettingsAdminService;
   adminUsers: AdminUsersService;
   support: SupportSessionService;
+  publicUrl: PublicUrl;
 }) {
-  const { ops, complaints, catalog, settings, adminUsers, support } = deps;
+  const { ops, complaints, catalog, settings, adminUsers, support, publicUrl } = deps;
+  const cuisineView = <T extends { image: Media | null }>(c: T) => ({
+    ...c,
+    image: imageOf(c.image, publicUrl),
+  });
   const params = <T>(req: Request) => req.valid.params as T;
   const query = <T>(req: Request) => req.valid.query as T;
   const body = <T>(req: Request) => req.valid.body as T;
@@ -161,21 +171,27 @@ export function createAdminOpsController(deps: {
     ),
 
     // catalog
-    cuisines: h(async (_req, res) => send(res, { items: await catalog.cuisines() })),
+    cuisines: h(async (_req, res) =>
+      send(res, { items: (await catalog.cuisines()).map(cuisineView) }),
+    ),
     createCuisine: h(async (req, res) =>
       send(
         res,
-        await catalog.createCuisine(body<Q<typeof av.createCuisineBody>>(req), ctx(req)),
+        cuisineView(
+          await catalog.createCuisine(body<Q<typeof av.createCuisineBody>>(req), ctx(req)),
+        ),
         201,
       ),
     ),
     updateCuisine: h(async (req, res) =>
       send(
         res,
-        await catalog.updateCuisine(
-          params<{ code: string }>(req).code,
-          body<Q<typeof av.updateCuisineBody>>(req),
-          ctx(req),
+        cuisineView(
+          await catalog.updateCuisine(
+            params<{ code: string }>(req).code,
+            body<Q<typeof av.updateCuisineBody>>(req),
+            ctx(req),
+          ),
         ),
       ),
     ),
@@ -184,12 +200,15 @@ export function createAdminOpsController(deps: {
       res.status(204).end();
     }),
     banners: h(async (_req, res) =>
-      send(res, { items: (await catalog.banners()).map(bannerView) }),
+      send(res, { items: (await catalog.banners()).map((b) => bannerView(b, publicUrl)) }),
     ),
     createBanner: h(async (req, res) =>
       send(
         res,
-        bannerView(await catalog.createBanner(body<Q<typeof av.createBannerBody>>(req), ctx(req))),
+        bannerView(
+          await catalog.createBanner(body<Q<typeof av.createBannerBody>>(req), ctx(req)),
+          publicUrl,
+        ),
         201,
       ),
     ),
@@ -198,6 +217,7 @@ export function createAdminOpsController(deps: {
         res,
         bannerView(
           await catalog.updateBanner(id(req), body<Q<typeof av.updateBannerBody>>(req), ctx(req)),
+          publicUrl,
         ),
       ),
     ),
@@ -328,11 +348,25 @@ export function createAdminOpsController(deps: {
       ),
     ),
 
+    platformImages: h(async (_req, res) =>
+      send(res, platformImagesView(await catalog.platformImages(), publicUrl)),
+    ),
+    setPlatformImage: h(async (req, res) => {
+      const { slot } = params<{ slot: PlatformImageSlot }>(req);
+      const { imageMediaId } = body<Q<typeof av.platformImageBody>>(req);
+      const images = await catalog.setPlatformImage(slot, imageMediaId, ctx(req));
+      send(res, platformImagesView(images, publicUrl));
+    }),
+
     // public
+    publicPlatformImages: h(async (_req, res) => {
+      res.set('Cache-Control', 'public, max-age=60');
+      res.json(platformImagesView(await platformImages(deps.db), publicUrl));
+    }),
     publicBanners: h(async (req, res) => {
       const items = await activeBanners(deps.db, query<Q<typeof av.bannersQuery>>(req).city);
       res.set('Cache-Control', 'public, max-age=60');
-      res.json({ items: items.map(publicBannerView) });
+      res.json({ items: items.map((b) => publicBannerView(b, publicUrl)) });
     }),
     serviceAreaCheck: h(async (req, res) => {
       const { postcode } = query<Q<typeof av.serviceAreaCheckQuery>>(req);

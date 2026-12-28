@@ -1,7 +1,8 @@
 import type { ComboDetail } from '../services/combo.service.js';
+import { imageOf, type PublicUrl } from './media.view.js';
 
 /** A combo for the merchant: every slot and choice, with the items' names and state. */
-export const comboView = (d: ComboDetail) => ({
+export const comboView = (d: ComboDetail, url: PublicUrl) => ({
   id: d.combo.id,
   categoryId: d.combo.categoryId,
   nameDa: d.combo.nameDa,
@@ -12,6 +13,7 @@ export const comboView = (d: ComboDetail) => ({
   isAvailable: d.combo.isAvailable,
   sort: d.combo.sort,
   version: d.combo.version,
+  image: imageOf(d.image, url),
   slots: d.slots.map(({ slot, choices }) => ({
     id: slot.id,
     nameDa: slot.nameDa,

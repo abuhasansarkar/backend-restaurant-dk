@@ -1,6 +1,8 @@
 import type { Redis } from 'ioredis';
-import express, { Router } from 'express';
+import express, { Router, type RequestHandler } from 'express';
 import type { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
+import type { MediaController } from '../controllers/media.controller.js';
+import { mediaParams, platformPresignBody } from '../validators/media.validators.js';
 import type { AdminOpsController } from '../controllers/admin-ops.controller.js';
 import * as av from '../validators/admin.validators.js';
 import type { createAuditController } from '../controllers/audit.controller.js';
@@ -42,6 +44,8 @@ export function adminRoutes(c: {
   orders: OrderController;
   notifications: NotificationController;
   ops: AdminOpsController;
+  media: MediaController;
+  presignLimit: RequestHandler;
   reviews: ReviewController;
   onlinePayments: OnlinePaymentController;
   dac7: Dac7Controller;
@@ -144,6 +148,24 @@ export function adminRoutes(c: {
     ops.updateCuisine,
   );
   router.delete('/cuisines/:code', superOnly, byCode, ops.deleteCuisine);
+  // The platform's own images: uploads for banners, cuisines and the fixed places in the apps.
+  const byMediaId = validate({ params: mediaParams });
+  router.post(
+    '/uploads/presign',
+    superOnly,
+    c.presignLimit,
+    validate({ body: platformPresignBody }),
+    c.media.platformPresign,
+  );
+  router.post('/uploads/:mediaId/complete', superOnly, byMediaId, c.media.platformComplete);
+  router.get('/uploads/:mediaId', superOnly, byMediaId, c.media.platformGet);
+  router.get('/platform-images', superOnly, ops.platformImages);
+  router.put(
+    '/platform-images/:slot',
+    superOnly,
+    validate({ params: av.platformImageParams, body: av.platformImageBody }),
+    ops.setPlatformImage,
+  );
   router.get('/banners', superOnly, ops.banners);
   router.post('/banners', superOnly, validate({ body: av.createBannerBody }), ops.createBanner);
   router.patch(

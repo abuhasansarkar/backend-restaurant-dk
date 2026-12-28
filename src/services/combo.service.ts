@@ -4,11 +4,13 @@ import { MAX_COMBOS_PER_RESTAURANT } from '../config/combos.js';
 import type { Db } from '../config/db.js';
 import { comboSlotChoices, comboSlots, combos, type Combo } from '../models/combos.js';
 import { itemVariants, menuCategories, menuItems } from '../models/menu.js';
+import type { Media } from '../models/media.js';
 import { restaurants } from '../models/merchants.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors } from '../utils/errors.js';
 import type { CreateComboBody, UpdateComboBody } from '../validators/combo.validators.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
+import { attachedMedia, attachMedia, detachMedia } from './media.service.js';
 import { bumpMenuVersion, MENU_EVENTS, type MenuScope } from './menu.service.js';
 import { enqueueEvent } from './outbox.service.js';
 import { loadComboData } from './pricing.service.js';
@@ -47,6 +49,7 @@ export interface ComboChoiceItem {
 
 export interface ComboDetail {
   combo: Combo;
+  image: Media | null;
   slots: {
     slot: typeof comboSlots.$inferSelect;
     choices: {
@@ -72,8 +75,14 @@ async function details(tx: DbOrTx, rows: Combo[]): Promise<ComboDetail[]> {
   const variants = await (variantIds.length
     ? tx.select().from(itemVariants).where(inArray(itemVariants.id, variantIds))
     : Promise.resolve([]));
+  const images = await attachedMedia(
+    tx,
+    'combo',
+    rows.map((c) => c.id),
+  );
   return rows.map((combo) => ({
     combo,
+    image: images.get(combo.id) ?? null,
     slots: (data.slotsByCombo.get(combo.id) ?? []).map((slot) => ({
       slot,
       choices: (data.choicesBySlot.get(slot.id) ?? []).map((choice) => {
@@ -180,6 +189,17 @@ async function insertSlots(tx: DbOrTx, restaurantId: string, comboId: string, sl
   }
 }
 
+/** Sets (or with null removes) the combo's own photo. */
+async function setImage(tx: DbOrTx, scope: MenuScope, comboId: string, mediaId: string | null) {
+  if (mediaId === null) return detachMedia(tx, 'combo', comboId);
+  return attachMedia(tx, {
+    mediaId,
+    restaurantId: scope.restaurantId,
+    type: 'combo',
+    entityId: comboId,
+  });
+}
+
 /** What the audit log keeps of a combo. */
 const audited = (d: ComboDetail) => ({
   nameDa: d.combo.nameDa,
@@ -187,6 +207,7 @@ const audited = (d: ComboDetail) => ({
   isAvailable: d.combo.isAvailable,
   categoryId: d.combo.categoryId,
   version: d.combo.version,
+  imageMediaId: d.image?.id ?? null,
   slots: d.slots.map((s) => ({
     nameDa: s.slot.nameDa,
     minSelect: s.slot.minSelect,
@@ -303,6 +324,7 @@ export function createComboService({ db, redis }: { db: Db; redis: Redis }) {
           })
           .returning();
         await insertSlots(tx, scope.restaurantId, row!.id, input.slots);
+        if (input.imageMediaId) await setImage(tx, scope, row!.id, input.imageMediaId);
         const result = await detail(tx, scope, row!.id);
         return { result, action: 'combo.created', entityId: row!.id };
       });
@@ -316,11 +338,12 @@ export function createComboService({ db, redis }: { db: Db; redis: Redis }) {
           throw ComboErrors.versionConflict(before.combo.version);
         }
         await checkRefs(tx, scope.restaurantId, input);
-        const { version: _version, slots, ...fields } = input;
+        const { version: _version, slots, imageMediaId, ...fields } = input;
         await tx
           .update(combos)
           .set({ ...fields, version: sql`${combos.version} + 1`, updatedAt: new Date() })
           .where(eq(combos.id, id));
+        if (imageMediaId !== undefined) await setImage(tx, scope, id, imageMediaId);
         if (slots) {
           // The whole slot set is replaced; carts holding old picks get CHOICE_REMOVED.
           await tx.delete(comboSlots).where(eq(comboSlots.comboId, id));
@@ -353,6 +376,7 @@ export function createComboService({ db, redis }: { db: Db; redis: Redis }) {
           .update(combos)
           .set({ deletedAt: new Date(), updatedAt: new Date() })
           .where(eq(combos.id, id));
+        await setImage(tx, scope, id, null);
         return { result: null, before, action: 'combo.deleted', entityId: id };
       });
     },

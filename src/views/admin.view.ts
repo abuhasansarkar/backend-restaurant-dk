@@ -1,4 +1,8 @@
-import type { Banner, Complaint, ServiceArea, SupportSession } from '../models/admin.js';
+import type { PlatformImageSlot } from '../config/media.js';
+import type { Complaint, ServiceArea, SupportSession } from '../models/admin.js';
+import type { Media } from '../models/media.js';
+import type { BannerWithImage } from '../services/admin-catalog.service.js';
+import { imageOf, type PublicUrl } from './media.view.js';
 import type { DeliveryAssignment, PaymentTransaction, Refund } from '../models/delivery.js';
 import type { Merchant, Restaurant } from '../models/merchants.js';
 import type { OrderWithParts } from '../services/order-read.js';
@@ -89,27 +93,38 @@ export const complaintView = (c: Complaint) => ({
   updatedAt: c.updatedAt.toISOString(),
 });
 
-export const bannerView = (b: Banner) => ({
-  id: b.id,
-  titleDa: b.titleDa,
-  titleEn: b.titleEn,
-  imageUrl: b.imageUrl,
-  linkUrl: b.linkUrl,
-  startsAt: b.startsAt.toISOString(),
-  endsAt: iso(b.endsAt),
-  cities: b.cities,
-  active: b.active,
-  sort: b.sort,
-});
+const uploadedUrl = (image: ReturnType<typeof imageOf>) =>
+  (image as { full?: { webp: string } } | null)?.full?.webp ?? null;
+
+export const bannerView = ({ image: media, ...b }: BannerWithImage, url: PublicUrl) => {
+  const image = imageOf(media, url);
+  return {
+    id: b.id,
+    titleDa: b.titleDa,
+    titleEn: b.titleEn,
+    /** Variants of the uploaded image; null for an external one. */
+    image,
+    /** One URL that always works, uploaded or external. */
+    imageUrl: uploadedUrl(image) ?? b.imageUrl ?? '',
+    linkUrl: b.linkUrl,
+    startsAt: b.startsAt.toISOString(),
+    endsAt: iso(b.endsAt),
+    cities: b.cities,
+    active: b.active,
+    sort: b.sort,
+  };
+};
 
 /** What the app shows (title per language, no admin fields). */
-export const publicBannerView = (b: Banner) => ({
-  id: b.id,
-  title: b.titleDa,
-  titleEn: b.titleEn,
-  imageUrl: b.imageUrl,
-  linkUrl: b.linkUrl,
-});
+export const publicBannerView = (b: BannerWithImage, url: PublicUrl) => {
+  const { id, titleDa: title, titleEn, image, imageUrl, linkUrl } = bannerView(b, url);
+  return { id, title, titleEn, image, imageUrl, linkUrl };
+};
+
+export const platformImagesView = (
+  images: { slot: PlatformImageSlot; image: Media | null }[],
+  url: PublicUrl,
+) => ({ items: images.map((i) => ({ slot: i.slot, image: imageOf(i.image, url) })) });
 
 export const serviceAreaView = (a: ServiceArea) => ({
   id: a.id,

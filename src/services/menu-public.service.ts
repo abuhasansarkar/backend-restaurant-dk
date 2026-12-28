@@ -69,6 +69,8 @@ interface CachedCombo {
   descriptionDa: string | null;
   descriptionEn: string | null;
   priceOre: number;
+  /** The combo's own photo; null = the app may show its parts' photos. */
+  image: ReturnType<typeof imageOf>;
   slots: {
     id: string;
     nameDa: string;
@@ -123,7 +125,7 @@ const hm = (t: string) => t.slice(0, 5);
 async function buildTree(db: Db, restaurantId: string, url: PublicUrl): Promise<CachedMenu> {
   const categories = await buildCategories(db, restaurantId, url);
   const published = new Map(categories.flatMap((c) => c.items.map((i) => [i.id, i] as const)));
-  return { categories, combos: await buildCombos(db, restaurantId, published) };
+  return { categories, combos: await buildCombos(db, restaurantId, published, url) };
 }
 
 /**
@@ -135,6 +137,7 @@ async function buildCombos(
   db: Db,
   restaurantId: string,
   published: Map<string, CachedItem>,
+  url: PublicUrl,
 ): Promise<CachedCombo[]> {
   const rows = await db
     .select()
@@ -179,6 +182,11 @@ async function buildCombos(
         .where(and(eq(menuCategories.restaurantId, restaurantId), isNull(menuCategories.deletedAt)))
     ).map((c) => c.id),
   );
+  const images = await attachedMedia(
+    db,
+    'combo',
+    rows.map((c) => c.id),
+  );
   const out: CachedCombo[] = [];
   for (const combo of rows) {
     const comboSlotsList = slots.filter((sl) => sl.comboId === combo.id);
@@ -193,6 +201,7 @@ async function buildCombos(
       descriptionDa: combo.descriptionDa,
       descriptionEn: combo.descriptionEn,
       priceOre: combo.priceOre,
+      image: imageOf(images.get(combo.id), url),
       slots: comboSlotsList.map((sl) => ({
         id: sl.id,
         nameDa: sl.nameDa,
@@ -458,8 +467,8 @@ export function createPublicMenuService({
   async function cachedTree(restaurantId: string): Promise<CachedMenu> {
     let key: string | null;
     try {
-      // v2 (F28): the cached value holds categories and combos.
-      key = `menu:public:v2:${restaurantId}:${await menuVersion(redis, restaurantId)}`;
+      // v3: categories, combos (F28) and the combos' own photos.
+      key = `menu:public:v3:${restaurantId}:${await menuVersion(redis, restaurantId)}`;
       const hit = await redis.get(key);
       if (hit) return JSON.parse(hit) as CachedMenu;
     } catch (err) {

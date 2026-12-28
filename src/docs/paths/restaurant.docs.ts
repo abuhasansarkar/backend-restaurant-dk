@@ -92,7 +92,16 @@ export const ImageSchema = registry.register(
   z
     .object({ thumb: ImageFileSchema, card: ImageFileSchema, full: ImageFileSchema })
     .nullable()
-    .openapi({ description: 'CDN URLs per variant (longest side 160 / 480 / 1200 px)' }),
+    .openapi({
+      description:
+        'CDN URLs per variant (longest side 160 / 480 / 1200 px; banners and app images: 1920 px for `full`)',
+    }),
+);
+
+/** The cuisine list also carries the image super admins chose for each. */
+const CuisineListItemSchema = registry.register(
+  'CuisineListItem',
+  z.object({ code: z.string(), nameDa: z.string(), nameEn: z.string(), image: ImageSchema }),
 );
 
 const publicFields = {
@@ -325,6 +334,6 @@ registry.registerPath({
   tags: ['Public'],
   summary: 'Cuisine tags (da/en)',
   responses: {
-    200: { description: 'Cuisines', ...json(z.object({ items: z.array(CuisineSchema) })) },
+    200: { description: 'Cuisines', ...json(z.object({ items: z.array(CuisineListItemSchema) })) },
   },
 });

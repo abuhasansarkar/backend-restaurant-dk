@@ -583,6 +583,7 @@ describe('public endpoints', () => {
       code: expect.any(String),
       nameDa: expect.any(String),
       nameEn: expect.any(String),
+      image: null,
     });
   });
 });

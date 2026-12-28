@@ -83,7 +83,8 @@ export const banners = pgTable(
     id: idColumn(),
     titleDa: text('title_da').notNull(),
     titleEn: text('title_en'),
-    imageUrl: text('image_url').notNull(),
+    /** An external image; null when the banner has an uploaded one (media, `banner`). */
+    imageUrl: text('image_url'),
     linkUrl: text('link_url'),
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
     endsAt: timestamp('ends_at', { withTimezone: true }),
