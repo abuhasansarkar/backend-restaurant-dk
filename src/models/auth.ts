@@ -1,5 +1,16 @@
-import { boolean, index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
-import { createdAt, idColumn } from './columns.js';
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { citext, createdAt, idColumn } from './columns.js';
 import { users } from './users.js';
 
 /**
@@ -31,17 +42,25 @@ export const refreshTokens = pgTable(
   ],
 );
 
-export const OTP_PURPOSES = ['verify_phone', 'guest_checkout'] as const;
+/** reauth (F22): confirms deleting the account or exporting data, to the account's verified phone. */
+export const PHONE_OTP_PURPOSES = ['verify_phone', 'guest_checkout', 'reauth'] as const;
+export type PhoneOtpPurpose = (typeof PHONE_OTP_PURPOSES)[number];
+/** verify_email: the 6-digit code in the verification email, bound to the user (no phone). */
+export const OTP_PURPOSES = [...PHONE_OTP_PURPOSES, 'verify_email'] as const;
 export type OtpPurpose = (typeof OTP_PURPOSES)[number];
 
-/** SMS one-time codes. Only an HMAC of the code is stored. */
+/**
+ * One-time codes: SMS codes to a phone, and the email verification code of a user. Only an HMAC
+ * of the code is stored.
+ */
 export const otpCodes = pgTable(
   'otp_codes',
   {
     id: idColumn(),
-    phoneE164: text('phone_e164').notNull(),
+    /** Null for verify_email codes, set for every SMS code. */
+    phoneE164: text('phone_e164'),
     purpose: text('purpose', { enum: OTP_PURPOSES }).notNull(),
-    /** For verify_phone: the signed-in user who requested it (the code only works for them). */
+    /** verify_phone, reauth, verify_email: the user the code is for (it only works for them). */
     userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
     codeHash: text('code_hash').notNull(),
     attempts: integer('attempts').notNull().default(0),
@@ -53,6 +72,13 @@ export const otpCodes = pgTable(
   (t) => [
     index('otp_codes_lookup_idx').on(t.phoneE164, t.purpose, t.createdAt),
     index('otp_codes_expires_idx').on(t.expiresAt),
+    index('otp_codes_user_lookup_idx')
+      .on(t.userId, t.purpose, t.createdAt)
+      .where(sql`${t.userId} is not null`),
+    check(
+      'otp_codes_channel',
+      sql`case when ${t.purpose} = 'verify_email' then ${t.phoneE164} is null and ${t.userId} is not null else ${t.phoneE164} is not null end`,
+    ),
   ],
 );
 
@@ -80,3 +106,33 @@ export const emailTokens = pgTable(
 
 export type RefreshToken = typeof refreshTokens.$inferSelect;
 export type OtpCode = typeof otpCodes.$inferSelect;
+
+/** Sign-in providers besides email + password (F02 §13). */
+export const IDENTITY_PROVIDERS = ['google'] as const;
+export type IdentityProvider = (typeof IDENTITY_PROVIDERS)[number];
+
+/**
+ * An outside account (Google) linked to a user. `subject` is the provider's stable id for the
+ * person (Google `sub`), never the email, which can change. One account per provider per user.
+ */
+export const userIdentities = pgTable(
+  'user_identities',
+  {
+    id: idColumn(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider', { enum: IDENTITY_PROVIDERS }).notNull(),
+    subject: text('subject').notNull(),
+    /** The provider's email when linked (for support and the data export). */
+    email: citext('email'),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('user_identities_subject_uq').on(t.provider, t.subject),
+    uniqueIndex('user_identities_user_provider_uq').on(t.userId, t.provider),
+  ],
+);
+
+export type UserIdentity = typeof userIdentities.$inferSelect;

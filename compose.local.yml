@@ -1,0 +1,10 @@
+name: restaurant-dk-dev
+services:
+  postgres:
+    ports: !override ['127.0.0.1:15433:5432']
+  redis:
+    ports: !override ['127.0.0.1:16379:6379']
+  mailpit:
+    ports: !override ['127.0.0.1:11025:1025', '127.0.0.1:18025:8025']
+  minio:
+    ports: !override ['127.0.0.1:19000:9000', '127.0.0.1:19001:9001']

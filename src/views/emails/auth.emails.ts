@@ -19,15 +19,16 @@ export function frontendLink(base: string, locale: Locale, path: string, token: 
 }
 
 export const authEmails = {
-  verifyEmail(locale: Locale, link: string): Email {
+  /** The link (24 hours) and the same check as a 6-digit code to type in (30 minutes). */
+  verifyEmail(locale: Locale, link: string, code: string): Email {
     return locale === 'da'
       ? {
-          subject: 'Bekræft din e-mail',
-          text: `Velkommen til Restaurant DK!\n\nBekræft din e-mailadresse her (linket virker i 24 timer):\n${link}${footer.da}`,
+          subject: `${code} er din kode til Restaurant DK`,
+          text: `Velkommen til Restaurant DK!\n\nBekræft din e-mailadresse her (linket virker i 24 timer):\n${link}\n\nEller skriv denne kode i appen (den virker i 30 minutter):\n${code}\n\nDel ikke koden med andre.${footer.da}`,
         }
       : {
-          subject: 'Confirm your email',
-          text: `Welcome to Restaurant DK!\n\nConfirm your email address here (the link works for 24 hours):\n${link}${footer.en}`,
+          subject: `${code} is your Restaurant DK code`,
+          text: `Welcome to Restaurant DK!\n\nConfirm your email address here (the link works for 24 hours):\n${link}\n\nOr enter this code in the app (it works for 30 minutes):\n${code}\n\nDo not share the code.${footer.en}`,
         };
   },
 
@@ -52,6 +53,19 @@ export const authEmails = {
       : {
           subject: 'You already have an account',
           text: `Someone tried to create an account with your email address, but you already have one.\n\nIf you forgot your password, reset it here (1 hour):\n${resetLink}${footer.en}`,
+        };
+  },
+
+  /** Google was linked to the account (F02 §13). Sent to the account's own address. */
+  googleLinked(locale: Locale, resetLink: string): Email {
+    return locale === 'da'
+      ? {
+          subject: 'Du kan nu logge ind med Google',
+          text: `Din Google-konto er nu forbundet til din Restaurant DK-konto, og du kan logge ind med "Fortsæt med Google".\n\nVar det ikke dig, så nulstil din adgangskode her (1 time) og kontakt os:\n${resetLink}\n\n— Restaurant DK`,
+        }
+      : {
+          subject: 'You can now sign in with Google',
+          text: `Your Google account is now connected to your Restaurant DK account, and you can sign in with "Continue with Google".\n\nIf this wasn't you, reset your password here (1 hour) and contact us:\n${resetLink}\n\n— Restaurant DK`,
         };
   },
 };

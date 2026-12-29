@@ -12,6 +12,7 @@ import {
   discoveryQuery,
   restaurantDetailQuery,
   searchQuery,
+  publicMenuQuery,
 } from '../validators/discovery.validators.js';
 import { deliveryQuoteQuery } from '../validators/zone.validators.js';
 
@@ -39,7 +40,11 @@ export function publicRoutes(
     validate({ params: slugParams, query: restaurantDetailQuery }),
     restaurants.publicBySlug,
   );
-  router.get('/restaurants/:slug/menu', validate({ params: slugParams }), menu.publicGet);
+  router.get(
+    '/restaurants/:slug/menu',
+    validate({ params: slugParams, query: publicMenuQuery }),
+    menu.publicGet,
+  );
   router.get(
     '/restaurants/:slug/delivery',
     validate({ params: slugParams, query: deliveryQuoteQuery }),

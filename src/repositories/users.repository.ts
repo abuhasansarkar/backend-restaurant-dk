@@ -32,7 +32,8 @@ export const usersRepository = {
 
   async createCustomer(
     db: DbOrTx,
-    data: Pick<User, 'email' | 'passwordHash' | 'firstName' | 'lastName' | 'locale'>,
+    data: Pick<User, 'email' | 'passwordHash' | 'firstName' | 'lastName' | 'locale'> &
+      Partial<Pick<User, 'emailVerifiedAt' | 'lastLoginAt'>>,
   ): Promise<User> {
     const [user] = await db.insert(users).values(data).returning();
     await db.insert(customers).values({ userId: user!.id });

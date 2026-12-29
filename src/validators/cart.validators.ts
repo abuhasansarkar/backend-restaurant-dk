@@ -6,6 +6,7 @@ import {
   SCHEDULE_DAYS_AHEAD,
   SLOT_MINUTES,
 } from '../config/cart.js';
+import { COMBO_SLOT_SELECT_MAX, COMBO_SLOTS } from '../config/combos.js';
 import { FULFILMENTS } from '../models/cart.js';
 import { doorField, floorField } from './address.validators.js';
 
@@ -22,9 +23,19 @@ const note = (max: number) =>
 export const cartLineParams = z.object({ lineId: z.uuid() });
 export const cartRestaurantParams = z.object({ restaurantId: z.uuid() });
 
+/** F28: one part picked for a combo slot. */
+const comboPick = z
+  .object({
+    slotId: z.uuid(),
+    choiceId: z.uuid(),
+    qty: z.number().int().min(1).max(COMBO_SLOT_SELECT_MAX).default(1),
+  })
+  .strict();
+
+/** An item (with variant and options), or a combo (F28) with the parts picked per slot. */
 export const addCartItemBody = z
   .object({
-    itemId: z.uuid(),
+    itemId: z.uuid().optional(),
     /** Omitted: the item's default variant. */
     variantId: z.uuid().nullable().optional(),
     optionIds: z
@@ -32,10 +43,36 @@ export const addCartItemBody = z
       .max(50)
       .refine((a) => new Set(a).size === a.length, 'duplicate option')
       .default([]),
+    comboId: z.uuid().optional(),
+    choices: z
+      .array(comboPick)
+      .max(COMBO_SLOTS.max * COMBO_SLOT_SELECT_MAX)
+      .refine(
+        (a) => new Set(a.map((p) => `${p.slotId}:${p.choiceId}`)).size === a.length,
+        'pick a choice once and set its qty',
+      )
+      .optional(),
     qty: qty.default(1),
     note: note(LINE_NOTE_MAX).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((b, ctx) => {
+    if ((b.itemId === undefined) === (b.comboId === undefined)) {
+      ctx.addIssue({ code: 'custom', path: ['itemId'], message: 'give itemId or comboId' });
+    }
+    if (b.comboId !== undefined) {
+      if (!b.choices) ctx.addIssue({ code: 'custom', path: ['choices'], message: 'required' });
+      if (b.variantId !== undefined || b.optionIds.length > 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['optionIds'],
+          message: 'a combo has no variant or options',
+        });
+      }
+    } else if (b.choices !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['choices'], message: 'only for combos' });
+    }
+  });
 export type AddCartItemBody = z.infer<typeof addCartItemBody>;
 
 export const updateCartItemBody = z

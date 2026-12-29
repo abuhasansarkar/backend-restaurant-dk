@@ -117,7 +117,7 @@ describe('discovery query validation', () => {
       discoveryQuery.safeParse({ ...p, cursor: Buffer.from('{"o":-1}').toString('base64url') })
         .success,
     ).toBe(false);
-    expect(discoveryQuery.safeParse({ ...p, sort: 'rating' }).success).toBe(false);
+    expect(discoveryQuery.safeParse({ ...p, sort: 'price' }).success).toBe(false);
     expect(discoveryQuery.safeParse({ ...p, mode: 'pickup', maxMinOrder: '100' }).success).toBe(
       false,
     );

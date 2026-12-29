@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { authConfigFromEnv } from '../../src/config/app-config.js';
 import { InvalidEnvironmentError, loadEnv } from '../../src/config/env.js';
 
 const valid = {
@@ -39,4 +40,79 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...valid, DATABASE_URL: 'mysql://x' })).toThrow(/DATABASE_URL/);
     expect(() => loadEnv({ ...valid, PORT: 'abc' })).toThrow(/PORT/);
   });
+
+  it('allows DEV_SKIP_ADMIN_TOTP only outside production', () => {
+    expect(loadEnv(valid).DEV_SKIP_ADMIN_TOTP).toBe(false);
+    expect(loadEnv({ ...valid, DEV_SKIP_ADMIN_TOTP: 'true' }).DEV_SKIP_ADMIN_TOTP).toBe(true);
+    expect(() =>
+      loadEnv({ ...valid, NODE_ENV: 'production', DEV_SKIP_ADMIN_TOTP: 'true' }),
+    ).toThrow(/DEV_SKIP_ADMIN_TOTP/);
+  });
+
+  it('allows DEV_SKIP_PHONE_OTP only outside production', () => {
+    expect(loadEnv(valid).DEV_SKIP_PHONE_OTP).toBe(false);
+    const dev = loadEnv({ ...valid, DEV_SKIP_PHONE_OTP: 'true' });
+    expect(authConfigFromEnv(dev).skipPhoneOtp).toBe(true);
+    // Refused at start, and ignored even if that check were bypassed.
+    expect(() => loadEnv({ ...valid, NODE_ENV: 'production', DEV_SKIP_PHONE_OTP: 'true' })).toThrow(
+      /DEV_SKIP_PHONE_OTP/,
+    );
+    expect(authConfigFromEnv({ ...dev, NODE_ENV: 'production' }).skipPhoneOtp).toBe(false);
+  });
+});
+
+describe('production configuration', () => {
+  const production = {
+    ...valid,
+    NODE_ENV: 'production',
+    APP_PUBLIC_URL: 'https://example.dk',
+    API_PUBLIC_URL: 'https://example.dk',
+    CORS_ORIGINS: 'https://example.dk',
+    SMTP_URL: 'smtp://user:pass@mail.example.dk:587?requireTLS=true',
+    EMAIL_FROM: 'Example <no-reply@example.dk>',
+    EMAIL_LEGAL_FOOTER: 'Example ApS|CVR 12345678|Testvej 1',
+    SALES_INBOX_EMAIL: 'sales@example.dk',
+    SMS_PROVIDER: 'gatewayapi',
+    GATEWAYAPI_TOKEN: 'token',
+    ADDRESS_PROVIDER: 'dawa-compatible',
+    ADDRESS_API_URL: 'https://address.example.dk',
+    S3_BUCKET: 'bucket',
+    MEDIA_PUBLIC_BASE_URL: 'https://cdn.example.dk',
+  };
+
+  it('accepts a complete configuration', () => {
+    expect(loadEnv(production).NODE_ENV).toBe('production');
+    expect(loadEnv({ ...production, SMTP_URL: 'smtps://u:p@mail.example.dk:465' })).toBeDefined();
+  });
+
+  it.each([
+    ['JWT_ACCESS_SECRET', 'change-me-to-a-long-random-secret-at-least-32-chars'],
+    ['APP_PUBLIC_URL', 'http://example.dk'],
+    ['API_PUBLIC_URL', undefined],
+    ['CORS_ORIGINS', undefined],
+    ['CORS_ORIGINS', '*'],
+    ['CORS_ORIGINS', 'https://example.dk/'],
+    ['SMTP_URL', undefined],
+    ['SMTP_URL', 'smtp://user:pass@mail.example.dk:587'],
+    ['EMAIL_FROM', undefined],
+    ['EMAIL_LEGAL_FOOTER', undefined],
+    ['SALES_INBOX_EMAIL', undefined],
+    ['MEDIA_PUBLIC_BASE_URL', 'http://cdn.example.dk'],
+    ['S3_ENDPOINT', 'https://account.r2.cloudflarestorage.com'],
+  ])('refuses an unsafe or left-over %s (%s)', (key, value) => {
+    expect(() => loadEnv({ ...production, [key]: value })).toThrow(new RegExp(`- ${key}:`));
+  });
+});
+
+it('refuses live Connect in development or with mixed credentials', () => {
+  const live = {
+    STRIPE_LIVE_ENABLED: 'true',
+    STRIPE_LIVE_KEY: 'sk_live_local_fixture_only',
+    STRIPE_LIVE_WEBHOOK_SECRET: 'whsec_test_fixture',
+  };
+  expect(() => loadEnv({ ...valid, ...live })).toThrow(/STRIPE_LIVE_ENABLED/);
+  expect(() =>
+    loadEnv({ ...valid, ...live, NODE_ENV: 'production', STRIPE_TEST_KEY: 'sk_test_fixture_only' }),
+  ).toThrow(/STRIPE_LIVE_ENABLED/);
+  expect(loadEnv(valid).STRIPE_LIVE_ENABLED).toBe(false);
 });

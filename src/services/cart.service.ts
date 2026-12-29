@@ -1,12 +1,13 @@
+import { getSetting } from './settings.service.js';
 import { and, asc, count, eq, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import {
   CART_QTY,
   CART_TTL_DAYS,
   MAX_CART_LINES,
-  MAX_RESTAURANTS_PER_CHECKOUT,
   MAX_RESTAURANTS_SETTING,
 } from '../config/cart.js';
+import type { ComboChoicePick } from '../config/combos.js';
 import { customerAddresses } from '../models/addresses.js';
 import {
   cartItems,
@@ -18,8 +19,8 @@ import {
   type Fulfilment,
 } from '../models/cart.js';
 import type { Media } from '../models/media.js';
+import { combos } from '../models/combos.js';
 import { menuItems } from '../models/menu.js';
-import { appSettings } from '../models/platform.js';
 import { customers } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { randomToken, sha256 } from '../utils/crypto.js';
@@ -35,10 +36,13 @@ import { hoursFor } from './discovery.service.js';
 import { attachedMedia } from './media.service.js';
 import {
   availableSlots,
+  comboItemIds,
   leadMinutes,
+  loadComboData,
   loadMenuData,
   orderableRestaurant,
   priceCart,
+  selectCombo,
   selectLine,
   slotAvailable,
   type CartQuote,
@@ -69,12 +73,19 @@ export const CartErrors = {
       max: CART_QTY.max,
     }),
   itemNotFound: () => new AppError('ITEM_NOT_FOUND', 404, 'This item is not on the menu'),
+  comboNotFound: () => new AppError('COMBO_NOT_FOUND', 404, 'This combo is not on the menu'),
   itemUnavailable: (reason: string) =>
     new AppError('ITEM_UNAVAILABLE', 409, 'This item cannot be ordered right now', { reason }),
   modifier: (reason: string, groupId?: string) =>
     new AppError('MODIFIER_RULE_VIOLATION', 400, 'The chosen options do not fit the item', {
       reason,
       ...(groupId ? { groupId } : {}),
+    }),
+  /** F28: the picked parts do not fit the combo's slots (`groupId` = the slot). */
+  comboChoices: (reason: string, slotId?: string) =>
+    new AppError('COMBO_CHOICE_INVALID', 400, 'The chosen parts do not fit the combo', {
+      reason,
+      ...(slotId ? { slotId } : {}),
     }),
   notInCart: () => new AppError('NOT_IN_CART', 404, 'This restaurant has nothing in the cart'),
   slot: () => new AppError('SLOT_UNAVAILABLE', 409, 'This time cannot be booked'),
@@ -88,6 +99,64 @@ export const CartErrors = {
 };
 
 const expiry = (now: Date) => new Date(now.getTime() + CART_TTL_DAYS * 24 * 3600_000);
+
+/**
+ * What a cart line holds: an item configuration, or a combo with its picked parts (F28).
+ */
+export type CartLineInput =
+  | {
+      itemId: string;
+      comboId?: undefined;
+      variantId: string | null;
+      optionIds: string[];
+      qty: number;
+      note: string | null;
+    }
+  | { comboId: string; choices: ComboChoicePick[]; qty: number; note: string | null };
+
+/** Combo parts in a stable order: the same picks in any order are the same line. */
+const sortedPicks = (picks: readonly ComboChoicePick[]) =>
+  [...picks].sort((a, b) =>
+    a.slotId === b.slotId
+      ? a.choiceId < b.choiceId
+        ? -1
+        : a.choiceId > b.choiceId
+          ? 1
+          : 0
+      : a.slotId < b.slotId
+        ? -1
+        : 1,
+  );
+
+/** Same combo, same parts and note = same line (F28). */
+export function comboConfigHash(
+  comboId: string,
+  picks: readonly ComboChoicePick[],
+  note: string | null,
+): string {
+  const parts = sortedPicks(picks)
+    .map((p) => `${p.slotId}:${p.choiceId}:${p.qty}`)
+    .join(',');
+  return sha256(['combo', comboId, parts, note ?? ''].join('|')).slice(0, 32);
+}
+
+/** The hash of a stored line with another note. */
+const lineHash = (line: CartItem, note: string | null) =>
+  line.comboId
+    ? comboConfigHash(line.comboId, line.comboChoices ?? [], note)
+    : configHash(line.itemId!, line.variantId, line.optionIds, note);
+
+/** A stored line as input again (guest-cart merge). */
+const asInput = (line: CartItem): CartLineInput =>
+  line.comboId
+    ? { comboId: line.comboId, choices: line.comboChoices ?? [], qty: line.qty, note: line.note }
+    : {
+        itemId: line.itemId!,
+        variantId: line.variantId,
+        optionIds: line.optionIds,
+        qty: line.qty,
+        note: line.note,
+      };
 
 /** Same item, variant, options and note = same line. */
 export function configHash(
@@ -103,13 +172,7 @@ export function configHash(
 
 /** D5: max restaurants per checkout, overridable in app_settings without a deploy. */
 export async function maxRestaurantsPerCheckout(db: DbOrTx): Promise<number> {
-  const [row] = await db
-    .select({ value: appSettings.value })
-    .from(appSettings)
-    .where(eq(appSettings.key, MAX_RESTAURANTS_SETTING))
-    .limit(1);
-  const n = Number(row?.value);
-  return Number.isInteger(n) && n >= 1 && n <= 10 ? n : MAX_RESTAURANTS_PER_CHECKOUT;
+  return getSetting(db, MAX_RESTAURANTS_SETTING);
 }
 
 /** Deletes carts without a change for 7 days (worker, daily). */
@@ -122,6 +185,9 @@ export interface CartView {
   cart: Cart | null;
   quote: CartQuote;
   logos: Map<string, Media>;
+  /** Dish photos by menu item id (for the cart's line thumbnails). */
+  itemImages: Map<string, Media>;
+  comboImages: Map<string, Media>;
 }
 
 export function createCartService({ db, addresses }: { db: Db; addresses: AddressService }) {
@@ -186,14 +252,15 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
 
   async function quoteFor(tx: DbOrTx, cart: Cart | null, now: Date): Promise<CartQuote> {
     if (!cart) return priceCart(tx, { lines: [], prefs: new Map(), point: null, at: now });
-    const [items, prefs] = await Promise.all([
-      tx
-        .select()
-        .from(cartItems)
-        .where(eq(cartItems.cartId, cart.id))
-        .orderBy(asc(cartItems.createdAt), asc(cartItems.id)),
-      tx.select().from(cartRestaurantPrefs).where(eq(cartRestaurantPrefs.cartId, cart.id)),
-    ]);
+    const items = await tx
+      .select()
+      .from(cartItems)
+      .where(eq(cartItems.cartId, cart.id))
+      .orderBy(asc(cartItems.createdAt), asc(cartItems.id));
+    const prefs = await tx
+      .select()
+      .from(cartRestaurantPrefs)
+      .where(eq(cartRestaurantPrefs.cartId, cart.id));
     return priceCart(tx, {
       lines: items,
       prefs: new Map(
@@ -213,12 +280,27 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
 
   async function view(tx: DbOrTx, cart: Cart | null, now: Date): Promise<CartView> {
     const quote = await quoteFor(tx, cart, now);
+    const itemIds = [
+      ...new Set(
+        quote.groups.flatMap((g) =>
+          g.lines.map((l) => l.line.itemId).filter((id): id is string => !!id),
+        ),
+      ),
+    ];
     const logos = await attachedMedia(
       tx,
       'restaurant_logo',
       quote.groups.map((g) => g.restaurantId),
     );
-    return { cart, quote, logos };
+    const itemImages = await attachedMedia(tx, 'menu_item', itemIds);
+    const comboImages = await attachedMedia(tx, 'combo', [
+      ...new Set(
+        quote.groups.flatMap((g) =>
+          g.lines.map((l) => l.line.comboId).filter((id): id is string => !!id),
+        ),
+      ),
+    ]);
+    return { cart, quote, logos, itemImages, comboImages };
   }
 
   /** Runs a cart change in a transaction; returns the new state (and a new guest token). */
@@ -277,18 +359,43 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
    * Adds a configuration to the cart: merged into an identical line, or a new line within the
    * limits. Shared by add and by the guest-cart merge.
    */
-  async function addLine(
+  /** Checks a combo and its parts (F28); returns what the line stores. */
+  async function comboLine(
     tx: DbOrTx,
-    cart: Cart,
-    input: {
-      itemId: string;
-      variantId: string | null;
-      optionIds: string[];
-      qty: number;
-      note: string | null;
-    },
+    input: { comboId: string; choices: ComboChoicePick[]; note: string | null },
     now: Date,
-  ): Promise<CartItem> {
+  ) {
+    const [comboRow] = await tx
+      .select({ restaurantId: combos.restaurantId })
+      .from(combos)
+      .where(and(eq(combos.id, input.comboId), isNull(combos.deletedAt)))
+      .limit(1);
+    if (!comboRow) throw CartErrors.comboNotFound();
+    const restaurant = await orderableRestaurant(tx, comboRow.restaurantId);
+    if (!restaurant) throw CartErrors.comboNotFound();
+    const data = await loadComboData(tx, [input.comboId]);
+    const menu = await loadMenuData(tx, [restaurant.id], comboItemIds(data));
+    const picks = sortedPicks(input.choices);
+    const c = selectCombo(menu, data, restaurant.id, input.comboId, picks, { at: now });
+    if (!c.ok) {
+      if (c.code === 'MODIFIER_INVALID') throw CartErrors.comboChoices(c.reason, c.groupId);
+      if (c.reason === 'REMOVED' && !c.groupId) throw CartErrors.comboNotFound();
+      if (c.reason === 'UNAVAILABLE' && !c.groupId) throw CartErrors.comboNotFound();
+      throw CartErrors.itemUnavailable(c.reason);
+    }
+    return {
+      restaurant,
+      unitPriceOre: c.unitPriceOre,
+      hash: comboConfigHash(input.comboId, picks, input.note),
+      values: { itemId: null, comboId: input.comboId, comboChoices: picks },
+    };
+  }
+
+  async function itemLine(
+    tx: DbOrTx,
+    input: { itemId: string; variantId: string | null; optionIds: string[]; note: string | null },
+    now: Date,
+  ) {
     const [itemRow] = await tx
       .select({ restaurantId: menuItems.restaurantId })
       .from(menuItems)
@@ -313,7 +420,30 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
       throw CartErrors.itemUnavailable(s.reason);
     }
 
-    const hash = configHash(input.itemId, variantId, input.optionIds, input.note);
+    return {
+      restaurant,
+      unitPriceOre: s.unitPriceOre,
+      hash: configHash(input.itemId, variantId, input.optionIds, input.note),
+      values: {
+        itemId: input.itemId,
+        variantId,
+        optionIds: [...input.optionIds].sort(),
+        comboId: null,
+        comboChoices: null,
+      },
+    };
+  }
+
+  async function addLine(
+    tx: DbOrTx,
+    cart: Cart,
+    input: CartLineInput,
+    now: Date,
+  ): Promise<CartItem> {
+    const { restaurant, unitPriceOre, hash, values } =
+      input.comboId !== undefined
+        ? await comboLine(tx, input, now)
+        : await itemLine(tx, input, now);
     const [existing] = await tx
       .select()
       .from(cartItems)
@@ -330,7 +460,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
       if (qty > CART_QTY.max) throw CartErrors.qtyLimit();
       const [updated] = await tx
         .update(cartItems)
-        .set({ qty, priceSeenOre: s.unitPriceOre, updatedAt: now })
+        .set({ qty, priceSeenOre: unitPriceOre, updatedAt: now })
         .where(eq(cartItems.id, existing.id))
         .returning();
       return updated!;
@@ -359,13 +489,11 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
       .values({
         cartId: cart.id,
         restaurantId: restaurant.id,
-        itemId: input.itemId,
-        variantId,
-        optionIds: [...input.optionIds].sort(),
+        ...values,
         qty: input.qty,
         note: input.note,
         configHash: hash,
-        priceSeenOre: s.unitPriceOre,
+        priceSeenOre: unitPriceOre,
       })
       .returning();
     return line!;
@@ -407,16 +535,19 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
 
     async addItem(owner: CartOwner, body: AddCartItemBody, now = new Date()) {
       return change(owner, now, async (tx, cart) => {
+        const note = body.note ?? null;
         await addLine(
           tx,
           cart,
-          {
-            itemId: body.itemId,
-            variantId: body.variantId ?? null,
-            optionIds: body.optionIds,
-            qty: body.qty,
-            note: body.note ?? null,
-          },
+          body.comboId
+            ? { comboId: body.comboId, choices: body.choices ?? [], qty: body.qty, note }
+            : {
+                itemId: body.itemId!,
+                variantId: body.variantId ?? null,
+                optionIds: body.optionIds,
+                qty: body.qty,
+                note,
+              },
           now,
         );
       });
@@ -427,7 +558,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
         const line = await ownLine(tx, cart, lineId);
         const note = body.note !== undefined ? body.note : line.note;
         const qty = body.qty ?? line.qty;
-        const hash = configHash(line.itemId, line.variantId, line.optionIds, note);
+        const hash = lineHash(line, note);
         if (hash !== line.configHash) {
           // A new note can make the line identical to another one: merge them.
           const [twin] = await tx
@@ -499,6 +630,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
             body.fulfilment,
             body.fulfilment === 'delivery' ? cart.addressPoint : null,
             zone?.extraMinutes ?? 0,
+            await getSetting(tx, 'discovery.delivery_speed_kmh'),
           );
           if (!slotAvailable(scheduledFor, body.fulfilment, hours, now, lead))
             throw CartErrors.slot();
@@ -594,7 +726,13 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
         fulfilment,
         hours,
         now,
-        leadMinutes(restaurant, fulfilment, point, zone?.extraMinutes ?? 0),
+        leadMinutes(
+          restaurant,
+          fulfilment,
+          point,
+          zone?.extraMinutes ?? 0,
+          await getSetting(db, 'discovery.delivery_speed_kmh'),
+        ),
       );
     },
 
@@ -604,7 +742,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
      */
     async merge(userId: string, guestToken: string | undefined, now = new Date()) {
       const owner: CartOwner = { kind: 'customer', userId };
-      const skipped: { itemId: string; qty: number; code: string }[] = [];
+      const skipped: { itemId: string | null; comboId?: string; qty: number; code: string }[] = [];
       let moved = 0;
       const result = await db.transaction(async (tx) => {
         const guest = guestToken
@@ -612,46 +750,40 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
           : null;
         const { cart } = await getOrCreate(tx, owner, now);
         if (guest) {
-          const [lines, prefs] = await Promise.all([
-            tx
-              .select()
-              .from(cartItems)
-              .where(eq(cartItems.cartId, guest.id))
-              .orderBy(asc(cartItems.createdAt)),
-            tx.select().from(cartRestaurantPrefs).where(eq(cartRestaurantPrefs.cartId, guest.id)),
-          ]);
-          for (const line of lines) {
-            try {
-              // A savepoint per line: one line that does not fit leaves the others in.
-              await tx.transaction(async (sp) => {
-                await addLine(
-                  sp,
-                  cart,
-                  {
-                    itemId: line.itemId,
-                    variantId: line.variantId,
-                    optionIds: line.optionIds,
-                    qty: line.qty,
-                    note: line.note,
-                  },
-                  now,
-                );
-              });
-              moved++;
-            } catch (err) {
-              skipped.push({
-                itemId: line.itemId,
-                qty: line.qty,
-                code: err instanceof AppError ? err.code : 'ERROR',
-              });
-            }
-          }
-          // The guest's choices win for restaurants the customer had not started.
+          const lines = await tx
+            .select()
+            .from(cartItems)
+            .where(eq(cartItems.cartId, guest.id))
+            .orderBy(asc(cartItems.createdAt));
+          const prefs = await tx
+            .select()
+            .from(cartRestaurantPrefs)
+            .where(eq(cartRestaurantPrefs.cartId, guest.id));
+          // addLine inserts a default preference. Copy guest choices first, preserving
+          // any existing customer choice, then remove groups whose lines were skipped.
           for (const p of prefs) {
             await tx
               .insert(cartRestaurantPrefs)
               .values({ ...p, cartId: cart.id })
               .onConflictDoNothing();
+          }
+          for (const line of lines) {
+            try {
+              // A savepoint per line: one line that does not fit leaves the others in.
+              await tx.transaction(async (sp) => {
+                await addLine(sp, cart, asInput(line), now);
+              });
+              moved++;
+            } catch (err) {
+              skipped.push({
+                itemId: line.itemId,
+                ...(line.comboId ? { comboId: line.comboId } : {}),
+                qty: line.qty,
+                code: err instanceof AppError ? err.code : 'ERROR',
+              });
+            }
+          }
+          for (const p of prefs) {
             await dropEmptyGroup(tx, cart.id, p.restaurantId);
           }
           if (!cart.address && guest.address) {
@@ -667,6 +799,48 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
         return view(tx, fresh!, now);
       });
       return { ...result, merge: { moved, skipped } };
+    },
+
+    /**
+     * Re-order (F23): adds these lines to the cart through the normal checks. A line that cannot
+     * be added (sold out, removed, changed options, limits) is reported and the others stay.
+     */
+    async addLines(
+      owner: CartOwner,
+      lines: (CartLineInput & { name: string })[],
+      now = new Date(),
+    ) {
+      const skipped: {
+        itemId: string | null;
+        comboId?: string;
+        name: string;
+        qty: number;
+        code: string;
+      }[] = [];
+      let added = 0;
+      const result = await db.transaction(async (tx) => {
+        const { cart } = await getOrCreate(tx, owner, now);
+        for (const line of lines) {
+          try {
+            await tx.transaction(async (sp) => {
+              await addLine(sp, cart, line, now);
+            });
+            added++;
+          } catch (err) {
+            skipped.push({
+              itemId: line.comboId !== undefined ? null : line.itemId,
+              ...(line.comboId !== undefined ? { comboId: line.comboId } : {}),
+              name: line.name,
+              qty: line.qty,
+              code: err instanceof AppError ? err.code : 'ERROR',
+            });
+          }
+        }
+        await touch(tx, cart.id, now);
+        const [fresh] = await tx.select().from(carts).where(eq(carts.id, cart.id));
+        return view(tx, fresh!, now);
+      });
+      return { ...result, reorder: { added, skipped } };
     },
 
     /** Empties the cart (used after checkout, F13). */

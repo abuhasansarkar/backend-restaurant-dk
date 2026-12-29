@@ -1,8 +1,14 @@
-import { and, asc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import type { Db } from '../config/db.js';
 import { logger } from '../config/logger.js';
-import { PUBLIC_MENU_CACHE_TTL_S } from '../config/menu.js';
+import {
+  POPULAR_CACHE_TTL_S,
+  POPULAR_MAX_ITEMS,
+  POPULAR_MIN_ORDERS,
+  POPULAR_WINDOW_DAYS,
+  PUBLIC_MENU_CACHE_TTL_S,
+} from '../config/menu.js';
 import {
   allergens,
   itemVariants,
@@ -13,9 +19,11 @@ import {
   modifierGroups,
   modifierOptions,
 } from '../models/menu.js';
+import { comboSlotChoices, comboSlots, combos as combosTable } from '../models/combos.js';
 import { restaurants } from '../models/merchants.js';
 import { imageOf, type PublicUrl } from '../views/media.view.js';
 import { attachedMedia } from './media.service.js';
+import { filterCombos, filterMenu, hasMenuFilters, type MenuFilters } from './menu-filter.js';
 import { menuVersion, windowOpen } from './menu.service.js';
 
 export interface PublicMenuItem {
@@ -52,6 +60,52 @@ interface CachedItem extends PublicMenuItem {
   soldOutUntil: string | null;
 }
 
+/** F28: a combo as published, before the clock decides which parts can be had. */
+interface CachedCombo {
+  id: string;
+  categoryId: string | null;
+  nameDa: string;
+  nameEn: string | null;
+  descriptionDa: string | null;
+  descriptionEn: string | null;
+  priceOre: number;
+  /** The combo's own photo; null = the app may show its parts' photos. */
+  image: ReturnType<typeof imageOf>;
+  slots: {
+    id: string;
+    nameDa: string;
+    nameEn: string | null;
+    minSelect: number;
+    maxSelect: number;
+    allowRepeat: boolean;
+    choices: {
+      id: string;
+      itemId: string;
+      nameDa: string;
+      nameEn: string | null;
+      variant: { id: string; nameDa: string; nameEn: string | null } | null;
+      supplementOre: number;
+    }[];
+  }[];
+}
+
+/** F28: a combo on the public menu, with what follows from the parts that can be chosen now. */
+export interface PublicMenuCombo extends CachedCombo {
+  /** The price with the cheapest picks: price + the lowest supplements a slot needs. */
+  fromPriceOre: number;
+  /** Union over every part that can be chosen: the exact set depends on the choices. */
+  allergens: { code: string; level: string; nameDa: string; nameEn: string }[];
+  /** True when the allergens depend on what is chosen (a slot offers more than one part). */
+  allergensDependOnChoices: boolean;
+  /** Labels every possible part carries. */
+  dietaryFlags: string[];
+}
+
+interface CachedMenu {
+  categories: CachedCategory[];
+  combos: CachedCombo[];
+}
+
 interface CachedCategory {
   id: string;
   nameDa: string;
@@ -68,7 +122,172 @@ const hm = (t: string) => t.slice(0, 5);
  * Everything published that does not depend on the clock (F08 §3): not deleted, manually
  * available, ⚖️ allergens declared, and every required modifier group still choosable.
  */
-async function buildTree(db: Db, restaurantId: string, url: PublicUrl): Promise<CachedCategory[]> {
+async function buildTree(db: Db, restaurantId: string, url: PublicUrl): Promise<CachedMenu> {
+  const categories = await buildCategories(db, restaurantId, url);
+  const published = new Map(categories.flatMap((c) => c.items.map((i) => [i.id, i] as const)));
+  return { categories, combos: await buildCombos(db, restaurantId, published, url) };
+}
+
+/**
+ * F28: available combos whose parts are all published items. A part whose item still exists but
+ * has no allergen declaration hides the whole combo (⚖️ undeclared is never public); deleted or
+ * unavailable items, and variants that are gone, only drop that choice.
+ */
+async function buildCombos(
+  db: Db,
+  restaurantId: string,
+  published: Map<string, CachedItem>,
+  url: PublicUrl,
+): Promise<CachedCombo[]> {
+  const rows = await db
+    .select()
+    .from(combosTable)
+    .where(
+      and(
+        eq(combosTable.restaurantId, restaurantId),
+        isNull(combosTable.deletedAt),
+        eq(combosTable.isAvailable, true),
+      ),
+    )
+    .orderBy(asc(combosTable.sort), asc(combosTable.createdAt));
+  if (rows.length === 0) return [];
+  const slots = await db
+    .select()
+    .from(comboSlots)
+    .where(
+      inArray(
+        comboSlots.comboId,
+        rows.map((c) => c.id),
+      ),
+    )
+    .orderBy(asc(comboSlots.sort), asc(comboSlots.id));
+  const choices = slots.length
+    ? await db
+        .select({ choice: comboSlotChoices, item: menuItems })
+        .from(comboSlotChoices)
+        .innerJoin(menuItems, eq(menuItems.id, comboSlotChoices.itemId))
+        .where(
+          inArray(
+            comboSlotChoices.slotId,
+            slots.map((sl) => sl.id),
+          ),
+        )
+        .orderBy(asc(comboSlotChoices.sort), asc(comboSlotChoices.id))
+    : [];
+  const liveCategories = new Set(
+    (
+      await db
+        .select({ id: menuCategories.id })
+        .from(menuCategories)
+        .where(and(eq(menuCategories.restaurantId, restaurantId), isNull(menuCategories.deletedAt)))
+    ).map((c) => c.id),
+  );
+  const images = await attachedMedia(
+    db,
+    'combo',
+    rows.map((c) => c.id),
+  );
+  const out: CachedCombo[] = [];
+  for (const combo of rows) {
+    const comboSlotsList = slots.filter((sl) => sl.comboId === combo.id);
+    const all = choices.filter((c) => comboSlotsList.some((sl) => sl.id === c.choice.slotId));
+    if (all.some((c) => c.item.deletedAt === null && c.item.allergensDeclaredAt === null)) continue;
+    out.push({
+      id: combo.id,
+      categoryId:
+        combo.categoryId && liveCategories.has(combo.categoryId) ? combo.categoryId : null,
+      nameDa: combo.nameDa,
+      nameEn: combo.nameEn,
+      descriptionDa: combo.descriptionDa,
+      descriptionEn: combo.descriptionEn,
+      priceOre: combo.priceOre,
+      image: imageOf(images.get(combo.id), url),
+      slots: comboSlotsList.map((sl) => ({
+        id: sl.id,
+        nameDa: sl.nameDa,
+        nameEn: sl.nameEn,
+        minSelect: sl.minSelect,
+        maxSelect: sl.maxSelect,
+        allowRepeat: sl.allowRepeat,
+        choices: all
+          .filter((c) => c.choice.slotId === sl.id)
+          .flatMap(({ choice }) => {
+            const item = published.get(choice.itemId);
+            if (!item) return [];
+            const variant = choice.variantId
+              ? item.variants.find((v) => v.id === choice.variantId)
+              : (item.variants.find((v) => v.isDefault) ?? item.variants[0]);
+            if (choice.variantId && !variant) return [];
+            return [
+              {
+                id: choice.id,
+                itemId: item.id,
+                nameDa: item.nameDa,
+                nameEn: item.nameEn,
+                variant: variant
+                  ? { id: variant.id, nameDa: variant.nameDa, nameEn: variant.nameEn }
+                  : null,
+                supplementOre: choice.supplementOre,
+              },
+            ];
+          }),
+      })),
+    });
+  }
+  return out;
+}
+
+const LEVEL_RANK: Record<string, number> = { may_contain: 1, contains: 2 };
+
+/**
+ * F28: a cached combo for the clock: only the parts whose items are on the menu right now (not
+ * sold out, inside their category's window). A slot that cannot be filled hides the combo.
+ */
+export function comboAt(
+  combo: CachedCombo,
+  visible: Map<string, PublicMenuItem>,
+): PublicMenuCombo | null {
+  const slots = combo.slots.map((sl) => ({
+    ...sl,
+    choices: sl.choices.filter((c) => visible.has(c.itemId)),
+  }));
+  let fromPriceOre = combo.priceOre;
+  for (const sl of slots) {
+    const needed = Math.max(sl.minSelect, 1);
+    if (sl.choices.length === 0 || (!sl.allowRepeat && sl.choices.length < needed)) return null;
+    const cheapest = sl.choices.map((c) => c.supplementOre).sort((a, b) => a - b);
+    fromPriceOre += sl.allowRepeat
+      ? cheapest[0]! * needed
+      : cheapest.slice(0, needed).reduce((sum, v) => sum + v, 0);
+  }
+  const parts = slots.flatMap((sl) => sl.choices.map((c) => visible.get(c.itemId)!));
+  const allergenMap = new Map<string, PublicMenuItem['allergens'][number]>();
+  for (const item of parts) {
+    for (const a of item.allergens) {
+      const seen = allergenMap.get(a.code);
+      if (!seen || (LEVEL_RANK[a.level] ?? 0) > (LEVEL_RANK[seen.level] ?? 0)) {
+        allergenMap.set(a.code, a);
+      }
+    }
+  }
+  const dietaryFlags = parts.length
+    ? parts[0]!.dietaryFlags.filter((f) => parts.every((p) => p.dietaryFlags.includes(f)))
+    : [];
+  return {
+    ...combo,
+    slots,
+    fromPriceOre,
+    allergens: [...allergenMap.values()],
+    allergensDependOnChoices: slots.some((sl) => sl.choices.length > 1),
+    dietaryFlags,
+  };
+}
+
+async function buildCategories(
+  db: Db,
+  restaurantId: string,
+  url: PublicUrl,
+): Promise<CachedCategory[]> {
   const categories = await db
     .select()
     .from(menuCategories)
@@ -214,12 +433,44 @@ export function createPublicMenuService({
   redis: Redis;
   publicUrl: PublicUrl;
 }) {
-  async function cachedTree(restaurantId: string): Promise<CachedCategory[]> {
+  /**
+   * Item ids ordered by how many orders included them over the last POPULAR_WINDOW_DAYS (orders that
+   * went through, not rejected or cancelled). Cached for an hour; a cache failure only costs a query.
+   */
+  async function popularItemIds(restaurantId: string): Promise<string[]> {
+    const key = `menu:popular:v1:${restaurantId}`;
+    try {
+      const hit = await redis.get(key);
+      if (hit) return JSON.parse(hit) as string[];
+    } catch (err) {
+      logger.warn({ err }, 'Popular items cache unavailable; reading from the database');
+    }
+    const res = await db.execute<{ item_id: string }>(sql`
+      select oi.item_id
+        from order_items oi
+        join restaurant_orders o on o.id = oi.restaurant_order_id
+       where oi.restaurant_id = ${restaurantId}
+         and oi.item_id is not null
+         and o.created_at > now() - make_interval(days => ${POPULAR_WINDOW_DAYS})
+         and o.status in ('accepted', 'preparing', 'ready', 'picked_up', 'out_for_delivery', 'delivered', 'completed')
+       group by oi.item_id
+      having count(distinct o.id) >= ${POPULAR_MIN_ORDERS}
+       order by count(distinct o.id) desc, sum(oi.qty) desc, oi.item_id
+       limit ${POPULAR_MAX_ITEMS * 2}`);
+    const ids = res.rows.map((r) => r.item_id);
+    await redis
+      .set(key, JSON.stringify(ids), 'EX', POPULAR_CACHE_TTL_S)
+      .catch((err: unknown) => logger.warn({ err }, 'Popular items cache write failed'));
+    return ids;
+  }
+
+  async function cachedTree(restaurantId: string): Promise<CachedMenu> {
     let key: string | null;
     try {
-      key = `menu:public:${restaurantId}:${await menuVersion(redis, restaurantId)}`;
+      // v3: categories, combos (F28) and the combos' own photos.
+      key = `menu:public:v3:${restaurantId}:${await menuVersion(redis, restaurantId)}`;
       const hit = await redis.get(key);
-      if (hit) return JSON.parse(hit) as CachedCategory[];
+      if (hit) return JSON.parse(hit) as CachedMenu;
     } catch (err) {
       logger.warn({ err }, 'Public menu cache unavailable; reading from the database');
       key = null;
@@ -237,8 +488,9 @@ export function createPublicMenuService({
     /**
      * GET /restaurants/:slug/menu: live/paused restaurants only. Out-of-window categories and
      * sold-out items are filtered at request time (Europe/Copenhagen), on top of the cache.
+     * F26 filters run last, per request, so the cached menu never depends on them.
      */
-    async getBySlug(slug: string, at = new Date()) {
+    async getBySlug(slug: string, at = new Date(), filters: MenuFilters = {}) {
       const [restaurant] = await db
         .select({ id: restaurants.id, slug: restaurants.slug })
         .from(restaurants)
@@ -251,7 +503,7 @@ export function createPublicMenuService({
         .limit(1);
       if (!restaurant) return null;
       const tree = await cachedTree(restaurant.id);
-      const categories = tree
+      const categories = tree.categories
         .filter((c) =>
           windowOpen(c.availableWindow?.from ?? null, c.availableWindow?.until ?? null, at),
         )
@@ -262,7 +514,25 @@ export function createPublicMenuService({
             .map(({ soldOutUntil: _soldOut, ...item }) => item as PublicMenuItem),
         }))
         .filter((c) => c.items.length > 0);
-      return { restaurantId: restaurant.id, slug: restaurant.slug, categories };
+      const visible = new Map(categories.flatMap((c) => c.items.map((i) => [i.id, i] as const)));
+      const combos = tree.combos
+        .map((c) => comboAt(c, visible))
+        .filter((c): c is PublicMenuCombo => c !== null);
+      const filtered = hasMenuFilters(filters);
+      const shown = filtered ? filterMenu(categories, filters) : categories;
+      const shownIds = new Set(shown.flatMap((c) => c.items.map((i) => i.id)));
+      // Only items still on the (filtered) menu right now; hidden or sold-out ones drop out.
+      const popular = (await popularItemIds(restaurant.id))
+        .filter((id) => shownIds.has(id))
+        .slice(0, POPULAR_MAX_ITEMS);
+      return {
+        restaurantId: restaurant.id,
+        slug: restaurant.slug,
+        categories: shown,
+        combos: filtered ? filterCombos(combos, filters) : combos,
+        popular,
+        filtered,
+      };
     },
   };
 }

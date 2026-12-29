@@ -18,12 +18,14 @@ import { users } from './users.js';
 
 export const MERCHANT_STATUSES = ['applied', 'verified', 'rejected', 'suspended'] as const;
 export const RESTAURANT_STATUSES = ['draft', 'live', 'paused', 'suspended'] as const;
-export const MEMBERSHIP_STATUSES = ['active', 'removed'] as const;
+/** deactivated: access stopped, roles kept for a reactivation (F15). removed: roles deleted. */
+export const MEMBERSHIP_STATUSES = ['active', 'deactivated', 'removed'] as const;
 /** Restaurant-level staff roles. "Owner" is a merchant-wide flag on the membership, not a role here. */
 export const STAFF_ROLES = ['manager', 'cashier', 'kitchen', 'driver'] as const;
 
 export type MerchantStatus = (typeof MERCHANT_STATUSES)[number];
 export type RestaurantStatus = (typeof RESTAURANT_STATUSES)[number];
+export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
@@ -37,7 +39,7 @@ export const merchants = pgTable(
     legalName: text('legal_name').notNull(),
     cvr: text('cvr').notNull(),
     status: text('status', { enum: MERCHANT_STATUSES }).notNull().default('applied'),
-    /** false = the CVR register was unavailable and an admin must verify the company by hand. */
+    /** false = the applicant typed the details (own choice, or the register was down): an admin must verify them. */
     cvrVerified: boolean('cvr_verified').notNull().default(false),
     companyType: text('company_type'),
     addressStreet: text('address_street'),

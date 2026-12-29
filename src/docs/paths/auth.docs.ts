@@ -5,14 +5,16 @@ import {
   otpRequestBody,
   otpVerifyBody,
   registerBody,
+  resendVerificationBody,
   resetPasswordBody,
   tokenBody,
   totpVerifyBody,
+  verifyEmailCodeBody,
 } from '../../validators/auth.validators.js';
-import { MERCHANT_STATUSES, STAFF_ROLES } from '../../models/merchants.js';
+import { MERCHANT_STATUSES, RESTAURANT_STATUSES, STAFF_ROLES } from '../../models/merchants.js';
 import { problemResponse, registry } from '../registry.js';
 
-const SessionSchema = registry.register(
+export const SessionSchema = registry.register(
   'Session',
   z.object({
     user: z.object({
@@ -24,6 +26,7 @@ const SessionSchema = registry.register(
       firstName: z.string().nullable(),
       lastName: z.string().nullable(),
       locale: z.enum(['da', 'en']),
+      kind: z.enum(['person', 'device']).openapi({ description: 'device = kitchen screen (F15)' }),
     }),
     admin: z.object({ role: z.enum(['super', 'support', 'sales']), mfa: z.boolean() }).nullable(),
     memberships: z.array(
@@ -36,6 +39,8 @@ const SessionSchema = registry.register(
           z.object({
             id: z.uuid(),
             name: z.string(),
+            /** Lets the back office open a live restaurant first (draft ones have no orders). */
+            status: z.enum(RESTAURANT_STATUSES),
             roles: z.array(z.enum([...STAFF_ROLES, 'owner'])),
           }),
         ),
@@ -72,7 +77,9 @@ registry.registerPath({
   tags: ['Auth'],
   summary: 'Log in with email and password',
   description:
-    'Sets `rdk_access` and `rdk_refresh` cookies. Admin accounts get a TOTP challenge instead.',
+    'Sets `rdk_access` and `rdk_refresh` cookies. Admin accounts get a TOTP challenge instead. ' +
+    '`portal` names the sign-in page: `admin` accepts only admin accounts, `customer` and ' +
+    '`merchant` refuse admin accounts (`WRONG_PORTAL`, with `portal` = the page to use).',
   request: body(loginBody),
   responses: {
     200: {
@@ -85,7 +92,7 @@ registry.registerPath({
       ),
     },
     401: problemResponse('INVALID_CREDENTIALS'),
-    403: problemResponse('ACCOUNT_BLOCKED'),
+    403: problemResponse('ACCOUNT_BLOCKED or WRONG_PORTAL'),
     ...errors,
   },
 });
@@ -147,6 +154,38 @@ registry.registerPath({
 
 registry.registerPath({
   method: 'post',
+  path: '/api/v1/auth/verify-email/code',
+  tags: ['Auth'],
+  summary: 'Verify the email with the 6-digit code from the email',
+  description:
+    'The verification email carries a link (24 hours) and a 6-digit code (30 minutes). Only the newest code works; five wrong tries end it. An unknown, inactive or already verified address answers `OTP_EXPIRED`. Using the code also ends the link, and the other way round. Limits: 20 per IP and 10 per address per 15 min.',
+  request: body(verifyEmailCodeBody),
+  responses: {
+    204: { description: 'Verified' },
+    400: problemResponse('OTP_INVALID (with attemptsLeft), OTP_EXPIRED'),
+    429: problemResponse('Rate limited'),
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/verify-email/resend',
+  tags: ['Auth'],
+  summary: 'Send the verification email again (always 202)',
+  description:
+    'A new link and code; the older code stops working. The answer is the same for every address: only an active, unverified account gets an email. Limits: 10 per IP per hour, 3 per address per 15 min and 10 per day.',
+  request: body(resendVerificationBody),
+  responses: {
+    202: {
+      description: 'Accepted',
+      ...json(z.object({ status: z.literal('check_your_email') })),
+    },
+    ...errors,
+  },
+});
+
+registry.registerPath({
+  method: 'post',
   path: '/api/v1/auth/password/forgot',
   tags: ['Auth'],
   summary: 'Request a password reset email (always 202)',
@@ -172,12 +211,15 @@ registry.registerPath({
   tags: ['Auth'],
   summary: 'Send an SMS code',
   description:
-    '`verify_phone` requires a signed-in user; `guest_checkout` is public. Limits: 3 per phone per 15 min, 10 per day, 5 per IP per hour.',
+    '`verify_phone` requires a signed-in user; `guest_checkout` is public. Limits: 3 per phone per 15 min, 10 per day, 5 per IP per hour. ' +
+    '`codeRequired` is false only in local development with DEV_SKIP_PHONE_OTP=true: no SMS is sent and `/auth/otp/verify` accepts any 6 digits.',
   request: body(otpRequestBody),
   responses: {
     202: {
       description: 'Code sent',
-      ...json(z.object({ phone: z.string(), expiresInSeconds: z.number() })),
+      ...json(
+        z.object({ phone: z.string(), expiresInSeconds: z.number(), codeRequired: z.boolean() }),
+      ),
     },
     400: problemResponse('PHONE_INVALID'),
     429: problemResponse('OTP_RATE_LIMITED'),
@@ -212,4 +254,60 @@ registry.registerPath({
     200: { description: 'Session', ...json(SessionSchema) },
     401: problemResponse('UNAUTHORIZED'),
   },
+});
+
+// ---------- Sign in with Google (F02 §13) ----------
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/auth/providers',
+  tags: ['Auth'],
+  summary: 'Which outside sign-in providers are on',
+  description: 'The web app shows "Continue with Google" only when `google` is true.',
+  responses: {
+    200: { description: 'Providers', ...json(z.object({ google: z.boolean() })) },
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/auth/google/start',
+  tags: ['Auth'],
+  summary: 'Start Sign in with Google (browser navigation, 302)',
+  description:
+    'Customers only. Sets a short-lived signed `rdk_oauth` cookie (state, nonce, PKCE verifier; 10 min) and redirects to Google. Invalid optional values are ignored. When Google sign-in is off, redirects to `/login?error=google_unavailable`. Limit: 30 per IP per 15 min.',
+  request: {
+    query: z.object({
+      locale: z.enum(['da', 'en']).optional().openapi({ description: 'Default da' }),
+      next: z
+        .string()
+        .optional()
+        .openapi({ description: 'Relative path to return to, e.g. /r/demo-pizzeria' }),
+      mobileChallenge: z.string().optional().openapi({
+        description:
+          'Base64url SHA-256 of the native app verifier. Requests a single-use exchange code.',
+      }),
+      login_hint: z.string().optional().openapi({ description: "Pre-fills Google's chooser" }),
+    }),
+  },
+  responses: {
+    302: { description: "To Google's account chooser (or back to /login with an error)" },
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/auth/google/callback',
+  tags: ['Auth'],
+  summary: 'Google returns here (browser navigation, 302)',
+  description:
+    'Checks the state against the `rdk_oauth` cookie, swaps the code for an ID token and verifies it, then signs in: by the Google account; else by linking Google to the account with the same verified email (an unverified account loses its password and sessions); else creates a customer. Success sets the session cookies and redirects to `/login/google?next=…`; failures redirect to `/login?error=` google_cancelled | google_failed | google_unverified | google_business (admin, staff and device accounts) | google_mismatch | blocked | google_unavailable.',
+  request: {
+    query: z.object({
+      code: z.string().optional(),
+      state: z.string().optional(),
+      error: z.string().optional(),
+    }),
+  },
+  responses: { 302: { description: 'To the web app' } },
 });

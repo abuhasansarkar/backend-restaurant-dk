@@ -14,7 +14,10 @@ export function cardView(c: DiscoveryCard, url: PublicUrl) {
     logo: imageOf(c.logo, url),
     cover: imageOf(c.cover, url),
     cuisines: c.cuisines,
+    rating: c.rating ?? null,
     distanceM: c.distanceM,
+    /** The pickup point (a public business address) for the map view. */
+    location: r.location ? { lat: r.location.lat, lng: r.location.lng } : null,
     status: {
       /** Taking orders now for the requested mode. */
       open: c.service?.acceptingOrders === true,
@@ -37,6 +40,7 @@ export const discoveryListView = (
     total: number;
     nextOffset: number | null;
     suggestPickup: boolean;
+    serviceArea: ServiceAreaStatus | null;
   },
   url: PublicUrl,
 ) => ({
@@ -44,7 +48,18 @@ export const discoveryListView = (
   total: r.total,
   nextCursor: r.nextOffset === null ? null : encodeCursor(r.nextOffset),
   suggestPickup: r.suggestPickup,
+  serviceArea: serviceAreaView(r.serviceArea),
 });
+
+interface ServiceAreaStatus {
+  available: boolean;
+  area: string | null;
+  configured: boolean;
+}
+
+/** With `postcode`: is the marketplace open there ("Not available in your area yet", F21)? */
+const serviceAreaView = (s: ServiceAreaStatus | null) =>
+  s ? { available: s.available, area: s.area } : null;
 
 export const searchView = (r: SearchResult, url: PublicUrl) => ({
   items: r.items.map((i) => ({
@@ -55,9 +70,12 @@ export const searchView = (r: SearchResult, url: PublicUrl) => ({
       nameDa: d.nameDa,
       nameEn: d.nameEn,
       basePriceOre: d.basePriceOre,
+      /** F26: lowest variant price, or the base price (no modifiers). */
+      fromPriceOre: d.fromPriceOre,
     })),
   })),
   total: r.total,
+  serviceArea: serviceAreaView(r.serviceArea),
 });
 
 export const eligibilityView = (e: Eligibility) => ({

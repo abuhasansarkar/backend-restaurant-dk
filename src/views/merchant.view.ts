@@ -29,7 +29,12 @@ export function membershipSummary(access: MerchantAccess | null) {
       merchantName: access.merchantName,
       merchantStatus: access.merchantStatus,
       isOwner: access.isOwner,
-      restaurants: access.restaurants.map((r) => ({ id: r.id, name: r.name, roles: r.roles })),
+      restaurants: access.restaurants.map((r) => ({
+        id: r.id,
+        name: r.name,
+        status: r.status,
+        roles: r.roles,
+      })),
     },
   ];
 }

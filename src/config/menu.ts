@@ -54,5 +54,12 @@ export const SOLD_OUT_RESET_HOUR = 4;
 /** Public menu: Redis cache TTL and HTTP max-age (sold-out changes show within this). */
 export const PUBLIC_MENU_CACHE_TTL_S = 300;
 export const PUBLIC_MENU_MAX_AGE_S = 15;
+
+/** "Populære retter": items ordered most often over the last window, from real orders. */
+export const POPULAR_WINDOW_DAYS = 30;
+/** An item needs at least this many orders to count as popular (keeps one-off orders out). */
+export const POPULAR_MIN_ORDERS = 3;
+export const POPULAR_MAX_ITEMS = 6;
+export const POPULAR_CACHE_TTL_S = 3600;
 /** Next.js revalidation for menu changes is debounced (F08 §7). */
 export const MENU_REVALIDATE_DEBOUNCE_MS = 5_000;

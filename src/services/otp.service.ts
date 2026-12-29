@@ -5,7 +5,7 @@ import type { AuthConfig } from '../config/app-config.js';
 import type { Db } from '../config/db.js';
 import { logger } from '../config/logger.js';
 import type { SmsProvider } from '../integrations/sms/sms-provider.js';
-import { otpCodes, type OtpPurpose } from '../models/auth.js';
+import { otpCodes, type PhoneOtpPurpose } from '../models/auth.js';
 import type { Locale } from '../models/users.js';
 import { hmacSha256, numericCode, safeEqual } from '../utils/crypto.js';
 import { AppError } from '../utils/errors.js';
@@ -35,23 +35,33 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
       keyPrefix: 'rl:otp:phone15m',
       points: 3,
       duration: 15 * 60,
+      rejectIfRedisNotReady: true,
     }),
     phoneDay: new RateLimiterRedis({
       storeClient: redis,
       keyPrefix: 'rl:otp:phone1d',
       points: 10,
       duration: 24 * 3600,
+      rejectIfRedisNotReady: true,
     }),
     ip: new RateLimiterRedis({
       storeClient: redis,
       keyPrefix: 'rl:otp:ip1h',
       points: 5,
       duration: 3600,
+      rejectIfRedisNotReady: true,
     }),
   };
 
-  const hashCode = (phone: string, purpose: OtpPurpose, code: string) =>
+  const hashCode = (phone: string, purpose: PhoneOtpPurpose, code: string) =>
     hmacSha256(config.encryptionKey, `${purpose}:${phone}:${code}`);
+
+  /**
+   * DEV_SKIP_PHONE_OTP (local development only): checkout and profile numbers need no code.
+   * Confirming an account deletion or export (`reauth`) always does.
+   */
+  const codeSkipped = (purpose: PhoneOtpPurpose) =>
+    config.skipPhoneOtp === true && purpose !== 'reauth';
 
   function parsePhone(input: string): string {
     const phone = normalizePhone(input);
@@ -82,12 +92,15 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
   return {
     async request(input: {
       phone: string;
-      purpose: OtpPurpose;
+      purpose: PhoneOtpPurpose;
       userId?: string;
       locale: Locale;
       ip?: string;
-    }): Promise<{ phone: string; expiresInSeconds: number }> {
+    }): Promise<{ phone: string; expiresInSeconds: number; codeRequired: boolean }> {
       const phone = parsePhone(input.phone);
+      if (codeSkipped(input.purpose)) {
+        return { phone, expiresInSeconds: OTP_TTL_MS / 1000, codeRequired: false };
+      }
       await consumeLimits(phone, input.ip);
 
       const code = numericCode(6);
@@ -125,17 +138,18 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
         throw new AppError('SMS_UNAVAILABLE', 503, 'We could not send the SMS, please try again');
       }
 
-      return { phone, expiresInSeconds: OTP_TTL_MS / 1000 };
+      return { phone, expiresInSeconds: OTP_TTL_MS / 1000, codeRequired: true };
     },
 
     /** Returns the verified E.164 phone number. */
     async verify(input: {
       phone: string;
-      purpose: OtpPurpose;
+      purpose: PhoneOtpPurpose;
       code: string;
       userId?: string;
     }): Promise<string> {
       const phone = parsePhone(input.phone);
+      if (codeSkipped(input.purpose)) return phone;
 
       const outcome = await db.transaction(async (tx) => {
         const [row] = await tx
@@ -154,7 +168,8 @@ export function createOtpService({ db, redis, sms, config }: OtpServiceDeps) {
           .for('update');
 
         const boundToOtherUser =
-          input.purpose === 'verify_phone' && (!row?.userId || row.userId !== input.userId);
+          (input.purpose === 'verify_phone' || input.purpose === 'reauth') &&
+          (!row?.userId || row.userId !== input.userId);
         if (!row || row.attempts >= OTP_MAX_ATTEMPTS || boundToOtherUser) {
           return { ok: false as const, error: 'expired' as const };
         }

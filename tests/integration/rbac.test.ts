@@ -283,7 +283,7 @@ describe('cross-tenant matrix (every merchant route)', () => {
         merchantName: 'Alpha ApS',
         merchantStatus: 'applied',
         isOwner: false,
-        restaurants: [{ id: a.r1.id, name: 'Alpha One', roles: ['cashier'] }],
+        restaurants: [{ id: a.r1.id, name: 'Alpha One', status: a.r1.status, roles: ['cashier'] }],
       },
     ]);
     const asCustomer = await request(app)

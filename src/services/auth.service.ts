@@ -1,10 +1,13 @@
+import { nativeDevices } from '../models/mobile.js';
 import { hash, verify } from '@node-rs/argon2';
 import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { AuthConfig } from '../config/app-config.js';
+import { DEVICE_SESSION_TTL_MS } from '../config/staff.js';
 import type { Db } from '../config/db.js';
+import type { GoogleIdentity } from '../integrations/oauth/google-provider.js';
 import type { PasswordBreachChecker } from '../integrations/passwords/breach-checker.js';
-import { emailTokens, refreshTokens } from '../models/auth.js';
+import { emailTokens, refreshTokens, userIdentities } from '../models/auth.js';
 import { merchantMemberships } from '../models/merchants.js';
 import { adminUsers, type AdminRole, type Locale, type User } from '../models/users.js';
 import { usersRepository, type DbOrTx } from '../repositories/users.repository.js';
@@ -14,6 +17,7 @@ import { AppError, getPgErrorCode } from '../utils/errors.js';
 import { checkPasswordPolicy } from '../utils/password-policy.js';
 import { verifyTotp } from '../utils/totp.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
+import { closeEmailCodes, consumeEmailCode, emailCodeError } from './email-code.service.js';
 import { enqueueEvent } from './outbox.service.js';
 import type { TokenService } from './token.service.js';
 
@@ -26,9 +30,12 @@ export const AUTH_EVENTS = {
   emailVerificationRequested: 'auth.email_verification_requested',
   passwordResetRequested: 'auth.password_reset_requested',
   registerExistingAttempt: 'auth.register_existing_attempt',
+  /** Google was linked to an existing account: a notice to its email (F02 §13). */
+  googleLinked: 'auth.google_linked',
 } as const;
 
 export interface RequestMeta {
+  native?: boolean;
   ip?: string;
   userAgent?: string;
   requestId?: string;
@@ -40,6 +47,7 @@ export const AUTH_AUDIT = {
   loginFailed: 'auth.login_failed',
   logoutAll: 'auth.logout_all',
   passwordReset: 'auth.password_reset',
+  identityLinked: 'auth.identity_linked',
 } as const;
 
 const auditCtx = (meta: RequestMeta, userId: string, actorRole: string): AuditContext => ({
@@ -62,12 +70,50 @@ export type LoginResult =
 const Err = {
   invalidCredentials: () => new AppError('INVALID_CREDENTIALS', 401, 'Wrong email or password'),
   blocked: () => new AppError('ACCOUNT_BLOCKED', 403, 'This account is blocked'),
+  /** The account exists and the password is right, but it signs in on another page. */
+  wrongPortal: (portal: 'admin' | 'customer') =>
+    new AppError(
+      'WRONG_PORTAL',
+      403,
+      portal === 'admin'
+        ? 'Admin accounts sign in on the admin login page'
+        : 'This is not an admin account; use the customer or business login',
+      { portal },
+    ),
   sessionInvalid: () => new AppError('SESSION_INVALID', 401, 'Session expired, please log in'),
   tokenReused: () =>
     new AppError('TOKEN_REUSED', 401, 'Session was used elsewhere; all devices were logged out'),
   tokenInvalid: () => new AppError('TOKEN_INVALID', 400, 'The link is invalid or has expired'),
   totpInvalid: () => new AppError('TOTP_INVALID', 401, 'Invalid authentication code'),
+  googleEmailUnverified: () =>
+    new AppError('GOOGLE_EMAIL_UNVERIFIED', 403, 'Google has not verified this email address'),
+  googleBusinessAccount: () =>
+    new AppError(
+      'GOOGLE_BUSINESS_ACCOUNT',
+      403,
+      'Business and admin accounts sign in with email and password',
+    ),
+  googleAccountMismatch: () =>
+    new AppError(
+      'GOOGLE_ACCOUNT_MISMATCH',
+      409,
+      'This account is already linked to another Google account',
+    ),
+  accountClosed: () => new AppError('ACCOUNT_CLOSED', 403, 'This account has been closed'),
 };
+
+/** First and last name from Google's claims (given/family, else the display name split). */
+function namesFrom(identity: GoogleIdentity): {
+  firstName: string | null;
+  lastName: string | null;
+} {
+  const clip = (v: string | undefined) => (v?.trim() ? v.trim().slice(0, 80) : null);
+  if (identity.givenName || identity.familyName) {
+    return { firstName: clip(identity.givenName), lastName: clip(identity.familyName) };
+  }
+  const [first, ...rest] = (identity.name ?? '').trim().split(/\s+/);
+  return { firstName: clip(first), lastName: clip(rest.join(' ')) };
+}
 
 export interface AuthServiceDeps {
   db: Db;
@@ -106,9 +152,12 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
     const adminRole = await usersRepository.findAdminRole(tx, user.id);
     const familyId = opts.familyId ?? uuidv7();
     const refreshToken = randomToken();
-    const refreshExpiresAt =
-      opts.expiresAt ??
-      new Date(Date.now() + (adminRole ? ADMIN_SESSION_TTL_MS : CUSTOMER_SESSION_TTL_MS));
+    const ttl = adminRole
+      ? ADMIN_SESSION_TTL_MS
+      : user.kind === 'device'
+        ? DEVICE_SESSION_TTL_MS
+        : CUSTOMER_SESSION_TTL_MS;
+    const refreshExpiresAt = opts.expiresAt ?? new Date(Date.now() + ttl);
 
     await tx.insert(refreshTokens).values({
       userId: user.id,
@@ -123,6 +172,8 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
     const accessToken = await tokens.signAccess({
       userId: user.id,
       sessionId: familyId,
+      managed: true,
+      ...(opts.meta.native ? { native: true } : {}),
       mfa: opts.mfa,
       ...(adminRole ? { adminRole } : {}),
     });
@@ -142,6 +193,7 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
       .update(refreshTokens)
       .set({ revokedAt: new Date() })
       .where(and(eq(refreshTokens.familyId, familyId), isNull(refreshTokens.revokedAt)));
+    await tx.delete(nativeDevices).where(eq(nativeDevices.familyId, familyId));
   }
 
   async function revokeAllForUser(tx: DbOrTx, userId: string) {
@@ -149,9 +201,27 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
       .update(refreshTokens)
       .set({ revokedAt: new Date() })
       .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+    await tx.delete(nativeDevices).where(eq(nativeDevices.userId, userId));
   }
 
   return {
+    /** Policy + breach check, then the hash (F15: accounts created from a staff invite). */
+    async preparePassword(password: string, email?: string | null): Promise<string> {
+      await assertAcceptablePassword(password, email);
+      return hash(password);
+    },
+
+    /**
+     * A new session for a user another flow has already authenticated (accepted staff invite,
+     * paired kitchen device). Never for admins: they must pass TOTP.
+     */
+    async startSession(user: User, meta: RequestMeta): Promise<SessionResult> {
+      return db.transaction(async (tx) => {
+        await usersRepository.update(tx, user.id, { lastLoginAt: new Date() });
+        return issueSession(tx, user, { mfa: false, meta });
+      });
+    },
+
     /**
      * Always resolves the same way whether or not the email exists (no account enumeration).
      * An existing account owner gets an email telling them someone tried to register.
@@ -200,7 +270,7 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
     },
 
     async login(
-      input: { email: string; password: string },
+      input: { email: string; password: string; portal?: 'customer' | 'merchant' | 'admin' },
       meta: RequestMeta,
     ): Promise<LoginResult> {
       const user = await usersRepository.findByEmail(db, normalizeEmail(input.email));
@@ -223,7 +293,26 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
         throw Err.invalidCredentials();
       }
       if (user.status === 'blocked') throw Err.blocked();
+      // Separate sign-in pages: admins only on the admin page, everyone else only elsewhere.
+      if (input.portal === 'admin' && !adminRole) throw Err.wrongPortal('customer');
+      if (input.portal && input.portal !== 'admin' && adminRole) throw Err.wrongPortal('admin');
 
+      if (adminRole && config.skipAdminTotp) {
+        // DEV_SKIP_ADMIN_TOTP (local development only): a full admin session without the code.
+        return db.transaction(async (tx) => {
+          await usersRepository.update(tx, user.id, { lastLoginAt: new Date() });
+          await recordAudit(tx, auditCtx(meta, user.id, `admin:${adminRole}`), {
+            action: AUTH_AUDIT.login,
+            entity: 'user',
+            entityId: user.id,
+            reason: 'dev_skip_totp',
+          });
+          return {
+            kind: 'session' as const,
+            ...(await issueSession(tx, user, { mfa: true, meta })),
+          };
+        });
+      }
       if (adminRole) {
         return { kind: 'mfa_challenge', challengeToken: await tokens.signMfaChallenge(user.id) };
       }
@@ -254,6 +343,132 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
           ...(await issueSession(tx, user, { mfa: false, meta })),
         };
       });
+    },
+
+    /**
+     * Sign in with Google (F02 §13), for customers only. The account is found by the Google
+     * subject; else Google is linked to the account with the same (Google-verified) email; else a
+     * customer account is created, its email already verified.
+     *
+     * Linking to an account whose email was never verified clears its password and ends its
+     * sessions: whoever registered that address without owning it loses access (pre-hijacking).
+     */
+    async signInWithGoogle(
+      identity: GoogleIdentity,
+      opts: { locale: Locale },
+      meta: RequestMeta,
+    ): Promise<SessionResult> {
+      if (!identity.emailVerified) throw Err.googleEmailUnverified();
+      const email = normalizeEmail(identity.email);
+
+      const attempt = () =>
+        db.transaction(async (tx) => {
+          const now = new Date();
+          const [linked] = await tx
+            .select()
+            .from(userIdentities)
+            .where(
+              and(
+                eq(userIdentities.provider, 'google'),
+                eq(userIdentities.subject, identity.subject),
+              ),
+            )
+            .limit(1);
+          let user = linked
+            ? await usersRepository.findById(tx, linked.userId)
+            : await usersRepository.findByEmail(tx, email);
+
+          if (!user) {
+            user = await usersRepository.createCustomer(tx, {
+              email,
+              passwordHash: null,
+              ...namesFrom(identity),
+              locale: opts.locale,
+              emailVerifiedAt: now,
+              lastLoginAt: now,
+            });
+            await tx.insert(userIdentities).values({
+              userId: user.id,
+              provider: 'google',
+              subject: identity.subject,
+              email,
+              lastUsedAt: now,
+            });
+            return issueSession(tx, user, { mfa: false, meta });
+          }
+
+          if (user.status === 'blocked') throw Err.blocked();
+          if (user.status !== 'active') throw Err.accountClosed();
+          const adminRole = await usersRepository.findAdminRole(tx, user.id);
+          const [membership] = await tx
+            .select({ id: merchantMemberships.id })
+            .from(merchantMemberships)
+            .where(
+              and(
+                eq(merchantMemberships.userId, user.id),
+                eq(merchantMemberships.status, 'active'),
+              ),
+            )
+            .limit(1);
+          if (adminRole || membership || user.kind !== 'person') throw Err.googleBusinessAccount();
+
+          if (linked) {
+            await tx
+              .update(userIdentities)
+              .set({ lastUsedAt: now, email })
+              .where(eq(userIdentities.id, linked.id));
+            await usersRepository.update(tx, user.id, { lastLoginAt: now });
+            return issueSession(tx, user, { mfa: false, meta });
+          }
+
+          // First Google sign-in for an existing account with this email: link it.
+          const [other] = await tx
+            .select({ id: userIdentities.id })
+            .from(userIdentities)
+            .where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, 'google')))
+            .limit(1);
+          if (other) throw Err.googleAccountMismatch();
+
+          const unverified = !user.emailVerifiedAt;
+          await tx.insert(userIdentities).values({
+            userId: user.id,
+            provider: 'google',
+            subject: identity.subject,
+            email,
+            lastUsedAt: now,
+          });
+          const changes = {
+            emailVerifiedAt: user.emailVerifiedAt ?? now,
+            lastLoginAt: now,
+            ...(unverified ? { passwordHash: null } : {}),
+          };
+          await usersRepository.update(tx, user.id, changes);
+          if (unverified) {
+            await revokeAllForUser(tx, user.id);
+            await closeEmailCodes(tx, user.id, now);
+          }
+          await recordAudit(tx, auditCtx(meta, user.id, 'user'), {
+            action: AUTH_AUDIT.identityLinked,
+            entity: 'user',
+            entityId: user.id,
+            metadata: { provider: 'google', passwordCleared: unverified },
+          });
+          await enqueueEvent(tx, {
+            aggregate: 'user',
+            aggregateId: user.id,
+            eventType: AUTH_EVENTS.googleLinked,
+            payload: { userId: user.id },
+          });
+          return issueSession(tx, { ...user, ...changes }, { mfa: false, meta });
+        });
+
+      try {
+        return await attempt();
+      } catch (err) {
+        // A concurrent first sign-in created the account or the link: the second try finds it.
+        if (getPgErrorCode(err) !== '23505') throw err;
+        return attempt();
+      }
     },
 
     async verifyAdminTotp(
@@ -392,6 +607,54 @@ export function createAuthService({ db, config, tokens, breachChecker }: AuthSer
           .returning({ userId: emailTokens.userId });
         if (!token) throw Err.tokenInvalid();
         await usersRepository.update(tx, token.userId, { emailVerifiedAt: new Date() });
+        await closeEmailCodes(tx, token.userId);
+      });
+    },
+
+    /**
+     * The 6-digit code from the verification email. An unknown, inactive or already verified
+     * address answers like an expired code (no enumeration).
+     */
+    async verifyEmailCode(input: { email: string; code: string }): Promise<void> {
+      const user = await usersRepository.findByEmail(db, normalizeEmail(input.email));
+      if (!user || user.status !== 'active' || user.emailVerifiedAt) {
+        throw emailCodeError({ ok: false, error: 'expired' });
+      }
+      const outcome = await db.transaction(async (tx) => {
+        const result = await consumeEmailCode(tx, config.encryptionKey, user.id, input.code);
+        if (!result.ok) return result;
+        await usersRepository.update(tx, user.id, { emailVerifiedAt: new Date() });
+        // The link of the same email stops working too.
+        await tx
+          .update(emailTokens)
+          .set({ usedAt: new Date() })
+          .where(
+            and(
+              eq(emailTokens.userId, user.id),
+              eq(emailTokens.purpose, 'verify_email'),
+              isNull(emailTokens.usedAt),
+            ),
+          );
+        return result;
+      });
+      // Thrown after the commit, so a wrong try is counted.
+      if (!outcome.ok) throw emailCodeError(outcome);
+    },
+
+    /**
+     * Sends a fresh verification email (new link and code). Always succeeds outwardly: an unknown,
+     * inactive or already verified address gets nothing (no enumeration).
+     */
+    async resendVerification(email: string): Promise<void> {
+      const user = await usersRepository.findByEmail(db, normalizeEmail(email));
+      if (!user || user.status !== 'active' || user.emailVerifiedAt) return;
+      await db.transaction(async (tx) => {
+        await enqueueEvent(tx, {
+          aggregate: 'user',
+          aggregateId: user.id,
+          eventType: AUTH_EVENTS.emailVerificationRequested,
+          payload: { userId: user.id, resend: true },
+        });
       });
     },
 

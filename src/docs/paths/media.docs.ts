@@ -6,7 +6,7 @@ import { problemResponse, registry } from '../registry.js';
 import { json, restaurantParams, route, tenantErrors } from './merchant.docs.js';
 import { ImageSchema } from './restaurant.docs.js';
 
-const MediaSchema = registry.register(
+export const MediaSchema = registry.register(
   'Media',
   z.object({
     id: z.uuid(),
@@ -24,6 +24,18 @@ const MediaSchema = registry.register(
   }),
 );
 
+export const UploadSlotSchema = registry.register(
+  'UploadSlot',
+  z.object({
+    media: MediaSchema,
+    upload: z.object({
+      url: z.string(),
+      fields: z.record(z.string(), z.string()),
+      expiresAt: z.string(),
+    }),
+  }),
+);
+
 const mediaParams = restaurantParams.extend({ mediaId: z.uuid() });
 const notFound = { 404: problemResponse('NOT_FOUND') };
 
@@ -33,21 +45,12 @@ registry.registerPath({
   description:
     'POST multipart/form-data to `upload.url` with every field of `upload.fields` first and the file last (field name `file`). ' +
     'The policy enforces the content type and at most 10 MB; it expires after 10 minutes. ' +
-    'Logo/cover need restaurant.write, menu images menu.write. Then call …/complete.',
+    'Logo/cover need restaurant.write, menu and combo images menu.write. Then call …/complete.',
   request: { params: restaurantParams, body: json(presignBody) },
   responses: {
     201: {
       description: 'Upload slot',
-      ...json(
-        z.object({
-          media: MediaSchema,
-          upload: z.object({
-            url: z.string(),
-            fields: z.record(z.string(), z.string()),
-            expiresAt: z.string(),
-          }),
-        }),
-      ),
+      ...json(UploadSlotSchema),
     },
     400: problemResponse('VALIDATION_FAILED, FILE_TOO_LARGE'),
     429: problemResponse('RATE_LIMITED'),

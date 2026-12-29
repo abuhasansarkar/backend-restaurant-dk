@@ -1,6 +1,7 @@
 import { and, desc, eq, ne } from 'drizzle-orm';
 import type { AuthConfig } from '../config/app-config.js';
 import type { Db } from '../config/db.js';
+import { logger } from '../config/logger.js';
 import { MERCHANT_TERMS_VERSION, POS_PROVIDERS, type PosProvider } from '../config/onboarding.js';
 import {
   CvrUnavailableError,
@@ -52,7 +53,7 @@ export const Err = {
     new AppError(
       'CVR_DETAILS_REQUIRED',
       400,
-      'The CVR register is unavailable: legal name and address are required',
+      'Legal name and address are required when the CVR register is not used or unavailable',
     ),
   termsNotAccepted: () =>
     new AppError('TERMS_NOT_ACCEPTED', 400, 'Accept the current merchant terms to continue', {
@@ -81,6 +82,8 @@ export interface PosClaimInput {
 
 export interface ApplyInput {
   cvr: string;
+  /** The applicant typed the details instead of using the register. */
+  manual?: boolean;
   legalName?: string;
   address?: { street: string; postcode: string; city: string };
   companyPhone: string;
@@ -142,16 +145,19 @@ export interface OnboardingDeps {
 export function createOnboardingService({ db, cvr, access, memberships, config }: OnboardingDeps) {
   async function lookupCompany(
     rawCvr: string,
-  ): Promise<{ cvr: string; company: CvrCompany | 'unavailable' }> {
+  ): Promise<{ cvr: string; company: CvrCompany | 'unavailable' | null }> {
     const normalized = normalizeCvr(rawCvr);
     if (!normalized) throw Err.cvrInvalid();
     try {
       const company = await cvr.lookup(normalized);
-      if (!company) throw Err.cvrNotFound();
       return { cvr: normalized, company };
     } catch (err) {
-      if (err instanceof CvrUnavailableError) return { cvr: normalized, company: 'unavailable' };
-      throw err;
+      if (!(err instanceof CvrUnavailableError)) throw err;
+      // Applicants carry on by hand, so without this line wrong credentials would go unnoticed.
+      if (cvr.name !== 'manual') {
+        logger.warn({ provider: cvr.name, reason: err.message }, 'CVR register unavailable');
+      }
+      return { cvr: normalized, company: 'unavailable' };
     }
   }
 
@@ -176,6 +182,7 @@ export function createOnboardingService({ db, cvr, access, memberships, config }
     /** For the application form: prefill company name and address. */
     async lookupCvr(rawCvr: string): Promise<CvrCompany> {
       const { company } = await lookupCompany(rawCvr);
+      if (!company) throw Err.cvrNotFound();
       if (company === 'unavailable') throw Err.cvrUnavailable();
       return company;
     },
@@ -215,18 +222,21 @@ export function createOnboardingService({ db, cvr, access, memberships, config }
       if (!phone) throw Err.phoneInvalid();
 
       const { cvr: cvrNo, company } = await lookupCompany(input.cvr);
-      if (company !== 'unavailable' && company.status !== 'active') throw Err.cvrNotActive();
-      if (company === 'unavailable' && (!input.legalName || !input.address)) {
-        throw Err.cvrDetailsRequired();
-      }
+      const registered = company === 'unavailable' ? null : company;
+      // A ceased company cannot apply, also not with typed details (F05 §3).
+      if (registered && registered.status !== 'active') throw Err.cvrNotActive();
+      // With typed details an unknown CVR is allowed (e.g. a brand-new company): an admin checks it.
+      if (company === null && !input.manual) throw Err.cvrNotFound();
+      const source = input.manual ? null : registered;
+      if (!source && (!input.legalName || !input.address)) throw Err.cvrDetailsRequired();
+      const address = source?.address ?? input.address!;
       const details = {
-        legalName: company === 'unavailable' ? input.legalName! : company.name,
-        cvrVerified: company !== 'unavailable',
-        companyType: company === 'unavailable' ? null : (company.companyType ?? null),
-        addressStreet: company === 'unavailable' ? input.address!.street : company.address.street,
-        addressPostcode:
-          company === 'unavailable' ? input.address!.postcode : company.address.postcode,
-        addressCity: company === 'unavailable' ? input.address!.city : company.address.city,
+        legalName: source?.name ?? input.legalName!,
+        cvrVerified: source !== null,
+        companyType: registered?.companyType ?? null,
+        addressStreet: address.street,
+        addressPostcode: address.postcode,
+        addressCity: address.city,
         companyPhone: phone,
         contactEmail: input.contactEmail ?? user.email,
         bankAccountEnc: input.bankAccount
@@ -295,8 +305,13 @@ export function createOnboardingService({ db, cvr, access, memberships, config }
 
           const checklist: ApplicationChecklist = {
             cvrVerified: details.cvrVerified,
-            cvrActive: company === 'unavailable' ? null : true,
+            cvrActive: registered ? true : null,
             companyName: details.legalName,
+            enteredManually: !details.cvrVerified,
+            register: {
+              result: registered ? 'found' : company === null ? 'not_found' : 'unavailable',
+              name: registered?.name ?? null,
+            },
             posMatches: [{ posDeviceId: device!.id, serialNo: claim.serialNo, matchResult }],
           };
           const [application] = await tx
@@ -319,6 +334,7 @@ export function createOnboardingService({ db, cvr, access, memberships, config }
             metadata: {
               applicationId: application!.id,
               cvrVerified: details.cvrVerified,
+              enteredManually: !details.cvrVerified,
               termsVersion: input.termsVersion,
               posMatch: matchResult,
             },

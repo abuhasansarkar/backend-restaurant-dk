@@ -11,7 +11,9 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { ComboChoicePick } from '../config/combos.js';
 import { customerAddresses } from './addresses.js';
+import { combos } from './combos.js';
 import { createdAt, geographyPoint, idColumn, updatedAt } from './columns.js';
 import { menuItems } from './menu.js';
 import { restaurants } from './merchants.js';
@@ -64,7 +66,7 @@ export const carts = pgTable(
 );
 
 /**
- * A line: item + variant + options + note. `config_hash` identifies the configuration, so adding
+ * A line: item + variant + options + note, or a combo with its picked parts (F28). `config_hash` identifies the configuration, so adding
  * the same one again raises the quantity. `price_seen_ore` is the unit price the customer last
  * saw (informational PRICE_CHANGED notice), never the price charged.
  */
@@ -78,9 +80,11 @@ export const cartItems = pgTable(
     restaurantId: uuid('restaurant_id')
       .notNull()
       .references(() => restaurants.id, { onDelete: 'cascade' }),
-    itemId: uuid('item_id')
-      .notNull()
-      .references(() => menuItems.id, { onDelete: 'cascade' }),
+    /** An item line; null for a combo line (F28). */
+    itemId: uuid('item_id').references(() => menuItems.id, { onDelete: 'cascade' }),
+    /** F28: a combo line, with the parts picked per slot. */
+    comboId: uuid('combo_id').references(() => combos.id, { onDelete: 'cascade' }),
+    comboChoices: jsonb('combo_choices').$type<ComboChoicePick[]>(),
     /** No FK: variants can be deleted; the line is then flagged ITEM_UNAVAILABLE. */
     variantId: uuid('variant_id'),
     optionIds: uuid('option_ids')
@@ -98,6 +102,10 @@ export const cartItems = pgTable(
     uniqueIndex('cart_items_config_uq').on(t.cartId, t.restaurantId, t.configHash),
     index('cart_items_cart_idx').on(t.cartId),
     check('cart_items_qty', sql`${t.qty} between 1 and 99`),
+    check(
+      'cart_items_kind',
+      sql`(${t.itemId} is null) <> (${t.comboId} is null) and (${t.comboId} is null) = (${t.comboChoices} is null)`,
+    ),
     check('cart_items_note', sql`${t.note} is null or char_length(${t.note}) <= 200`),
   ],
 );

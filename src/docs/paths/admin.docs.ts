@@ -103,7 +103,7 @@ admin('get', '/merchant-applications/{id}', 'admin.merchant.review', {
 admin('post', '/merchant-applications/{id}/approve', 'admin.merchant.review', {
   summary: 'Approve: merchant verified, pending terminals verified (except rejectPosDeviceIds)',
   description:
-    'A note is required when a terminal does not match our sales records. If the CVR register was unavailable at application time, cvrVerifiedManually must be true.',
+    'A note is required when a terminal does not match our sales records. If the company details were typed by the applicant (checklist.cvrVerified = false), cvrVerifiedManually must be true.',
   request: { ...idParam, body: adminJson(approveBody) },
   responses: {
     200: { description: 'Approved', ...adminJson(AdminApplication) },

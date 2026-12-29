@@ -5,7 +5,8 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { GeoPoint } from '../../src/models/columns.js';
 import { openingHours, restaurantCuisines, specialHours } from '../../src/models/hours.js';
-import { menuCategories, menuItems } from '../../src/models/menu.js';
+import { itemVariants, menuCategories, menuItems } from '../../src/models/menu.js';
+import { restaurantRatingStats } from '../../src/models/reviews.js';
 import { merchants, restaurants } from '../../src/models/merchants.js';
 import { deliveryZones } from '../../src/models/zones.js';
 import { SYSTEM_ACTOR } from '../../src/services/audit.service.js';
@@ -416,6 +417,151 @@ describe('discovery · search', () => {
     ]);
     expect(names(await list(spot, { q: 'hemmelig' }))).toEqual([]);
     expect(names(await list(spot, { q: 'udeklareret' }))).toEqual([]);
+  });
+});
+
+describe('discovery · F26 price and rating', () => {
+  /** Adds an orderable dish with a base price and optional variant prices. */
+  async function dish(
+    restaurantId: string,
+    nameDa: string,
+    basePriceOre: number,
+    variants: number[] = [],
+  ) {
+    const [category] = await infra.deps.db
+      .select()
+      .from(menuCategories)
+      .where(eq(menuCategories.restaurantId, restaurantId));
+    const [item] = await infra.deps.db
+      .insert(menuItems)
+      .values({
+        restaurantId,
+        categoryId: category!.id,
+        nameDa,
+        basePriceOre,
+        allergensDeclaredAt: new Date(),
+      })
+      .returning();
+    if (variants.length) {
+      await infra.deps.db.insert(itemVariants).values(
+        variants.map((priceOre, i) => ({
+          restaurantId,
+          itemId: item!.id,
+          nameDa: `Str ${i}`,
+          priceOre,
+          isDefault: i === 0,
+        })),
+      );
+    }
+  }
+  type Hit = { restaurant: Card; dishes: { nameDa: string; fromPriceOre: number }[] };
+  const search = (p: GeoPoint, query: Record<string, string>) =>
+    request(app)
+      .get('/api/v1/search')
+      .query({ lat: p.lat, lng: p.lng, ...query });
+  const hits = (res: request.Response) =>
+    (res.body.items as Hit[]).map((h) => [h.restaurant.name, h.dishes.map((d) => d.fromPriceOre)]);
+
+  it('search: price range on the from-price (cheapest variant), price sorts, ties', async () => {
+    const spot = nextSpot();
+    const alfa = await restaurant('Alfa', spot, { dishes: [] });
+    const beta = await restaurant('Beta', spot, { dishes: [] });
+    const gamma = await restaurant('Gamma', spot, { dishes: [] });
+    const name = await restaurant('Pizza Hytten', spot, { dishes: [] }); // matches by name only
+    await dish(alfa.id, 'Pizza Margherita', 7900);
+    await dish(alfa.id, 'Pizza Bianca', 12000);
+    // Base 150 kr., but from 60 kr. (variants); modifiers are not involved.
+    await dish(beta.id, 'Pizza Familie', 15000, [16000, 6000]);
+    await dish(gamma.id, 'Pizza Diavola', 9500);
+    void name;
+
+    const relevance = await search(spot, { q: 'pizza' });
+    expect(relevance.status).toBe(200);
+    expect(relevance.body.items[0].restaurant.name).toBe('Pizza Hytten');
+    const beta0 = (relevance.body.items as Hit[]).find((h) => h.restaurant.name === 'Beta')!;
+    expect(beta0.dishes[0]).toMatchObject({ basePriceOre: 15000, fromPriceOre: 6000 });
+
+    expect(hits(await search(spot, { q: 'pizza', sort: 'price_asc' }))).toEqual([
+      ['Beta', [6000]],
+      ['Alfa', [7900, 12000]],
+      ['Gamma', [9500]],
+      ['Pizza Hytten', []],
+    ]);
+    expect(hits(await search(spot, { q: 'pizza', sort: 'price_desc' }))).toEqual([
+      ['Alfa', [12000, 7900]],
+      ['Gamma', [9500]],
+      ['Beta', [6000]],
+      ['Pizza Hytten', []],
+    ]);
+    // A range: only restaurants with a matching dish in it (the name match alone is not enough).
+    expect(
+      hits(await search(spot, { q: 'pizza', minPriceOre: '7000', maxPriceOre: '10000' })),
+    ).toEqual([
+      ['Alfa', [7900]],
+      ['Gamma', [9500]],
+    ]);
+    expect(hits(await search(spot, { q: 'pizza', maxPriceOre: '6000' }))).toEqual([
+      ['Beta', [6000]],
+    ]);
+    expect((await search(spot, { q: 'pizza', minPriceOre: '2', maxPriceOre: '1' })).status).toBe(
+      400,
+    );
+
+    // Same price: relevance, then name, then id.
+    const delta = await restaurant('Delta', spot, { dishes: [] });
+    await dish(delta.id, 'Pizza Diavola', 9500);
+    const asc = hits(await search(spot, { q: 'pizza diavola', sort: 'price_asc' }));
+    expect(asc.slice(0, 2)).toEqual([
+      ['Delta', [9500]],
+      ['Gamma', [9500]],
+    ]);
+  });
+
+  it('list: minRating keeps shown ratings only; sort=rating with ties; open first', async () => {
+    const spot = nextSpot();
+    const rated = async (
+      label: string,
+      stats: { reviewCount: number; ratingSum: number } | null,
+      opts: Parameters<typeof restaurant>[2] = {},
+    ) => {
+      const r = await restaurant(label, spot, opts);
+      if (stats)
+        await infra.deps.db.insert(restaurantRatingStats).values({ restaurantId: r.id, ...stats });
+      return r;
+    };
+    await rated('Fire-seks', { reviewCount: 5, ratingSum: 23 }); // 4.6 from 5
+    await rated('Fire-fem', { reviewCount: 10, ratingSum: 45 }); // 4.5 from 10
+    await rated('Skjult', { reviewCount: 4, ratingSum: 20 }); // 5.0 but only 4 reviews: hidden
+    await rated('Fire', { reviewCount: 6, ratingSum: 24 }); // 4.0
+    await rated('Tre', { reviewCount: 8, ratingSum: 24 }); // 3.0
+    await rated('Ingen', null);
+    await rated('Fire-seks mange', { reviewCount: 9, ratingSum: 41 }); // 4.6 from 9
+    await rated('Lukket fem', { reviewCount: 20, ratingSum: 100 }, { hours: 'closed-today' });
+
+    const byRating = await list(spot, { sort: 'rating' });
+    expect(byRating.status).toBe(200);
+    expect(names(byRating)).toEqual([
+      'Fire-seks mange',
+      'Fire-seks',
+      'Fire-fem',
+      'Fire',
+      'Tre',
+      // no shown rating: by ETA, distance, then name
+      'Ingen',
+      'Skjult',
+      'Lukket fem', // closed restaurants always after open ones
+    ]);
+    const atLeast4 = await list(spot, { minRating: 4 });
+    expect(names(atLeast4).sort()).toEqual(
+      ['Fire', 'Fire-fem', 'Fire-seks', 'Fire-seks mange', 'Lukket fem'].sort(),
+    );
+    expect(
+      (atLeast4.body.items as { rating: { average: number } }[]).every(
+        (c) => c.rating.average >= 4,
+      ),
+    ).toBe(true);
+    expect(names(await list(spot, { minRating: 5 }))).toEqual(['Lukket fem']);
+    expect((await list(spot, { minRating: 0 })).status).toBe(400);
   });
 });
 

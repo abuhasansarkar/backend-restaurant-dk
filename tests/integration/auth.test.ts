@@ -1,16 +1,25 @@
-import { eq, isNull } from 'drizzle-orm';
+import { vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { nativeTickets } from '../../src/models/mobile.js';
+import { nativeTargets, sendNative, checkReceipts } from '../../src/services/native.service.js';
+import { desc, eq, isNull } from 'drizzle-orm';
 import type { Express } from 'express';
 import request, { type Response } from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { hash } from '@node-rs/argon2';
 import { handleAuthEmailEvent } from '../../src/jobs/handlers/auth-emails.handler.js';
 import { MemoryMailer } from '../../src/integrations/email/mailer.js';
-import { refreshTokens } from '../../src/models/auth.js';
+import { otpCodes, refreshTokens } from '../../src/models/auth.js';
 import { outbox } from '../../src/models/platform.js';
 import { adminUsers, users } from '../../src/models/users.js';
 import { encrypt, sha256 } from '../../src/utils/crypto.js';
 import { generateTotpSecret, timeStep, totpCode } from '../../src/utils/totp.js';
-import { startTestInfra, TEST_ENCRYPTION_KEY, type TestInfra } from '../helpers/test-app.js';
+import {
+  startTestInfra,
+  TEST_ENCRYPTION_KEY,
+  testConfig,
+  type TestInfra,
+} from '../helpers/test-app.js';
 
 let infra: TestInfra;
 let app: Express;
@@ -86,11 +95,16 @@ async function deliverEmails() {
         payload: row.payload as Record<string, unknown>,
         occurredAt: row.createdAt.toISOString(),
       },
-      { db: infra.deps.db, mailer, appPublicUrl: 'http://localhost:3000' },
+      {
+        db: infra.deps.db,
+        mailer,
+        appPublicUrl: 'http://localhost:3000',
+        encryptionKey: TEST_ENCRYPTION_KEY,
+      },
     );
     await infra.deps.db
       .update(outbox)
-      .set({ publishedAt: new Date() })
+      .set({ status: 'published', publishedAt: new Date() }) // as the relay marks it (F30)
       .where(eq(outbox.id, row.id));
   }
 }
@@ -101,6 +115,16 @@ function tokenFromLastEmail(to: string) {
   if (!match?.[1]) throw new Error(`no token email for ${to}`);
   return decodeURIComponent(match[1]);
 }
+
+function codeFromLastEmail(to: string) {
+  const email = [...mailer.sent].reverse().find((m) => m.to === to);
+  const match = email?.text.match(/^(\d{6})$/m);
+  if (!match?.[1]) throw new Error(`no code email for ${to}`);
+  return match[1];
+}
+
+/** A wrong code that is never the real one. */
+const otherCode = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, '0');
 
 let counter = 0;
 const uniqueEmail = () => `user${Date.now()}${counter++}@example.dk`;
@@ -184,6 +208,166 @@ describe('registration and email verification', () => {
     });
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ code: 'WEAK_PASSWORD', reason: 'TOO_COMMON' });
+  });
+});
+
+describe('email verification by code, and resending the email', () => {
+  async function registered(locale: 'da' | 'en' = 'da') {
+    const email = uniqueEmail();
+    const client = new Client(app);
+    const res = await client.post('/api/v1/auth/register', {
+      email,
+      password: PASSWORD,
+      firstName: 'Bo',
+      lastName: 'Holm',
+      locale,
+    });
+    expect(res.status).toBe(202);
+    await deliverEmails();
+    return { email, client };
+  }
+
+  it('the email carries a link and a 6-digit code; the code verifies once and closes the link', async () => {
+    const { email, client } = await registered('en');
+    const sent = mailer.sent.find((m) => m.to === email)!;
+    const code = codeFromLastEmail(email);
+    expect(sent.subject).toBe(`${code} is your Restaurant DK code`);
+    expect(sent.text).toContain('it works for 30 minutes');
+    const [row] = await infra.deps.db
+      .select()
+      .from(otpCodes)
+      .where(eq(otpCodes.purpose, 'verify_email'))
+      .orderBy(desc(otpCodes.createdAt))
+      .limit(1);
+    expect(row).toMatchObject({ phoneE164: null });
+    // Stored as a hash (a random hash may well contain the six digits, so no `not.toContain`).
+    expect(row!.codeHash).toMatch(/^[0-9a-f]{64}$/);
+
+    // Address is case-insensitive, like sign-in.
+    const ok = await client.post('/api/v1/auth/verify-email/code', {
+      email: email.toUpperCase(),
+      code,
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(204);
+    const again = await client.post('/api/v1/auth/verify-email/code', { email, code });
+    expect(again.body.code).toBe('OTP_EXPIRED');
+    const link = await client.post('/api/v1/auth/verify-email', {
+      token: tokenFromLastEmail(email),
+    });
+    expect(link.body.code).toBe('TOKEN_INVALID');
+    const login = await client.post('/api/v1/auth/login', { email, password: PASSWORD });
+    expect(login.body.user.emailVerified).toBe(true);
+  });
+
+  it('wrong codes count down and end the code; unknown addresses look like an expired code', async () => {
+    const { email, client } = await registered();
+    const code = codeFromLastEmail(email);
+    for (let left = 4; left >= 1; left--) {
+      const res = await client.post('/api/v1/auth/verify-email/code', {
+        email,
+        code: otherCode(code),
+      });
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ code: 'OTP_INVALID', attemptsLeft: left });
+    }
+    const fifth = await client.post('/api/v1/auth/verify-email/code', {
+      email,
+      code: otherCode(code),
+    });
+    expect(fifth.body.code).toBe('OTP_EXPIRED');
+    // The right code no longer helps.
+    expect((await client.post('/api/v1/auth/verify-email/code', { email, code })).body.code).toBe(
+      'OTP_EXPIRED',
+    );
+    expect(
+      (
+        await client.post('/api/v1/auth/verify-email/code', {
+          email: uniqueEmail(),
+          code: '123456',
+        })
+      ).body.code,
+    ).toBe('OTP_EXPIRED');
+    expect(
+      (await client.post('/api/v1/auth/verify-email/code', { email, code: '12345' })).status,
+    ).toBe(400);
+  });
+
+  it('resend: same answer for every address, a new code replaces the old one', async () => {
+    const { email, client } = await registered();
+    const verified = await registerVerified();
+    const first = codeFromLastEmail(email);
+    mailer.sent.length = 0;
+
+    for (const address of [email, verified, uniqueEmail()]) {
+      const res = await new Client(app).post('/api/v1/auth/verify-email/resend', {
+        email: address,
+      });
+      expect(res.status).toBe(202);
+      expect(res.body).toEqual({ status: 'check_your_email' });
+    }
+    await deliverEmails();
+    // Only the unverified account gets an email.
+    expect(mailer.sent.map((m) => m.to)).toEqual([email]);
+    const second = codeFromLastEmail(email);
+
+    if (second !== first) {
+      const old = await client.post('/api/v1/auth/verify-email/code', { email, code: first });
+      expect(old.body.code).toBe('OTP_INVALID');
+    }
+    expect(
+      (await client.post('/api/v1/auth/verify-email/code', { email, code: second })).status,
+    ).toBe(204);
+  });
+
+  it('verifying by link closes the open code', async () => {
+    const { email, client } = await registered();
+    const code = codeFromLastEmail(email);
+    expect(
+      (
+        await client.post('/api/v1/auth/verify-email', {
+          token: tokenFromLastEmail(email),
+        })
+      ).status,
+    ).toBe(204);
+    expect((await client.post('/api/v1/auth/verify-email/code', { email, code })).body.code).toBe(
+      'OTP_EXPIRED',
+    );
+    const [row] = await infra.deps.db
+      .select()
+      .from(otpCodes)
+      .where(eq(otpCodes.purpose, 'verify_email'))
+      .orderBy(desc(otpCodes.createdAt))
+      .limit(1);
+    expect(row!.consumedAt).toBeNull();
+    expect(row!.expiresAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('resend is limited to 3 per address per 15 minutes', async () => {
+    const { email } = await registered();
+    for (let i = 0; i < 3; i++) {
+      expect(
+        (await new Client(app).post('/api/v1/auth/verify-email/resend', { email })).status,
+      ).toBe(202);
+    }
+    const limited = await new Client(app).post('/api/v1/auth/verify-email/resend', { email });
+    expect(limited.status).toBe(429);
+    // Another address is not affected.
+    expect(
+      (
+        await new Client(app).post('/api/v1/auth/verify-email/resend', {
+          email: uniqueEmail(),
+        })
+      ).status,
+    ).toBe(202);
+  });
+
+  it('a phone code request cannot use the email purpose', async () => {
+    const res = await new Client(app).post('/api/v1/auth/otp/request', {
+      phone: '+4520123456',
+      purpose: 'verify_email',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_FAILED');
   });
 });
 
@@ -389,7 +573,11 @@ describe('SMS codes', () => {
       purpose: 'verify_phone',
     });
     expect(req.status).toBe(202);
-    expect(req.body).toEqual({ phone: '+4520123401', expiresInSeconds: 300 });
+    expect(req.body).toEqual({
+      phone: '+4520123401',
+      expiresInSeconds: 300,
+      codeRequired: true,
+    });
     expect(infra.deps.sms.sent.at(-1)!.text).toContain('Din kode');
 
     const res = await client.post('/api/v1/auth/otp/verify', {
@@ -427,6 +615,31 @@ describe('SMS codes', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ guest: { phone: '+4520123403' } });
     expect(guest.cookies.get('rdk_guest')).toBeTruthy();
+  });
+
+  it('DEV_SKIP_PHONE_OTP accepts numbers without a code (local development only)', async () => {
+    const base = testConfig();
+    const devApp = infra.makeApp({ auth: { ...base.auth, skipPhoneOtp: true } });
+    const guest = new Client(devApp);
+    const body = { phone: '20123499', purpose: 'guest_checkout' } as const;
+    const sentBefore = infra.deps.sms.sent.length;
+    const asked = await guest.post('/api/v1/auth/otp/request', body);
+    expect(asked.status).toBe(202);
+    expect(asked.body).toMatchObject({ phone: '+4520123499', codeRequired: false });
+    expect(infra.deps.sms.sent.length).toBe(sentBefore);
+    const done = await guest.post('/api/v1/auth/otp/verify', { ...body, code: '000000' });
+    expect(done.body).toEqual({ guest: { phone: '+4520123499' } });
+    expect(guest.cookies.get('rdk_guest')).toBeTruthy();
+    // A number still has to be a real one.
+    const wrong = await guest.post('/api/v1/auth/otp/request', { ...body, phone: '123' });
+    expect(wrong.status).toBe(400);
+
+    // The normal app refuses the same made-up code.
+    const refused = await new Client(app).post('/api/v1/auth/otp/verify', {
+      ...body,
+      code: '000000',
+    });
+    expect(refused.body.code).toBe('OTP_EXPIRED');
   });
 
   it('counts wrong attempts and expires the code after 5', async () => {
@@ -534,6 +747,101 @@ describe('admin login with TOTP', () => {
     expect(replay.body.code).toBe('TOTP_INVALID');
   });
 
+  it('ends a challenge after five tries, whatever the IP address', async () => {
+    await infra.deps.redis.flushall();
+    const { email, secret } = await createAdmin();
+    const proxied = infra.makeApp({ trustProxy: 1 });
+    const login = await new Client(proxied).post('/api/v1/auth/login', {
+      email,
+      password: PASSWORD,
+    });
+    const [header, payload, signature] = String(login.body.challengeToken).split('.');
+    const attempt = (code: string, n: number, token = login.body.challengeToken as string) =>
+      request(proxied)
+        .post('/api/v1/auth/admin/totp/verify')
+        .set('X-Forwarded-For', `198.51.100.${n}`)
+        .send({ challengeToken: token, code });
+    for (let n = 1; n <= 5; n++) {
+      expect((await attempt(totpCode(secret, timeStep() - 5), n)).status).toBe(401);
+    }
+    const right = totpCode(secret, timeStep());
+    expect((await attempt(right, 6)).status).toBe(429);
+    // A differently written signature is still the same challenge.
+    expect((await attempt(right, 7, `${header}.${payload}.${signature}=`)).status).toBe(429);
+  });
+
+  it('refuses the access token of an ended admin session at once', async () => {
+    await infra.deps.redis.flushall();
+    const { email, secret } = await createAdmin();
+    const client = new Client(app);
+    const login = await client.post('/api/v1/auth/login', { email, password: PASSWORD });
+    await client.post('/api/v1/auth/admin/totp/verify', {
+      challengeToken: login.body.challengeToken,
+      code: totpCode(secret, timeStep()),
+    });
+    const access = `rdk_access=${client.cookies.get('rdk_access')}`;
+    const metrics = () => request(app).get('/api/v1/admin/metrics/live').set('Cookie', access);
+    expect((await metrics()).status).toBe(200);
+    expect((await client.post('/api/v1/auth/logout-all', {})).status).toBeLessThan(300);
+    expect((await metrics()).status).toBe(401);
+    // Public pages keep working with the old cookie.
+    const status = await request(app).get('/api/v1/status').set('Cookie', access);
+    expect(status.status).toBe(200);
+  });
+
+  it('DEV_SKIP_ADMIN_TOTP signs admins in without the code (local development only)', async () => {
+    const { email } = await createAdmin();
+    const base = testConfig();
+    const devApp = infra.makeApp({ auth: { ...base.auth, skipAdminTotp: true } });
+    const client = new Client(devApp);
+    const login = await client.post('/api/v1/auth/login', { email, password: PASSWORD });
+    expect(login.status).toBe(200);
+    expect(login.body.challenge).toBeUndefined();
+    expect(login.body.admin).toEqual({ role: 'super', mfa: true });
+    expect(client.cookies.has('rdk_access')).toBe(true);
+    // The admin API accepts the session.
+    const stats = await client.get('/api/v1/admin/metrics/live');
+    expect(stats.status).toBe(200);
+  });
+
+  it('keeps admins and everyone else on their own sign-in page (portal)', async () => {
+    const { email } = await createAdmin();
+    for (const portal of ['customer', 'merchant']) {
+      const res = await new Client(app).post('/api/v1/auth/login', {
+        email,
+        password: PASSWORD,
+        portal,
+      });
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ code: 'WRONG_PORTAL', portal: 'admin' });
+    }
+    const admin = await new Client(app).post('/api/v1/auth/login', {
+      email,
+      password: PASSWORD,
+      portal: 'admin',
+    });
+    expect(admin.body.challenge).toBe('totp');
+
+    const customer = { email: await registerVerified(), password: PASSWORD };
+    const onAdmin = new Client(app);
+    const refused = await onAdmin.post('/api/v1/auth/login', { ...customer, portal: 'admin' });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ code: 'WRONG_PORTAL', portal: 'customer' });
+    expect(onAdmin.cookies.has('rdk_access')).toBe(false);
+    // The same person account works on the customer and the business page.
+    for (const portal of ['customer', 'merchant']) {
+      const ok = await new Client(app).post('/api/v1/auth/login', { ...customer, portal });
+      expect(ok.status).toBe(200);
+    }
+    // A wrong password is still just wrong credentials.
+    const wrong = await new Client(app).post('/api/v1/auth/login', {
+      email,
+      password: 'not-the-password-123',
+      portal: 'customer',
+    });
+    expect(wrong.body.code).toBe('INVALID_CREDENTIALS');
+  });
+
   it('rejects a forged or expired challenge token', async () => {
     const res = await new Client(app).post('/api/v1/auth/admin/totp/verify', {
       challengeToken: 'not-a-real-challenge-token',
@@ -542,4 +850,74 @@ describe('admin login with TOTP', () => {
     expect(res.status).toBe(401);
     expect(res.body.code).toBe('CHALLENGE_EXPIRED');
   });
+});
+
+it('rotates native credentials and revokes only the signed-out phone, including push', async () => {
+  const email = await registerVerified();
+  const native = (path: string) =>
+    request(app)
+      .post('/api/v1/mobile/auth/' + path)
+      .set('X-RDK-Client', 'native');
+  const login = () => native('login').send({ email, password: PASSWORD }).expect(200);
+  const first = await login(),
+    second = await login();
+  expect(first.body.accessToken).toBeTruthy();
+  expect(String(first.headers['set-cookie'])).not.toContain('rdk_refresh');
+  const res = await native('refresh').send({ refreshToken: first.body.refreshToken }).expect(200);
+  expect(res.body.refreshToken).not.toBe(first.body.refreshToken);
+  const bearer = 'Bearer ' + res.body.accessToken;
+  await request(app)
+    .put('/api/v1/me/native-device')
+    .set('Authorization', bearer)
+    .send({ token: 'ExpoPushToken[test_native]', locale: 'da' })
+    .expect(204);
+  const db = infra.deps.db;
+  const uid = String(first.body.user.id);
+  const id = randomUUID();
+  const remote = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ data: { status: 'ok', id: 'mock-ticket' } }))
+    .mockResolvedValueOnce(
+      Response.json({
+        data: { 'mock-ticket': { status: 'error', details: { error: 'DeviceNotRegistered' } } },
+      }),
+    );
+  try {
+    vi.stubEnv('EXPO_PUSH_ENABLED', 'false');
+    try {
+      expect(await sendNative(db, uid, id)).toBe(0);
+      expect(remote).not.toHaveBeenCalled();
+      await request(app)
+        .put('/api/v1/me/native-device')
+        .set('Authorization', bearer)
+        .send({ token: 'ExpoPushToken[disabled]', locale: 'da' })
+        .expect(404);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await sendNative(db, uid, id)).toBe(1);
+    expect(await sendNative(db, uid, id)).toBe(1);
+    expect(remote).toHaveBeenCalledTimes(1);
+    await db
+      .update(nativeTickets)
+      .set({ createdAt: new Date(Date.now() - 1000000) })
+      .where(eq(nativeTickets.notificationId, id));
+    await checkReceipts(db);
+    expect(await nativeTargets(db, uid)).toHaveLength(0);
+  } finally {
+    remote.mockRestore();
+  }
+  await request(app)
+    .put('/api/v1/me/native-device')
+    .set('Authorization', bearer)
+    .send({ token: 'ExpoPushToken[other]', locale: 'en' })
+    .expect(204);
+  await native('logout').send({ refreshToken: res.body.refreshToken }).expect(204);
+  expect(await nativeTargets(db, uid)).toHaveLength(0);
+  await request(app).get('/api/v1/me/session').set('Authorization', bearer).expect(401);
+  await request(app)
+    .get('/api/v1/me/session')
+    .set('Authorization', 'Bearer ' + second.body.accessToken)
+    .expect(200);
+  await native('refresh').send({ refreshToken: res.body.refreshToken }).expect(401);
 });

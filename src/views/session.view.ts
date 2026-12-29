@@ -16,6 +16,8 @@ export function sessionView(
       firstName: user.firstName,
       lastName: user.lastName,
       locale: user.locale,
+      /** device = a shared kitchen screen login (F15). */
+      kind: user.kind,
     },
     admin: opts.adminRole ? { role: opts.adminRole, mfa: opts.mfa } : null,
     memberships: opts.memberships ?? [],

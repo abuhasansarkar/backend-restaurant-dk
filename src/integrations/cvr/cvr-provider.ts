@@ -18,8 +18,8 @@ export class CvrUnavailableError extends Error {
 }
 
 /**
- * Adapter interface. The production data source (official Virk distribution or a commercial API)
- * is still to be chosen (F05 production checklist); until then use `manual`.
+ * Adapter interface. Production uses `virk` (the official register); `cvrapi` is a commercial
+ * alternative and `manual` runs without a data source. Applicants can always type their details.
  */
 export interface CvrProvider {
   readonly name: string;

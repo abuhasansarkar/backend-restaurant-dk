@@ -22,6 +22,7 @@ import { appSettings } from '../../src/models/platform.js';
 import { customers, users } from '../../src/models/users.js';
 import { SYSTEM_ACTOR } from '../../src/services/audit.service.js';
 import { cleanupExpiredCarts } from '../../src/services/cart.service.js';
+import { clearSettingsCache } from '../../src/services/settings.service.js';
 import { createTokenService } from '../../src/services/token.service.js';
 import { createZoneService } from '../../src/services/zone.service.js';
 import { toCopenhagenParts } from '../../src/utils/time.js';
@@ -376,6 +377,8 @@ describe('cart · lines and pricing', () => {
       .insert(appSettings)
       .values({ key: 'checkout.max_restaurants', value: 2 })
       .onConflictDoUpdate({ target: appSettings.key, set: { value: 2 } });
+
+    clearSettingsCache();
     try {
       const h = client();
       await h.call('post', '/cart/items', { itemId: shops[0]!.cola.id });
@@ -386,6 +389,7 @@ describe('cart · lines and pricing', () => {
       await infra.deps.db
         .delete(appSettings)
         .where(eq(appSettings.key, 'checkout.max_restaurants'));
+      clearSettingsCache();
     }
 
     const q = client();
@@ -646,12 +650,13 @@ describe('cart · owners', () => {
     ];
     const c = await customer('merger');
     await c.call('post', '/cart/items', { itemId: r2.cola.id });
-    await c.call('post', '/cart/items', { itemId: r3.cola.id });
     await c.call('post', '/cart/items', pizzaBody(r1)); // also in the guest cart below
 
     const g = client();
     await g.call('post', '/cart/items', pizzaBody(r1, { qty: 2 }));
     await g.call('post', '/cart/items', { itemId: r1.cola.id });
+    await g.call('post', '/cart/items', { itemId: r3.cola.id });
+    await g.call('put', `/cart/restaurants/${r3.id}/prefs`, { fulfilment: 'pickup' });
     await g.call('post', '/cart/items', { itemId: r4.cola.id }); // a 4th restaurant
     await g.call('put', `/cart/restaurants/${r1.id}/prefs`, { fulfilment: 'pickup' });
     await g.call('put', '/cart/address', { providerId: HOME.id });
@@ -664,12 +669,13 @@ describe('cart · owners', () => {
     const res = await signedIn.call('post', '/cart/merge');
     expect(res.status).toBe(200);
     expect(res.body.merge).toEqual({
-      moved: 2,
+      moved: 3,
       skipped: [{ itemId: r4.cola.id, qty: 1, code: 'CART_RESTAURANT_LIMIT' }],
     });
     const g1 = groupOf(res.body, r1);
     expect(g1.lines.map((l) => l.qty).sort()).toEqual([1, 3]); // pizza 1 + 2, cola 1
     expect(g1.fulfilment).toBe('delivery'); // the customer's own choice for r1 stays
+    expect(groupOf(res.body, r3).fulfilment).toBe('pickup'); // guest started this group
     expect(res.body.groups).toHaveLength(3);
     expect(res.body.address).toMatchObject({ street: 'Vestergade' }); // taken from the guest cart
     expect(signedIn.jar.has('rdk_cart')).toBe(false);
@@ -702,4 +708,27 @@ describe('cart · owners', () => {
     const res = await g.call('post', '/cart/items', { itemId: s.cola.id });
     expect(groupOf(res.body, s).lines[0]!.qty).toBe(1);
   });
+});
+
+it('retains a native guest cart by header without issuing a browser cart cookie', async () => {
+  const s = await shop('Native');
+  const r = await request(app)
+    .post('/api/v1/cart/items')
+    .set('X-RDK-Client', 'native')
+    .send(pizzaBody(s))
+    .expect(201);
+  const token = r.headers['x-cart-token']!;
+  expect(token).toBeTruthy();
+  expect(String(r.headers['set-cookie'])).not.toContain('rdk_cart');
+  const restored = await request(app)
+    .get('/api/v1/cart')
+    .set('X-RDK-Client', 'native')
+    .set('X-Cart-Token', token)
+    .expect(200);
+  expect(groupOf(restored.body, s).lines).toHaveLength(1);
+  await request(app)
+    .get('/api/v1/cart')
+    .set('Cookie', 'rdk_cart=' + token)
+    .set('X-RDK-Client', 'native')
+    .expect(403);
 });

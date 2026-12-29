@@ -168,6 +168,21 @@ describe('DawaCompatibleProvider (contract)', () => {
     await expect(slow.resolve(ID)).rejects.toBeInstanceOf(AddressProviderUnavailableError);
   });
 
+  it('a reverse position outside the service bounds (400) is "no address"; elsewhere 400 is an outage', async () => {
+    const outOfBounds = () => respond(400, { type: 'QueryParameterFormatError' });
+    const { provider } = dawa(outOfBounds);
+    expect(await provider.reverse({ lat: 10, lng: -30 })).toBeNull();
+    await expect(provider.resolve(ID)).rejects.toBeInstanceOf(AddressProviderUnavailableError);
+    // Wrong key and rate limits name the cause in the error (it is logged).
+    await expect(dawa(() => respond(401)).provider.resolve(ID)).rejects.toThrow(
+      'HTTP 401 (check ADDRESS_API_KEY)',
+    );
+    const limited = dawa(
+      () => new Response('{}', { status: 429, headers: { 'retry-after': '2' } }),
+    ).provider;
+    await expect(limited.resolve(ID)).rejects.toThrow('rate limited, retry after 2 s');
+  });
+
   it('sends the API key', async () => {
     const bearer = dawa(() => respond(200, MINI), { apiKey: 'k1' });
     await bearer.provider.resolve(ID);

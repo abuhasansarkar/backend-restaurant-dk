@@ -14,6 +14,8 @@ export interface AuditContext {
   ip?: string | null;
   userAgent?: string | null;
   requestId?: string | null;
+  /** The admin's support session (F21): added to every entry's metadata. */
+  supportSessionId?: string | null;
 }
 
 export interface AuditEntry {
@@ -82,7 +84,13 @@ export async function recordAudit(tx: DbOrTx, ctx: AuditContext, entry: AuditEnt
     before: changes.before,
     after: changes.after,
     reason: entry.reason ?? null,
-    metadata: entry.metadata ? (redact(entry.metadata) as Record<string, unknown>) : null,
+    metadata:
+      entry.metadata || ctx.supportSessionId
+        ? (redact({
+            ...entry.metadata,
+            ...(ctx.supportSessionId ? { supportSessionId: ctx.supportSessionId } : {}),
+          }) as Record<string, unknown>)
+        : null,
     ip: ctx.ip ?? null,
     userAgent: ctx.userAgent?.slice(0, 300) ?? null,
     requestId: ctx.requestId ?? null,
@@ -110,6 +118,7 @@ export function auditContextFromRequest(req: Request): AuditContext {
     ip: req.ip ?? null,
     userAgent: req.get('user-agent') ?? null,
     requestId: req.requestId,
+    ...(req.tenant?.supportSessionId ? { supportSessionId: req.tenant.supportSessionId } : {}),
   };
 }
 
@@ -122,6 +131,8 @@ export interface AuditQuery {
   entityId?: string;
   action?: string;
   actorUserId?: string;
+  /** Merchant views: an actor filter never matches platform staff (their ids stay hidden). */
+  staffActorsOnly?: boolean;
   merchantId?: string;
   restaurantId?: string;
   cursor?: { createdAt: Date; id: string };
@@ -140,6 +151,7 @@ export async function queryAuditLogs(db: Db, q: AuditQuery) {
   if (q.entityId) conditions.push(eq(auditLogs.entityId, q.entityId));
   if (q.action) conditions.push(eq(auditLogs.action, q.action));
   if (q.actorUserId) conditions.push(eq(auditLogs.actorUserId, q.actorUserId));
+  if (q.staffActorsOnly) conditions.push(sql`${auditLogs.actorRole} not like 'admin:%'`);
   if (q.merchantId) conditions.push(eq(auditLogs.merchantId, q.merchantId));
   if (q.restaurantId) conditions.push(eq(auditLogs.restaurantId, q.restaurantId));
   if (q.cursor) {
@@ -172,11 +184,38 @@ export async function queryAuditLogs(db: Db, q: AuditQuery) {
   };
 }
 
-/** Partition maintenance and retention (run by the worker). */
-export async function maintainAuditPartitions(db: Db, monthsAhead: number, retention: string) {
+export interface AuditMaintenanceResult {
+  /** Monthly partitions dropped by retention. */
+  dropped: number;
+  /** Rows moved out of the default partition into monthly ones (F30 C). */
+  moved: number;
+  /** Rows in the default partition that were past retention (removed with it). */
+  expired: number;
+  /** Rows still in the default partition afterwards: should always be 0 (alert otherwise). */
+  remaining: number;
+}
+
+/**
+ * Partition maintenance and retention (run by the worker): upcoming monthly partitions, rows that
+ * landed in the default partition moved to their months (F30 C), then expired months dropped.
+ */
+export async function maintainAuditPartitions(
+  db: Db,
+  monthsAhead: number,
+  retention: string,
+): Promise<AuditMaintenanceResult> {
   await db.execute(sql`select audit_logs_ensure_partitions(${monthsAhead})`);
+  const rehomed = await db.execute<{ moved: number; expired: number; remaining: number }>(
+    sql`select * from audit_logs_rehome_default(${retention}::interval)`,
+  );
   const result = await db.execute<{ dropped: number }>(
     sql`select audit_logs_drop_expired(${retention}::interval) as dropped`,
   );
-  return Number(result.rows[0]?.dropped ?? 0);
+  const r = rehomed.rows[0];
+  return {
+    dropped: Number(result.rows[0]?.dropped ?? 0),
+    moved: Number(r?.moved ?? 0),
+    expired: Number(r?.expired ?? 0),
+    remaining: Number(r?.remaining ?? 0),
+  };
 }

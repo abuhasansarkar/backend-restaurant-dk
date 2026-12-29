@@ -142,7 +142,8 @@ export function createAdminMerchantsService({
         const toReject = pending.filter((d) => rejectIds.has(d.id));
         if (toVerify.length === 0) throw Err.noPosDevice();
 
-        const matches = await Promise.all(toVerify.map((d) => matchTerminal(tx, d, merchant.cvr)));
+        const matches: Awaited<ReturnType<typeof matchTerminal>>[] = [];
+        for (const d of toVerify) matches.push(await matchTerminal(tx, d, merchant.cvr));
         if (matches.some((m) => m !== 'match') && !input.note?.trim()) throw Err.noteRequired();
 
         const now = new Date();

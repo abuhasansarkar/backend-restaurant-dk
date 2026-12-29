@@ -13,7 +13,8 @@ const base = {
   limit: z.coerce.number().int().min(1).max(200).default(50),
 };
 
-export const merchantActivityQuery = z.object(base);
+/** M19: `actor` = a staff member's user id (platform staff can never be filtered for). */
+export const merchantActivityQuery = z.object({ ...base, actor: z.uuid().optional() });
 
 export const adminAuditQuery = z.object({
   ...base,

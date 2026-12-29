@@ -12,6 +12,8 @@ import {
   type StaffRole,
 } from '../models/merchants.js';
 import { users } from '../models/users.js';
+import { supportSessions } from '../models/admin.js';
+import { AppError, Errors } from '../utils/errors.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 
 /** A role in one restaurant. `owner` is implied for every restaurant of the owner's merchant. */
@@ -33,6 +35,8 @@ export interface MerchantAccess {
   merchantName: string;
   merchantStatus: MerchantStatus;
   isOwner: boolean;
+  /** A kitchen screen login (F15): limited to the kitchen display routes (F19). */
+  isDevice: boolean;
   restaurants: RestaurantAccess[];
 }
 
@@ -40,7 +44,8 @@ export const ACCESS_CACHE_TTL_SECONDS = 60;
 const VERSION_TTL_SECONDS = 24 * 3600;
 
 const versionKey = (userId: string) => `access:ver:${userId}`;
-const cacheKey = (userId: string, version: string) => `access:${version}:${userId}`;
+/** `v2`: entries carry `isDevice` (F19); older cached shapes are never read. */
+const cacheKey = (userId: string, version: string) => `access:v2:${version}:${userId}`;
 
 /** Reads a user's merchant access from the database (the source of truth). */
 export async function loadMerchantAccess(
@@ -54,6 +59,7 @@ export async function loadMerchantAccess(
       merchantName: merchants.legalName,
       merchantStatus: merchants.status,
       isOwner: merchantMemberships.isOwner,
+      kind: users.kind,
     })
     .from(merchantMemberships)
     .innerJoin(merchants, eq(merchants.id, merchantMemberships.merchantId))
@@ -106,9 +112,11 @@ export async function loadMerchantAccess(
         .orderBy(asc(restaurants.name))
     : [];
 
+  const { kind, ...rest } = membership;
   return {
     userId,
-    ...membership,
+    ...rest,
+    isDevice: kind === 'device',
     restaurants: rows.map((r) => {
       const roles = rolesByRestaurant.get(r.id) ?? [];
       return { ...r, roles: membership.isOwner ? ['owner' as const, ...roles] : roles };
@@ -177,7 +185,57 @@ export function createAccessService({ db, redis }: { db: Db; redis: Redis }) {
     await invalidateUsers(members.map((m) => m.userId));
   }
 
-  return { get, invalidateUsers, invalidateMerchant };
+  /**
+   * A support session as merchant access to one restaurant (F21 §3). Another admin's session, or
+   * one for another restaurant, is "not found"; an ended or expired one is 403.
+   */
+  async function supportAccess(
+    adminUserId: string,
+    sessionId: string,
+    restaurantId: string,
+    now = new Date(),
+  ): Promise<{ access: MerchantAccess; sessionId: string }> {
+    const [row] = await db
+      .select({
+        session: supportSessions,
+        restaurant: {
+          id: restaurants.id,
+          name: restaurants.name,
+          slug: restaurants.slug,
+          status: restaurants.status,
+        },
+        merchantName: merchants.legalName,
+        merchantStatus: merchants.status,
+      })
+      .from(supportSessions)
+      .innerJoin(restaurants, eq(restaurants.id, supportSessions.restaurantId))
+      .innerJoin(merchants, eq(merchants.id, supportSessions.merchantId))
+      .where(eq(supportSessions.id, sessionId))
+      .limit(1);
+    if (!row || row.session.adminUserId !== adminUserId || row.restaurant.id !== restaurantId) {
+      throw Errors.notFound('Restaurant');
+    }
+    if (row.session.endedAt || row.session.expiresAt <= now) {
+      throw new AppError('SUPPORT_SESSION_EXPIRED', 403, 'The support session has ended', {
+        sessionId,
+      });
+    }
+    return {
+      sessionId,
+      access: {
+        userId: adminUserId,
+        membershipId: '',
+        merchantId: row.session.merchantId,
+        merchantName: row.merchantName,
+        merchantStatus: row.merchantStatus,
+        isOwner: false,
+        isDevice: false,
+        restaurants: [{ ...row.restaurant, roles: [] }],
+      },
+    };
+  }
+
+  return { get, invalidateUsers, invalidateMerchant, supportAccess };
 }
 
 export type AccessService = ReturnType<typeof createAccessService>;

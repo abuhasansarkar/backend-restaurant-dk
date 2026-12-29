@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { ratingsFor } from './review.service.js';
 import type { Db } from '../config/db.js';
 import {
   PIN_MAX_DISTANCE_M,
@@ -104,24 +105,22 @@ export async function loadHours(
   fromDate: string,
   toDate: string,
 ) {
-  const [weekly, specials] = await Promise.all([
-    db
-      .select()
-      .from(openingHours)
-      .where(eq(openingHours.restaurantId, restaurantId))
-      .orderBy(asc(openingHours.weekday), asc(openingHours.opensAt)),
-    db
-      .select()
-      .from(specialHours)
-      .where(
-        and(
-          eq(specialHours.restaurantId, restaurantId),
-          gte(specialHours.date, fromDate),
-          lte(specialHours.date, toDate),
-        ),
-      )
-      .orderBy(asc(specialHours.date), asc(specialHours.opensAt)),
-  ]);
+  const weekly = await db
+    .select()
+    .from(openingHours)
+    .where(eq(openingHours.restaurantId, restaurantId))
+    .orderBy(asc(openingHours.weekday), asc(openingHours.opensAt));
+  const specials = await db
+    .select()
+    .from(specialHours)
+    .where(
+      and(
+        eq(specialHours.restaurantId, restaurantId),
+        gte(specialHours.date, fromDate),
+        lte(specialHours.date, toDate),
+      ),
+    )
+    .orderBy(asc(specialHours.date), asc(specialHours.opensAt));
   return {
     weekly: weekly.map(weeklyRow),
     specialRows: specials,
@@ -148,14 +147,15 @@ async function profileBundle(db: DbOrTx, restaurant: Restaurant, at: Date, speci
     addDays(today, -1),
     addDays(today, Math.max(specialDays, 8)),
   );
-  const [logos, covers] = await Promise.all([
-    attachedMedia(db, 'restaurant_logo', [restaurant.id]),
-    attachedMedia(db, 'restaurant_cover', [restaurant.id]),
-  ]);
+  const logos = await attachedMedia(db, 'restaurant_logo', [restaurant.id]);
+  const covers = await attachedMedia(db, 'restaurant_cover', [restaurant.id]);
+  const ratings = await ratingsFor(db, [restaurant.id]);
   return {
     restaurant,
     logo: logos.get(restaurant.id) ?? null,
     cover: covers.get(restaurant.id) ?? null,
+    /** F23: null below 5 reviews in the last 12 months. */
+    rating: ratings.get(restaurant.id) ?? null,
     cuisines: await cuisinesOf(db, restaurant.id),
     weekly,
     specialHours: specialRows.filter(
@@ -710,10 +710,21 @@ export function createRestaurantProfileService({ db, access }: { db: Db; access:
     },
 
     async listCuisines() {
-      return db
-        .select({ code: cuisines.code, nameDa: cuisines.nameDa, nameEn: cuisines.nameEn })
+      const rows = await db
+        .select({
+          id: cuisines.id,
+          code: cuisines.code,
+          nameDa: cuisines.nameDa,
+          nameEn: cuisines.nameEn,
+        })
         .from(cuisines)
         .orderBy(asc(cuisines.sort), asc(sql`${cuisines.nameDa}`));
+      const images = await attachedMedia(
+        db,
+        'cuisine',
+        rows.map((c) => c.id),
+      );
+      return rows.map(({ id, ...c }) => ({ ...c, image: images.get(id) ?? null }));
     },
   };
 }

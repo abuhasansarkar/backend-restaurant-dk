@@ -42,11 +42,16 @@ function baseQuery(q: MerchantActivityQuery): AuditQuery {
   };
 }
 
+/** M19: staff-member filter for the merchant activity views. */
+const staffActor = (q: MerchantActivityQuery) =>
+  q.actor ? { actorUserId: q.actor, staffActorsOnly: true } : {};
+
 export function createAuditController({ db }: { db: Db }) {
   const restaurantActivity: RequestHandler = async (req, res) => {
     const tenant = restaurantTenant(req);
     const result = await queryAuditLogs(db, {
       ...baseQuery(req.valid.query as MerchantActivityQuery),
+      ...staffActor(req.valid.query as MerchantActivityQuery),
       merchantId: tenant.merchantId,
       restaurantId: tenant.restaurantId,
     });
@@ -57,6 +62,7 @@ export function createAuditController({ db }: { db: Db }) {
     const tenant = merchantTenant(req);
     const result = await queryAuditLogs(db, {
       ...baseQuery(req.valid.query as MerchantActivityQuery),
+      ...staffActor(req.valid.query as MerchantActivityQuery),
       merchantId: tenant.merchantId,
     });
     res.json({ items: result.items.map(merchantActivityView), nextCursor: result.nextCursor });
