@@ -122,6 +122,12 @@ export function adminRoutes(c: {
     ops.createComplaint,
   );
   router.get('/complaints/:id', complaintsPerm, byIdParam, ops.complaint);
+  router.get(
+    '/complaints/:id/photos/:photoId',
+    complaintsPerm,
+    validate({ params: av.complaintPhotoParams, query: av.complaintPhotoQuery }),
+    ops.complaintPhoto,
+  );
   router.patch(
     '/complaints/:id',
     complaintsPerm,

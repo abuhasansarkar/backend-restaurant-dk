@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import { ACTIVE_ASSIGNMENT_STATUSES } from '../config/delivery.js';
+import { ACTIVE_ASSIGNMENT_STATUSES, type HandoverMethod } from '../config/delivery.js';
 import { deliveryAssignments, type AssignmentStatus } from '../models/delivery.js';
 import { users } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
@@ -36,6 +36,8 @@ export async function activeDeliveries(db: DbOrTx, orderIds: string[]) {
       },
       assignedAt: r.a.assignedAt.toISOString(),
       failReason: r.a.failReason,
+      handover: r.a.handover,
+      idCheckedAt: r.a.idCheckedAt?.toISOString() ?? null,
     });
   }
   return out;
@@ -47,4 +49,8 @@ export interface DeliverySummary {
   driver: { userId: string; name: string | null };
   assignedAt: string;
   failReason: string | null;
+  /** F33: how it was handed over (`pin` = the customer's code matched). */
+  handover: HandoverMethod | null;
+  /** F37: when the driver checked the receiver's ID. */
+  idCheckedAt: string | null;
 }

@@ -142,9 +142,10 @@ const BUSINESS_DAY = sql.raw(
   `to_char(((o.created_at at time zone 'Europe/Copenhagen') - interval '${DAY_CUTOFF_MINUTES} minutes')::date, 'YYYY-MM-DD')`,
 );
 
-function ordersIn(restaurantId: string, start: Date, end: Date): SQL {
+function ordersIn(restaurantId: string | string[], start: Date, end: Date): SQL {
+  const ids = [restaurantId].flat().map((id) => sql`${id}::uuid`);
   // F25: online orders never paid were never the restaurant's.
-  return sql`o.restaurant_id = ${restaurantId}
+  return sql`o.restaurant_id in (${sql.join(ids, sql`, `)})
     and o.created_at >= ${start.toISOString()}::timestamptz
     and o.created_at < ${end.toISOString()}::timestamptz
     and o.status not in ('awaiting_payment', 'payment_expired')`;
@@ -378,6 +379,117 @@ export function createReportService({ db }: { db: Db }) {
         b.grossOre += n(r.gross);
       }
       return { ...totals, groupBy: query.groupBy, series: [...buckets.values()] };
+    },
+
+    /**
+     * F41: several restaurants together (the ones the caller may see), with the same days and
+     * rules as each restaurant's own summary, and the same number of days before for comparison.
+     */
+    async overview(restaurantIds: string[], query: ReportRangeQuery, now = new Date()) {
+      const { from, to, start, end } = resolveRange(query, now);
+      const days = bucketsBetween(from, to, 'day').length;
+      const before = { from: addDays(from, -days), to: addDays(from, -1) };
+      const empty = { orders: 0, completed: 0, lost: 0, grossOre: 0, refundsOre: 0 };
+      type Row = { id: string; n: number; completed: number; lost: number; gross: string };
+      const perRestaurant = (a: Date, b: Date) =>
+        restaurantIds.length
+          ? db.execute<Row>(sql`
+              select o.restaurant_id as id, count(*)::int as n,
+                     (count(*) filter (where o.status = 'completed'))::int as completed,
+                     (count(*) filter (where o.status in (${LOST})))::int as lost,
+                     coalesce(sum(o.total_ore) filter (where o.status = 'completed'), 0)::bigint as gross
+              from restaurant_orders o
+              where ${ordersIn(restaurantIds, a, b)}
+              group by 1`)
+          : Promise.resolve({ rows: [] as Row[] });
+      const earlier = businessRange(before.from, before.to);
+      const [names, current, previous, refunded, series] = await Promise.all([
+        restaurantIds.length
+          ? db
+              .select({ id: restaurants.id, name: restaurants.name, status: restaurants.status })
+              .from(restaurants)
+              .where(inArray(restaurants.id, restaurantIds))
+          : [],
+        perRestaurant(start, end),
+        perRestaurant(earlier.start, earlier.end),
+        restaurantIds.length
+          ? db.execute<{ id: string; total: string }>(sql`
+              select r.restaurant_id as id, coalesce(sum(r.amount_ore), 0)::bigint as total
+              from refunds r
+              where r.restaurant_id in (${sql.join(
+                restaurantIds.map((id) => sql`${id}::uuid`),
+                sql`, `,
+              )})
+                and r.created_at >= ${start.toISOString()}::timestamptz
+                and r.created_at < ${end.toISOString()}::timestamptz
+              group by 1`)
+          : { rows: [] as { id: string; total: string }[] },
+        restaurantIds.length
+          ? db.execute<{ day: string; completed: number; gross: string }>(sql`
+              select ${BUSINESS_DAY} as day,
+                     (count(*) filter (where o.status = 'completed'))::int as completed,
+                     coalesce(sum(o.total_ore) filter (where o.status = 'completed'), 0)::bigint as gross
+              from restaurant_orders o
+              where ${ordersIn(restaurantIds, start, end)}
+              group by 1`)
+          : { rows: [] as { day: string; completed: number; gross: string }[] },
+      ]);
+      const figuresOf = (r: Row | undefined, refundsOre: number) => {
+        const f = r
+          ? {
+              orders: n(r.n),
+              completed: n(r.completed),
+              lost: n(r.lost),
+              grossOre: n(r.gross),
+              refundsOre,
+            }
+          : { ...empty, refundsOre };
+        return {
+          ...f,
+          netOre: f.grossOre - f.refundsOre,
+          averageOrderOre: f.completed ? Math.round(f.grossOre / f.completed) : 0,
+        };
+      };
+      const list = names
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          status: r.status,
+          ...figuresOf(
+            current.rows.find((x) => x.id === r.id),
+            n(refunded.rows.find((x) => x.id === r.id)?.total),
+          ),
+          previousGrossOre: n(previous.rows.find((x) => x.id === r.id)?.gross),
+        }))
+        .sort((a, b) => b.grossOre - a.grossOre || a.name.localeCompare(b.name, 'da'));
+      const total = list.reduce(
+        (t, r) => ({
+          orders: t.orders + r.orders,
+          completed: t.completed + r.completed,
+          lost: t.lost + r.lost,
+          grossOre: t.grossOre + r.grossOre,
+          refundsOre: t.refundsOre + r.refundsOre,
+        }),
+        empty,
+      );
+      const byDay = new Map(series.rows.map((r) => [r.day, r]));
+      return {
+        from,
+        to,
+        previous: before,
+        totals: {
+          ...total,
+          netOre: total.grossOre - total.refundsOre,
+          averageOrderOre: total.completed ? Math.round(total.grossOre / total.completed) : 0,
+          previousGrossOre: list.reduce((t, r) => t + r.previousGrossOre, 0),
+        },
+        restaurants: list,
+        series: bucketsBetween(from, to, 'day').map((day) => ({
+          day,
+          completed: n(byDay.get(day)?.completed),
+          grossOre: n(byDay.get(day)?.gross),
+        })),
+      };
     },
 
     async items(restaurantId: string, query: ReportItemsQuery, now = new Date()) {

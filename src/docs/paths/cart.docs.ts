@@ -38,7 +38,7 @@ const IssueSchema = registry.register(
     lineId: z.uuid().optional(),
     reason: z.string().optional().openapi({
       description:
-        'ITEM_UNAVAILABLE: REMOVED, UNAVAILABLE, SOLD_OUT, OUTSIDE_HOURS, NOT_FOR_DELIVERY, NOT_FOR_PICKUP, VARIANT_REMOVED. MODIFIER_INVALID: OPTION_REMOVED, OPTION_NOT_ALLOWED, OPTION_UNAVAILABLE, GROUP_MIN, GROUP_MAX.',
+        'ITEM_UNAVAILABLE: REMOVED, UNAVAILABLE, SOLD_OUT, OUTSIDE_HOURS, NOT_FOR_DELIVERY, NOT_FOR_PICKUP, VARIANT_REMOVED, AGE_RESTRICTED (F37: the platform does not sell 16+/18+ items online). MODIFIER_INVALID: OPTION_REMOVED, OPTION_NOT_ALLOWED, OPTION_UNAVAILABLE, GROUP_MIN, GROUP_MAX.',
     }),
     groupId: z.uuid().optional(),
     missingOre: z.number().int().optional(),
@@ -64,7 +64,12 @@ const LineSchema = z.object({
   combo: ComboLineSchema.nullable(),
   qty: z.number().int(),
   note: z.string().nullable(),
+  forName: z
+    .string()
+    .nullable()
+    .openapi({ description: 'F39: the person in a group order; null = the cart’s owner' }),
   available: z.boolean(),
+  minAge: z.number().int().nullable().openapi({ description: 'F37: 16, 18 or null' }),
   unitPriceOre: z.number().int().nullable(),
   lineTotalOre: z.number().int(),
 });
@@ -90,7 +95,7 @@ const GroupSchema = z.object({
   orderable: z.boolean(),
 });
 
-const CartSchema = registry.register(
+export const CartSchema = registry.register(
   'Cart',
   z.object({
     address: z
@@ -107,6 +112,17 @@ const CartSchema = registry.register(
       })
       .nullable(),
     groups: z.array(GroupSchema),
+    groupOrders: z
+      .array(
+        z.object({
+          restaurantId: z.uuid(),
+          token: z.string().openapi({ description: 'In the link others join with' }),
+          hostName: z.string(),
+          status: z.enum(['open', 'locked']),
+          participants: z.array(z.object({ id: z.uuid(), name: z.string() })),
+        }),
+      )
+      .openapi({ description: 'F39: running group orders of this cart' }),
     subtotalOre: z.number().int(),
     deliveryFeeOre: z.number().int(),
     totalOre: z.number().int(),

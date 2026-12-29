@@ -6,7 +6,18 @@ export type RestaurantMediaPurpose = (typeof RESTAURANT_MEDIA_PURPOSES)[number];
 /** Images of the marketplace itself: they belong to no restaurant, only super admins upload them. */
 export const PLATFORM_MEDIA_PURPOSES = ['banner', 'cuisine', 'platform'] as const;
 export type PlatformMediaPurpose = (typeof PLATFORM_MEDIA_PURPOSES)[number];
-export const MEDIA_PURPOSES = [...RESTAURANT_MEDIA_PURPOSES, ...PLATFORM_MEDIA_PURPOSES] as const;
+/** F32: photos with a customer's problem report. Private: only support sees them, through the API. */
+export const COMPLAINT_MEDIA_PURPOSE = 'complaint' as const;
+export const MEDIA_PURPOSES = [
+  ...RESTAURANT_MEDIA_PURPOSES,
+  ...PLATFORM_MEDIA_PURPOSES,
+  COMPLAINT_MEDIA_PURPOSE,
+] as const;
+/** Purposes of images that belong to no restaurant. */
+export const OWNERLESS_MEDIA_PURPOSES = [
+  ...PLATFORM_MEDIA_PURPOSES,
+  COMPLAINT_MEDIA_PURPOSE,
+] as const;
 export type MediaPurpose = (typeof MEDIA_PURPOSES)[number];
 
 /**
@@ -70,3 +81,11 @@ export const originalKey = (restaurantId: string | null, mediaId: string) =>
   `originals/${restaurantId ?? 'platform'}/${mediaId}`;
 export const variantKey = (mediaId: string, variant: string, ext: string) =>
   `public/media/${mediaId}/${variant}.${ext}`;
+/** F32: outside `public/`, so the CDN never serves it. */
+export const privateVariantKey = (mediaId: string, variant: string, ext: string) =>
+  `private/media/${mediaId}/${variant}.${ext}`;
+/** F32: the order in the key ties an upload to the order it is a complaint about. */
+export const complaintOriginalKey = (orderId: string, mediaId: string) =>
+  `originals/complaints/${orderId}/${mediaId}`;
+export const COMPLAINT_PHOTOS_MAX = 3;
+export const PRIVATE_VARIANT_CACHE_CONTROL = 'private, no-store';

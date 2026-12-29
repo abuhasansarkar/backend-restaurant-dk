@@ -15,6 +15,7 @@ import {
   createPushProvider,
   createSmsProvider,
   createTerminalProviders,
+  createAppleProvider,
   createGoogleProvider,
   createPaymentProviders,
 } from './config/providers.js';
@@ -45,6 +46,7 @@ const app = createApp({
   pos: createTerminalProviders(env),
   payments: createPaymentProviders(env),
   google: createGoogleProvider(env),
+  apple: createAppleProvider(env),
 });
 const server = createServer(app);
 server.keepAliveTimeout = 65_000; // longer than typical load balancer idle timeout

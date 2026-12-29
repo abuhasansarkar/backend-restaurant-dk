@@ -25,6 +25,7 @@ import { imageOf, type PublicUrl } from '../views/media.view.js';
 import { attachedMedia } from './media.service.js';
 import { filterCombos, filterMenu, hasMenuFilters, type MenuFilters } from './menu-filter.js';
 import { menuVersion, windowOpen } from './menu.service.js';
+import { strictestAge } from './pricing.service.js';
 
 export interface PublicMenuItem {
   id: string;
@@ -39,6 +40,8 @@ export interface PublicMenuItem {
   image: ReturnType<typeof imageOf>;
   deliveryAllowed: boolean;
   pickupAllowed: boolean;
+  /** F37: the buyer's minimum age. */
+  minAge: number | null;
   variants: {
     id: string;
     nameDa: string;
@@ -99,6 +102,8 @@ export interface PublicMenuCombo extends CachedCombo {
   allergensDependOnChoices: boolean;
   /** Labels every possible part carries. */
   dietaryFlags: string[];
+  /** F37: the strictest age limit among the parts. */
+  minAge: number | null;
 }
 
 interface CachedMenu {
@@ -280,6 +285,7 @@ export function comboAt(
     allergens: [...allergenMap.values()],
     allergensDependOnChoices: slots.some((sl) => sl.choices.length > 1),
     dietaryFlags,
+    minAge: strictestAge(parts.map((p) => p.minAge)),
   };
 }
 
@@ -400,6 +406,7 @@ async function buildCategories(
       image: imageOf(images.get(i.id), url),
       deliveryAllowed: i.deliveryAllowed,
       pickupAllowed: i.pickupAllowed,
+      minAge: i.minAge,
       variants: itemVariantsList,
       // Optional groups with no available option are simply left out.
       modifierGroups: itemGroups.filter((g) => g.view.options.length > 0).map((g) => g.view),

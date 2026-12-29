@@ -12,6 +12,11 @@ import {
   type GoogleProvider,
 } from '../integrations/oauth/google-provider.js';
 import {
+  AppleOidcProvider,
+  FakeAppleProvider,
+  type AppleProvider,
+} from '../integrations/oauth/apple-provider.js';
+import {
   UnconfiguredAddressProvider,
   type AddressProvider,
 } from '../integrations/address/address-provider.js';
@@ -212,6 +217,29 @@ export function createGoogleProvider(env: Env): GoogleProvider | undefined {
         clientId: env.GOOGLE_CLIENT_ID!,
         clientSecret: env.GOOGLE_CLIENT_SECRET!,
         redirectUri: googleRedirectUri(env),
+      });
+  }
+}
+
+/** Where Apple posts the result to (the Services ID's "Return URL", exactly like this). */
+export const appleRedirectUri = (env: Env) =>
+  `${env.API_PUBLIC_URL.replace(/\/$/, '')}/api/v1/auth/apple/callback`;
+
+/** Sign in with Apple (F36); undefined = off. */
+export function createAppleProvider(env: Env): AppleProvider | undefined {
+  switch (env.APPLE_SIGNIN_PROVIDER) {
+    case 'none':
+      return undefined;
+    case 'fake':
+      return new FakeAppleProvider(appleRedirectUri(env));
+    case 'apple':
+      return new AppleOidcProvider({
+        teamId: env.APPLE_TEAM_ID!,
+        keyId: env.APPLE_KEY_ID!,
+        privateKey: env.APPLE_PRIVATE_KEY!,
+        ...(env.APPLE_SERVICE_ID ? { serviceId: env.APPLE_SERVICE_ID } : {}),
+        ...(env.APPLE_BUNDLE_ID ? { bundleId: env.APPLE_BUNDLE_ID } : {}),
+        redirectUri: appleRedirectUri(env),
       });
   }
 }

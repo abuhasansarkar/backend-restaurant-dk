@@ -1,5 +1,6 @@
 import type { Request, RequestHandler, Response } from 'express';
 import { logger } from '../config/logger.js';
+import { merchantTenant, restaurantIdsWith } from '../middlewares/tenant.js';
 import type { ReportService } from '../services/report.service.js';
 import { CSV_BOM } from '../utils/csv.js';
 import type {
@@ -25,6 +26,17 @@ export function createReportController({ reports }: { reports: ReportService }) 
   };
 
   return {
+    /** F41: limited to the restaurants whose reports the caller may read. */
+    overview: (async (req, res) => {
+      json(
+        res,
+        await reports.overview(
+          restaurantIdsWith(merchantTenant(req), 'report.read'),
+          req.valid.query as ReportRangeQuery,
+        ),
+      );
+    }) satisfies RequestHandler,
+
     summary: (async (req, res) => {
       json(res, await reports.summary(p(req).restaurantId, req.valid.query as ReportSummaryQuery));
     }) satisfies RequestHandler,

@@ -102,6 +102,8 @@ function ticket(o: RestaurantOrder): KitchenTicket {
       order: o,
       slug: null,
       payment: null,
+      changes: [],
+      unread: { customer: 0, restaurant: 0 },
       items: [
         { item, modifiers: [mod] },
         { item: second, modifiers: [] },

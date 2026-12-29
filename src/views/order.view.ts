@@ -51,6 +51,8 @@ const staffFields = <T extends object>(
   ...base,
   contact,
   cancelNote: o.order.cancelNote,
+  /** F38: messages from the customer that nobody here has read. */
+  unreadMessages: o.unread.customer,
   prepMinutes: o.order.prepMinutes,
   scheduled: o.order.scheduledFor !== null,
   releasedAt: iso(o.order.releasedAt),

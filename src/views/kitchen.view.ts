@@ -34,6 +34,8 @@ export function kitchenTicketView(t: KitchenTicket) {
     warnAt: iso(t.warnAt),
     /** The customer's note for the kitchen ("no onions"). */
     note: order.note,
+    /** F37: ask for ID at handover. */
+    minAge: order.minAge,
     items: items.map(({ item, modifiers }) => ({
       id: item.id,
       qty: item.qty,
@@ -51,6 +53,9 @@ export function kitchenTicketView(t: KitchenTicket) {
         variant: c.variant ? { name: c.variant.nameDa, nameEn: c.variant.nameEn } : null,
       })),
       note: item.note,
+      /** F39: write it on the bag. */
+      forName: item.forName,
+      minAge: item.minAge,
       allergens: item.allergens,
       doneAt: iso(doneAt.get(item.id) ?? null),
     })),

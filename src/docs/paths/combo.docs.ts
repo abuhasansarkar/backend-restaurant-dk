@@ -83,6 +83,11 @@ export const PublicComboSchema = registry.register(
         'Union over every part that can be chosen ("can contain, depending on your choices"). The cart and order show the exact set.',
     }),
     allergensDependOnChoices: z.boolean(),
+    minAge: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: 'F37: strictest age over every part that can be chosen' }),
     dietaryFlags: z
       .array(z.string())
       .openapi({ description: 'Labels every possible part carries' }),

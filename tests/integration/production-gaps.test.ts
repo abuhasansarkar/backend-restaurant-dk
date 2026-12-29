@@ -341,7 +341,7 @@ describe('SA03 · maintenance mode', () => {
     const superA = await admin('super');
     const s = await shop();
     const c = await customer();
-    expect((await request(app).get('/api/v1/status')).body).toEqual({ maintenance: false });
+    expect((await request(app).get('/api/v1/status')).body).toMatchObject({ maintenance: false });
 
     const on = await superA.call('put', `/settings/${MAINTENANCE_SETTING}`, {
       value: 1,
@@ -351,7 +351,7 @@ describe('SA03 · maintenance mode', () => {
     expect(on.status, JSON.stringify(on.body)).toBe(200);
     clearSettingsCache();
     try {
-      expect((await request(app).get('/api/v1/status')).body).toEqual({ maintenance: true });
+      expect((await request(app).get('/api/v1/status')).body).toMatchObject({ maintenance: true });
       await c.call('get', '/cart');
       expect((await c.call('post', '/cart/items', { itemId: s.dish.id })).status).toBe(201);
       const placed = await c.call(
@@ -371,7 +371,7 @@ describe('SA03 · maintenance mode', () => {
       });
       clearSettingsCache();
     }
-    expect((await request(app).get('/api/v1/status')).body).toEqual({ maintenance: false });
+    expect((await request(app).get('/api/v1/status')).body).toMatchObject({ maintenance: false });
   });
 });
 

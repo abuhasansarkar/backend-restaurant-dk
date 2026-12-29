@@ -10,7 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { ASSIGNMENT_STATUSES, FAIL_REASONS } from '../config/delivery.js';
+import { ASSIGNMENT_STATUSES, FAIL_REASONS, HANDOVER_METHODS } from '../config/delivery.js';
 import { REFUND_METHODS } from '../config/payments.js';
 import { createdAt, idColumn, updatedAt } from './columns.js';
 import { restaurants } from './merchants.js';
@@ -86,6 +86,11 @@ export const deliveryAssignments = pgTable(
     pickedUpAt: timestamp('picked_up_at', { withTimezone: true }),
     outForDeliveryAt: timestamp('out_for_delivery_at', { withTimezone: true }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    /** F33: how the handover was confirmed; null until delivered. */
+    handover: text('handover', { enum: HANDOVER_METHODS }),
+    pinAttempts: integer('pin_attempts').notNull().default(0),
+    /** F37: the driver saw valid ID for an age-restricted order. */
+    idCheckedAt: timestamp('id_checked_at', { withTimezone: true }),
     failedAt: timestamp('failed_at', { withTimezone: true }),
     failReason: text('fail_reason', { enum: FAIL_REASONS }),
     failNote: text('fail_note'),

@@ -34,6 +34,7 @@ const KitchenTicketSchema = registry.register(
         description: 'Amber from here (80 % of the prep time); red after `dueAt`.',
       }),
       note: z.string().nullable().openapi({ description: "The customer's note for the kitchen" }),
+      minAge: z.number().int().nullable().openapi({ description: 'F37: 16+/18+ order' }),
       items: z.array(
         z.object({
           id: z.uuid(),
@@ -56,6 +57,8 @@ const KitchenTicketSchema = registry.register(
             .openapi({ description: 'F28: what goes into a combo, per slot (empty for items)' }),
           note: z.string().nullable(),
           allergens: z.array(allergen),
+          forName: z.string().nullable().openapi({ description: 'F39: write it on the bag' }),
+          minAge: z.number().int().nullable(),
           doneAt: z.iso.datetime().nullable(),
         }),
       ),

@@ -82,6 +82,8 @@ export const menuItems = pgTable(
       .default(sql`'{}'::text[]`),
     deliveryAllowed: boolean('delivery_allowed').notNull().default(true),
     pickupAllowed: boolean('pickup_allowed').notNull().default(true),
+    /** F37 ⚖️: sold only from this age (alcohol, energy drinks); null = no limit. */
+    minAge: integer('min_age'),
     /** ⚖️ Set when the allergens were explicitly declared (possibly "none"). Null = never public. */
     allergensDeclaredAt: timestamp('allergens_declared_at', { withTimezone: true }),
     sort: integer('sort').notNull().default(0),
@@ -104,6 +106,7 @@ export const menuItems = pgTable(
     index('menu_items_sold_out_idx')
       .on(t.soldOutUntil)
       .where(sql`${t.soldOutUntil} is not null`),
+    check('menu_items_min_age', sql`${t.minAge} is null or ${t.minAge} in (16, 18)`),
     check(
       'menu_items_price_range',
       sql`${t.basePriceOre} between 0 and ${sql.raw(String(MAX_PRICE_ORE))}`,

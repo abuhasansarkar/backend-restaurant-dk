@@ -1,7 +1,10 @@
 import type { Request, RequestHandler, Response } from 'express';
 import { auditContextFromRequest } from '../services/audit.service.js';
 import { customerComplaintView, type ComplaintService } from '../services/complaint.service.js';
-import type { CustomerComplaintBody } from '../validators/complaint.validators.js';
+import type {
+  ComplaintPhotoBody,
+  CustomerComplaintBody,
+} from '../validators/complaint.validators.js';
 import { actorOf } from './checkout.controller.js';
 
 /** C11: "Rapportér et problem" from the order page (customers and guests of the checkout). */
@@ -18,20 +21,47 @@ export function createCustomerComplaintController({
 
   const list: RequestHandler = async (req, res) => {
     const rows = await complaints.customerList(actorOf(req), orderId(req));
-    send(res, { items: rows.map(customerComplaintView) });
+    const photos = await complaints.photosOf(rows.map((r) => r.id));
+    send(res, {
+      items: rows.map((r) =>
+        customerComplaintView(r, photos.filter((p) => p.complaintId === r.id).length),
+      ),
+    });
   };
 
   const create: RequestHandler = async (req, res) => {
+    const body = req.valid.body as CustomerComplaintBody;
     const row = await complaints.customerReport(
       actorOf(req),
       orderId(req),
-      req.valid.body as CustomerComplaintBody,
+      body,
       auditContextFromRequest(req),
     );
-    send(res, customerComplaintView(row), 201);
+    send(res, customerComplaintView(row, new Set(body.photoIds ?? []).size), 201);
   };
 
-  return { list, create };
+  const presignPhoto: RequestHandler = async (req, res) =>
+    send(
+      res,
+      await complaints.presignPhoto(
+        actorOf(req),
+        orderId(req),
+        req.valid.body as ComplaintPhotoBody,
+      ),
+      201,
+    );
+
+  const completePhoto: RequestHandler = async (req, res) =>
+    send(
+      res,
+      await complaints.completePhoto(
+        actorOf(req),
+        orderId(req),
+        (req.valid.params as { photoId: string }).photoId,
+      ),
+    );
+
+  return { list, create, presignPhoto, completePhoto };
 }
 
 export type CustomerComplaintController = ReturnType<typeof createCustomerComplaintController>;

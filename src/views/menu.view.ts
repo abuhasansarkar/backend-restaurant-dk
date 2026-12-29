@@ -88,6 +88,7 @@ export function editorItemView(e: EditorItem, url: PublicUrl, now = new Date()) 
     dietaryFlags: i.dietaryFlags,
     deliveryAllowed: i.deliveryAllowed,
     pickupAllowed: i.pickupAllowed,
+    minAge: i.minAge,
     allergensDeclared: i.allergensDeclaredAt !== null,
     allergens: e.allergens,
     variants: e.variants.map(variantView),

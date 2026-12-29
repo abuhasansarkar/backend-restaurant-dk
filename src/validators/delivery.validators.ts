@@ -4,6 +4,7 @@ import type { Collection } from '../services/payment-collect.js';
 import {
   COLLECTION_METHODS,
   FAIL_REASONS,
+  HANDOVER_REASONS,
   MAX_COLLECTED_ORE,
   TERMINAL_REF_MAX,
 } from '../config/delivery.js';
@@ -33,8 +34,22 @@ export const collectionPart = z.object({
 });
 export const collectionParts = z.array(collectionPart).min(2).max(MAX_COLLECTION_PARTS);
 
+/** F33/F37: proof of handover at the door. */
+const handover = {
+  /** The 4-digit code the customer shows. */
+  pin: z
+    .string()
+    .regex(/^\d{4}$/)
+    .optional(),
+  /** Why there is no code (then `pin` is left out). */
+  handover: z.enum(HANDOVER_REASONS).optional(),
+  /** The receiver showed valid ID (orders with an age limit). */
+  idChecked: z.boolean().optional(),
+};
+
 const singleCollection = z
   .object({
+    ...handover,
     method: z.enum(COLLECTION_METHODS),
     /** What the driver actually received (a difference from the amount due is flagged). */
     collectedAmountOre: z.number().int().min(0).max(MAX_COLLECTED_ORE),
@@ -49,7 +64,7 @@ const singleCollection = z
 /** One method with the amount received, or `collections` for a split payment. */
 export const completeTaskBody = z.union([
   singleCollection,
-  z.object({ collections: collectionParts, version }),
+  z.object({ ...handover, collections: collectionParts, version }),
 ]);
 
 /** The parts of what the customer paid, or `prepaid` when nothing was collected. */

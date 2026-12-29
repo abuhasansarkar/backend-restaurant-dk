@@ -10,6 +10,12 @@ import { ImageSchema } from './restaurant.docs.js';
 // ---------- Schemas (F08) ----------
 
 const window = z.object({ from: z.string(), until: z.string() }).nullable();
+const minAge = z
+  .union([z.literal(16), z.literal(18)])
+  .nullable()
+  .openapi({
+    description: 'F37: the lowest age this may be sold to (alcohol, tobacco); null = everyone',
+  });
 
 const CategorySchema = registry.register(
   'MenuCategory',
@@ -90,6 +96,7 @@ const EditorItemSchema = registry.register(
     dietaryFlags: z.array(z.enum(DIETARY_LABELS)),
     deliveryAllowed: z.boolean(),
     pickupAllowed: z.boolean(),
+    minAge,
     allergensDeclared: z.boolean(),
     allergens: z.array(AllergenEntry),
     variants: z.array(VariantSchema),
@@ -135,6 +142,7 @@ const PublicMenuSchema = registry.register(
             image: ImageSchema,
             deliveryAllowed: z.boolean(),
             pickupAllowed: z.boolean(),
+            minAge,
             variants: z.array(VariantSchema.omit({ sort: true })),
             modifierGroups: z.array(
               z.object({

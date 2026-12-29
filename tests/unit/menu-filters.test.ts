@@ -27,6 +27,7 @@ const item = (over: Partial<PublicMenuItem> = {}): PublicMenuItem => ({
   image: null,
   deliveryAllowed: true,
   pickupAllowed: true,
+  minAge: null,
   variants: [],
   modifierGroups: [],
   ...over,

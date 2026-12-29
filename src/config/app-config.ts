@@ -25,6 +25,8 @@ export interface AppConfig {
   emailLegalFooter: string[];
   /** IPs or IPv4 CIDRs allowed on the admin API (F21 §8); empty or missing = any. */
   adminIpAllowlist?: string[];
+  /** F35: store pages of the mobile app. */
+  storeUrls?: { android?: string | undefined; ios?: string | undefined };
 }
 
 export function authConfigFromEnv(env: Env): AuthConfig {
@@ -49,5 +51,6 @@ export function appConfigFromEnv(env: Env): AppConfig {
     auth: authConfigFromEnv(env),
     emailLegalFooter: env.EMAIL_LEGAL_FOOTER.split('|'),
     adminIpAllowlist: env.ADMIN_IP_ALLOWLIST,
+    storeUrls: { android: env.PLAY_STORE_URL, ios: env.APP_STORE_URL },
   };
 }

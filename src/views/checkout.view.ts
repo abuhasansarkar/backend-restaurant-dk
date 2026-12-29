@@ -6,7 +6,7 @@ import type {
   CheckoutQuote,
   QuotedGroup,
 } from '../services/checkout.service.js';
-import { INFORMATIONAL_ISSUES, type IssueCode } from '../services/pricing.service.js';
+import { INFORMATIONAL_ISSUES, lineMinAge, type IssueCode } from '../services/pricing.service.js';
 
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
@@ -49,6 +49,7 @@ const quotedGroupView = (g: QuotedGroup, online: ReadonlySet<string>) => {
       qty: l.line.qty,
       note: l.line.note,
       available: l.available,
+      minAge: lineMinAge(l),
       unitPriceOre: l.unitPriceOre,
       lineTotalOre: l.lineTotalOre,
     })),
@@ -73,6 +74,7 @@ const quotedGroupView = (g: QuotedGroup, online: ReadonlySet<string>) => {
             : {}),
         }
       : null,
+    minAge: g.minAge,
     minOrderOre: p?.minOrderOre ?? null,
     etaMin: p?.etaMin ?? null,
     etaMax: p?.etaMax ?? null,
@@ -114,7 +116,27 @@ export const orderComboView = (c: OrderComboSnapshot) => ({
   })),
 });
 
-export const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
+/** F34: what the restaurant changed, as the customer reads it. */
+const changeView = (c: DetailOrder['changes'][number]) => ({
+  id: c.id,
+  at: c.createdAt.toISOString(),
+  lines: c.lines.map((l) => ({
+    kind: l.kind,
+    nameDa: l.nameDa,
+    nameEn: l.nameEn,
+    qtyBefore: l.qtyBefore,
+    qtyAfter: l.qtyAfter,
+    savedOre: l.savedOre,
+    replacement: l.replacement
+      ? { nameDa: l.replacement.nameDa, nameEn: l.replacement.nameEn }
+      : null,
+  })),
+  amountOre: c.amountOre,
+  refundOre: c.refundOre,
+  refundedAt: iso(c.refundedAt),
+});
+
+export const orderView = ({ order, slug, payment, items, changes }: DetailOrder) => ({
   id: order.id,
   orderNumber: order.orderNumber,
   restaurant: {
@@ -136,6 +158,8 @@ export const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
   scheduledFor: iso(order.scheduledFor),
   address: order.address ? { ...order.address, location: order.addressPoint } : null,
   note: order.note,
+  /** F37: ID is checked when the order is handed over. */
+  minAge: order.minAge,
   items: items.map(({ item, modifiers }) => ({
     id: item.id,
     itemId: item.itemId,
@@ -156,8 +180,12 @@ export const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
     lineTotalOre: item.lineTotalOre,
     vatRateBp: item.vatRateBp,
     note: item.note,
+    /** F39: who in the group order it is for. */
+    forName: item.forName,
+    minAge: item.minAge,
     allergens: item.allergens,
   })),
+  changes: changes.map(changeView),
   itemsSubtotalOre: order.itemsSubtotalOre,
   deliveryFeeOre: order.deliveryFeeOre,
   serviceFeeOre: order.serviceFeeOre,
@@ -186,10 +214,21 @@ export const orderView = ({ order, slug, payment, items }: DetailOrder) => ({
   createdAt: order.createdAt.toISOString(),
 });
 
+/**
+ * What the customer (or guest) sees. The delivery PIN (F33) is theirs alone: staff and drivers
+ * get `orderView` without it.
+ */
+export const customerOrderView = (o: DetailOrder) => ({
+  ...orderView(o),
+  deliveryPin: o.order.closedAt ? null : o.order.deliveryPin,
+  /** F38: messages from the restaurant that are not read yet. */
+  unreadMessages: o.unread.restaurant,
+});
+
 export const checkoutView = (d: CheckoutDetail) => ({
   id: d.checkout.id,
   createdAt: d.checkout.createdAt.toISOString(),
   contact: d.checkout.contact,
   totalOre: d.checkout.totalOre,
-  orders: d.orders.map(orderView),
+  orders: d.orders.map(customerOrderView),
 });

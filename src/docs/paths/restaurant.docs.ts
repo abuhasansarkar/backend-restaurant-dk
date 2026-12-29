@@ -18,6 +18,7 @@ import {
   TenantRoleSchema,
   tenantErrors,
 } from './merchant.docs.js';
+import { PublicLoyaltySchema } from './loyalty.docs.js';
 
 // ---------- Schemas (F06) ----------
 
@@ -322,7 +323,14 @@ registry.registerPath({
   responses: {
     200: {
       description: 'Restaurant',
-      ...json(PublicRestaurantSchema.extend({ eligibility: EligibilitySchema.optional() })),
+      ...json(
+        PublicRestaurantSchema.extend({
+          loyalty: PublicLoyaltySchema.nullable().openapi({
+            description: 'F40: the stamp card; null without one',
+          }),
+          eligibility: EligibilitySchema.optional(),
+        }),
+      ),
     },
     ...notFound,
   },

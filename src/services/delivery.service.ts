@@ -4,6 +4,8 @@ import {
   ACTIVE_ASSIGNMENT_STATUSES,
   ASSIGNABLE_ORDER_STATUSES,
   DELIVERY_EVENTS,
+  DELIVERY_PIN_ATTEMPTS,
+  type HandoverMethod,
   NO_SHOW_REASONS,
   REASSIGNABLE_STATUSES,
   REQUIRE_SHIFT_FOR_ASSIGNMENT,
@@ -28,6 +30,7 @@ import {
 } from '../models/orders.js';
 import { customers } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
+import { safeEqual } from '../utils/crypto.js';
 import { AppError, Errors } from '../utils/errors.js';
 import {
   collectionsOf,
@@ -74,6 +77,23 @@ export const DeliveryErrors = {
     ),
   notOnShift: () =>
     new AppError('DRIVER_NOT_ON_SHIFT', 409, 'The driver has not started a shift here'),
+  pinInvalid: (attemptsLeft: number) =>
+    new AppError('DELIVERY_PIN_INVALID', 422, 'This is not the code of this order', {
+      attemptsLeft,
+    }),
+  pinLocked: () =>
+    new AppError(
+      'DELIVERY_PIN_LOCKED',
+      409,
+      'Too many wrong codes; finish the delivery with a reason instead',
+    ),
+  idCheckRequired: (minAge: number) =>
+    new AppError(
+      'ID_CHECK_REQUIRED',
+      422,
+      `Check that the receiver is at least ${minAge} and confirm it`,
+      { minAge },
+    ),
   collectionRequired: () =>
     new AppError('COLLECTION_REQUIRED', 400, 'Record how the customer paid (cash or terminal)'),
   paymentConflict: (status: string) =>
@@ -380,6 +400,35 @@ export function createDeliveryService({ db, access }: { db: Db; access: AccessSe
     return getTaskRow(driver, id);
   }
 
+  /**
+   * F33: checks the customer's code before the delivery is finished. Its own small transaction:
+   * a wrong try must stay counted although nothing else happens.
+   */
+  async function checkPin(driver: MerchantAccess, id: string, pin: string | undefined) {
+    if (!pin) return;
+    const failure = await db.transaction(async (tx) => {
+      const a = await ownAssignment(tx, driver, id);
+      if (a.status !== 'out_for_delivery') return null; // a replay, or refused by the step itself
+      const [order] = await tx
+        .select({ pin: restaurantOrders.deliveryPin })
+        .from(restaurantOrders)
+        .where(eq(restaurantOrders.id, a.restaurantOrderId));
+      if (!order?.pin) return null;
+      if (a.pinAttempts >= DELIVERY_PIN_ATTEMPTS) return DeliveryErrors.pinLocked();
+      if (safeEqual(order.pin, pin)) return null;
+      await tx
+        .update(deliveryAssignments)
+        .set({ pinAttempts: a.pinAttempts + 1 })
+        .where(eq(deliveryAssignments.id, a.id));
+      const left = DELIVERY_PIN_ATTEMPTS - a.pinAttempts - 1;
+      return left > 0 ? DeliveryErrors.pinInvalid(left) : DeliveryErrors.pinLocked();
+    });
+    if (failure) throw failure;
+  }
+
+  const handoverOf = (order: RestaurantOrder, body: CompleteTaskBody): HandoverMethod | null =>
+    order.deliveryPin ? (body.pin ? 'pin' : (body.handover ?? 'unconfirmed')) : null;
+
   function requireStatus(a: DeliveryAssignment, from: readonly AssignmentStatus[]) {
     if (!from.includes(a.status)) {
       throw DeliveryErrors.stateConflict({ status: a.status, version: a.version });
@@ -528,10 +577,15 @@ export function createDeliveryService({ db, access }: { db: Db; access: AccessSe
      * collection is recorded against the driver's open shift, and the order completes.
      */
     async complete(driver: MerchantAccess, id: string, body: CompleteTaskBody, now = new Date()) {
+      await checkPin(driver, id, body.pin);
       return driverStep(driver, id, async (tx, a) => {
         if (a.status === 'delivered') return;
         requireStatus(a, ['out_for_delivery']);
         const order = (await lockOrder(tx, a.restaurantOrderId))!;
+        // F37: an age-restricted order goes to a person who showed ID, never to a doorstep.
+        if (order.minAge && (!body.idChecked || body.handover === 'left_at_door')) {
+          throw DeliveryErrors.idCheckRequired(order.minAge);
+        }
         const [payment] = await tx
           .select()
           .from(payments)
@@ -562,7 +616,11 @@ export function createDeliveryService({ db, access }: { db: Db; access: AccessSe
         await moveAssignment(tx, a, 'delivered', driverActor(driver), {
           now,
           version: body.version,
-          set: { deliveredAt: now },
+          set: {
+            deliveredAt: now,
+            handover: handoverOf(order, body),
+            idCheckedAt: order.minAge ? now : null,
+          },
         });
         await transition(tx, order, 'delivered', driverOrderActor(driver), { now });
       });

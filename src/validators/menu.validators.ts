@@ -89,6 +89,11 @@ const itemFields = {
     .optional(),
   deliveryAllowed: z.boolean().optional(),
   pickupAllowed: z.boolean().optional(),
+  /** F37: the buyer's minimum age (Danish law: alcohol 16 up to 6 %, else 18; tobacco 18). */
+  minAge: z
+    .union([z.literal(16), z.literal(18)])
+    .nullable()
+    .optional(),
   /** A ready upload (purpose menu_item) of this restaurant; null removes the photo. */
   imageMediaId: z.uuid().nullable().optional(),
 };

@@ -32,6 +32,8 @@ export const users = pgTable(
     id: idColumn(),
     email: citext('email'),
     emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+    /** F31: a new address waiting for its code; the current one stays in use until then. */
+    pendingEmail: citext('pending_email'),
     phoneE164: text('phone_e164'),
     phoneVerifiedAt: timestamp('phone_verified_at', { withTimezone: true }),
     passwordHash: text('password_hash'),

@@ -1,7 +1,7 @@
-import { Router, type Request } from 'express';
+import express, { Router, type Request } from 'express';
 import type { AppDeps } from '../app-deps.js';
 import type { createAuthController } from '../controllers/auth.controller.js';
-import type { createGoogleAuthController } from '../controllers/google-auth.controller.js';
+import type { OAuthController } from '../controllers/oauth.controller.js';
 import type { createStaffController } from '../controllers/staff.controller.js';
 import { PAIRING_RATE_LIMIT } from '../config/staff.js';
 import { acceptInviteBody, pairDeviceBody } from '../validators/staff.validators.js';
@@ -10,10 +10,13 @@ import { sha256 } from '../utils/crypto.js';
 import { rateLimit } from '../middlewares/rateLimit.js';
 import { validate } from '../middlewares/validate.js';
 import {
+  changeEmailBody,
+  confirmEmailBody,
   forgotPasswordBody,
   loginBody,
   otpRequestBody,
   otpVerifyBody,
+  profileBody,
   registerBody,
   resendVerificationBody,
   resetPasswordBody,
@@ -127,19 +130,24 @@ export function authRoutes(deps: AppDeps, controller: ReturnType<typeof createAu
 }
 
 /**
- * Sign in with Google (F02 §13). Browser navigations: start sends the browser to Google, the
- * callback signs in and redirects to the web app. Under /auth.
+ * Sign in with Google (F02 §13) and Apple (F36). Browser navigations: start sends the browser to
+ * the provider, the callback signs in and redirects to the web app. Under /auth.
  */
-export function googleAuthRoutes(
-  deps: AppDeps,
-  controller: ReturnType<typeof createGoogleAuthController>,
-) {
+export function oauthRoutes(deps: AppDeps, controller: OAuthController) {
   const router = Router();
   const limit = (keyPrefix: string) =>
     rateLimit(deps.redis, { keyPrefix, points: 30, durationSeconds: 15 * MIN, failOpen: false });
   router.get('/providers', controller.providers);
-  router.get('/google/start', limit('auth:google-start:ip'), controller.start);
-  router.get('/google/callback', limit('auth:google-callback:ip'), controller.callback);
+  router.get('/google/start', limit('auth:google-start:ip'), controller.google.start);
+  router.get('/google/callback', limit('auth:google-callback:ip'), controller.google.callback);
+  router.get('/apple/start', limit('auth:apple-start:ip'), controller.apple.start);
+  router.get('/apple/callback', limit('auth:apple-callback:ip'), controller.apple.callback);
+  router.post(
+    '/apple/callback',
+    limit('auth:apple-form:ip'),
+    express.urlencoded({ extended: false, limit: '20kb' }),
+    controller.apple.form,
+  );
   return router;
 }
 
@@ -173,8 +181,33 @@ export function staffAuthRoutes(
   return router;
 }
 
-export function meRoutes(controller: ReturnType<typeof createAuthController>) {
+export function meRoutes(deps: AppDeps, controller: ReturnType<typeof createAuthController>) {
   const router = Router();
+  const perUser = (keyPrefix: string, points: number, durationSeconds: number) =>
+    rateLimit(deps.redis, {
+      keyPrefix,
+      points,
+      durationSeconds,
+      failOpen: false,
+      key: (req) => req.auth?.userId ?? req.ip ?? 'unknown',
+    });
   router.get('/session', requireAuth, controller.session);
+  // F31: own name and email.
+  router.patch('/profile', requireAuth, validate({ body: profileBody }), controller.updateProfile);
+  router.post(
+    '/email/change',
+    requireAuth,
+    perUser('me:email-change', 5, 60 * MIN),
+    validate({ body: changeEmailBody }),
+    controller.changeEmail,
+  );
+  router.post(
+    '/email/confirm',
+    requireAuth,
+    perUser('me:email-confirm', 10, 15 * MIN),
+    validate({ body: confirmEmailBody }),
+    controller.confirmEmail,
+  );
+  router.delete('/email/change', requireAuth, controller.cancelEmailChange);
   return router;
 }

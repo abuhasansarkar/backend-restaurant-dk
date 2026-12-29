@@ -11,6 +11,7 @@ import { loadEnv } from './config/env.js';
 import { logger } from './config/logger.js';
 import {
   createAddressProvider,
+  createAppleProvider,
   createBreachChecker,
   createMailer,
   createObjectStorage,
@@ -189,12 +190,14 @@ const outboxMetricsTimer = setInterval(() => {
 // F25: online payment providers (refunds, expiry, reconciliation).
 const paymentProviders = createPaymentProviders(env);
 
+const apple = createAppleProvider(env);
 const domainEventsWorker = new Worker<DomainEventJob>(
   QUEUES.domainEvents,
   async (job) => {
     await handleDomainEvent(job.data, {
       db,
       payments: paymentProviders,
+      apple,
       mailer,
       sms,
       realtime,

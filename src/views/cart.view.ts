@@ -1,6 +1,6 @@
 import type { CartView } from '../services/cart.service.js';
 import type { CartIssue, PricedGroup, PricedLine } from '../services/pricing.service.js';
-import { INFORMATIONAL_ISSUES } from '../services/pricing.service.js';
+import { INFORMATIONAL_ISSUES, lineMinAge } from '../services/pricing.service.js';
 import { imageOf, type PublicUrl } from './media.view.js';
 
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
@@ -54,6 +54,12 @@ export const comboLineView = (l: PricedLine) => {
   return { id: l.line.comboId, priceOre: l.combo?.priceOre ?? null, components };
 };
 
+const participantName = (l: PricedLine, view: CartView) =>
+  l.line.participantId
+    ? (view.groupOrders.flatMap((g) => g.participants).find((p) => p.id === l.line.participantId)
+        ?.name ?? null)
+    : null;
+
 const lineView = (l: PricedLine, view: CartView, url: PublicUrl) => ({
   id: l.line.id,
   itemId: l.line.itemId,
@@ -86,6 +92,9 @@ const lineView = (l: PricedLine, view: CartView, url: PublicUrl) => ({
   combo: comboLineView(l),
   qty: l.line.qty,
   note: l.line.note,
+  /** F39: the person in a group order it is for; null = the cart's owner. */
+  forName: participantName(l, view),
+  minAge: lineMinAge(l),
   available: l.available,
   unitPriceOre: l.unitPriceOre,
   lineTotalOre: l.lineTotalOre,
@@ -121,6 +130,14 @@ export const cartView = (view: CartView, url: PublicUrl) => ({
       }
     : null,
   groups: view.quote.groups.map((g) => groupView(g, view, url)),
+  /** F39: running group orders; `token` is the link others join with. */
+  groupOrders: view.groupOrders.map(({ group, participants }) => ({
+    restaurantId: group.restaurantId,
+    token: group.token,
+    hostName: group.hostName,
+    status: group.status,
+    participants: participants.map((p) => ({ id: p.id, name: p.name })),
+  })),
   subtotalOre: view.quote.subtotalOre,
   deliveryFeeOre: view.quote.deliveryFeeOre,
   totalOre: view.quote.totalOre,

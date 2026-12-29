@@ -99,6 +99,14 @@ const variables: Record<string, string> = {
   cartOptionIds: '[]',
   cartLineId: '',
   cartRestaurantId: '',
+  groupToken: '',
+  groupKey: '',
+  participantId: '',
+  groupLineId: '',
+  complaintPhotoId: '',
+  orderItemId: '',
+  changeQty: '1',
+  loyaltyVersion: '0',
   checkoutExpectedTotal: '0',
   idempotencyKey: 'pm-first-checkout',
   checkoutId: '',
@@ -335,6 +343,22 @@ function saveIds(method: string, path: string): string[] {
       "if (g) { pm.collectionVariables.set('cartRestaurantId', g.restaurant.id); const l = g.lines[g.lines.length - 1]; if (l) pm.collectionVariables.set('cartLineId', l.id); }",
     );
   }
+  // F39: the shared list; the key and the line belong to the person who joined.
+  if (path.startsWith('/api/v1/cart/restaurants/') && path.endsWith('/group'))
+    lines.push(...set('groupToken', '(b.groupOrders || [])[0] && b.groupOrders[0].token'));
+  if (is('POST', '/group-orders/{token}/join'))
+    lines.push(...set('groupKey', 'b.key'), ...set('participantId', 'b.me && b.me.id'));
+  if (is('POST', '/group-orders/{token}/items'))
+    lines.push(
+      ...set(
+        'groupLineId',
+        '((b.lines || []).find((l) => b.me && l.participantId === b.me.id) || {}).id',
+      ),
+    );
+  // F32, F40
+  if (is('POST', '/complaints/photos')) lines.push(...set('complaintPhotoId', 'b.id'));
+  if (path.endsWith('/loyalty'))
+    lines.push(...set('loyaltyVersion', 'String(b.program ? b.program.version : 0)'));
   if (is('POST', '/checkouts/quote'))
     lines.push(
       ...set('checkoutExpectedTotal', '(b.groups || [])[0] && String(b.groups[0].totalOre)'),
@@ -404,7 +428,12 @@ function saveIds(method: string, path: string): string[] {
   if (is('GET', '/shifts/current'))
     lines.push(...set('shiftId', '(b.items || [])[0] && b.items[0].id'));
   if (path.startsWith('/api/v1/merchant/') && path.includes('/orders/{orderId}'))
-    lines.push(...set('orderVersion', 'b.version && String(b.version)'));
+    lines.push(
+      ...set('orderVersion', 'b.version && String(b.version)'),
+      // F34: a line that can be lowered by one.
+      'const many = (b.items || []).find((i) => i.qty > 1);',
+      "if (many) { pm.collectionVariables.set('orderItemId', many.id); pm.collectionVariables.set('changeQty', String(many.qty - 1)); }",
+    );
   if (is('GET', '/reports/statements'))
     lines.push(...set('statementPeriod', '(b.items || [])[0] && b.items[0].period'));
   if (is('GET', '/kitchen/orders/{orderId}/ticket'))
@@ -784,6 +813,41 @@ const BODIES: Record<string, unknown> = {
   [`POST ${R}/kitchen/orders/{orderId}/status`]: rawJson(
     '{\n  "to": "preparing",\n  "version": {{orderVersion}}\n}',
   ),
+  // F34: one less of a line; a replacement also needs `customerAgreed: true`.
+  [`POST ${R}/orders/{orderId}/changes`]: rawJson(
+    '{\n  "version": {{orderVersion}},\n  "items": [{ "orderItemId": "{{orderItemId}}", "qty": {{changeQty}} }],\n  "customerAgreed": true\n}',
+  ),
+  // F38
+  [`POST ${R}/orders/{orderId}/messages`]: { text: 'Det ordner vi. Maden er klar kl. 18.30.' },
+  'POST /api/v1/orders/{orderId}/messages': { text: 'Kan jeg få pizzaen uden løg?' },
+  // F40
+  [`PUT ${R}/loyalty`]: rawJson(
+    '{\n  "version": {{loyaltyVersion}},\n  "active": true,\n  "ordersRequired": 10,\n  "minOrderOre": 5000,\n  "rewardType": "fixed",\n  "rewardAmountOre": 5000,\n  "rewardValidDays": 90\n}',
+  ),
+  // F39
+  'POST /api/v1/cart/restaurants/{restaurantId}/group': { hostName: 'Mette' },
+  'PATCH /api/v1/cart/restaurants/{restaurantId}/group': { status: 'open' },
+  'POST /api/v1/group-orders/{token}/join': rawJson('{\n  "name": "Anna {{$randomInt}}"\n}'),
+  'POST /api/v1/group-orders/{token}/items': rawJson(
+    '{\n  "itemId": "{{cartItemId}}",\n  "optionIds": {{cartOptionIds}},\n  "qty": 1\n}',
+  ),
+  'PATCH /api/v1/group-orders/{token}/items/{lineId}': { qty: 2, note: 'Ekstra ost' },
+  // F31
+  // F36: the token iOS gave the app (only the iPhone app can make one).
+  'POST /api/v1/mobile/auth/apple': {
+    identityToken: '<identity token from iOS>',
+    nonce: 'replace-with-the-raw-nonce-of-32-characters',
+    firstName: 'Mette',
+    lastName: 'Hansen',
+    locale: 'da',
+  },
+  'PATCH /api/v1/me/profile': { firstName: 'Mette', lastName: 'Hansen' },
+  'POST /api/v1/me/email/change': rawJson(
+    '{\n  "email": "ny.{{customerEmail}}",\n  "password": "{{password}}"\n}',
+  ),
+  'POST /api/v1/me/email/confirm': { code: '123456' },
+  // F32
+  'POST /api/v1/orders/{orderId}/complaints/photos': { contentType: 'image/jpeg', size: 250000 },
   [`POST ${R}/orders/{orderId}/reject`]: rawJson(
     '{\n  "reason": "too_busy",\n  "note": "Fuld ovn",\n  "version": {{orderVersion}}\n}',
   ),
@@ -1185,6 +1249,9 @@ const IDS: Record<string, string> = {
 function pathVar(path: string, name: string): string {
   if (name === 'addressId') return 'savedAddressId';
   if (name === 'membershipId') return 'staffMembershipId';
+  if (name === 'token') return 'groupToken';
+  if (name === 'photoId') return 'complaintPhotoId';
+  if (name === 'lineId' && path.includes('/group-orders/')) return 'groupLineId';
   if (name === 'lineId') return 'cartLineId';
   if (name === 'restaurantId' && path.startsWith('/api/v1/cart/')) return 'cartRestaurantId';
   if (name === 'itemId' && path.includes('/kitchen/')) return 'kitchenItemId';
@@ -1278,7 +1345,8 @@ function folderOf(path: string, op: Operation): string {
   if (path.endsWith('/tracking')) return '4d · Delivery (manager + driver)';
   if (path === '/api/v1/admin/metrics/worker') return '8 · Admin (sign in as admin)';
   // Reports first (`/reports/drivers` is not the delivery folder).
-  if (path.includes('/reports/')) return '4e · Merchant · Payments, cash & reports';
+  if (path.includes('/reports/') || path === '/api/v1/merchant/overview')
+    return '4e · Merchant · Payments, cash & reports';
   // F25: support's refund of an online order (not the restaurant's refund endpoint).
   if (path === '/api/v1/admin/orders/{orderId}/refunds') return '8 · Admin (sign in as admin)';
   if (
@@ -1305,7 +1373,7 @@ function folderOf(path: string, op: Operation): string {
     return '2e · Notifications, reviews & favourites (customer)';
   if (tag === 'Health' || tag === 'Public') return '2 · Public';
   if (tag === 'Addresses') return '2b · Addresses (customer)';
-  if (tag === 'Cart') return '2c · Cart (customer)';
+  if (tag === 'Cart' || tag === 'Group orders') return '2c · Cart (customer)';
   if (tag === 'Checkout') return '2d · Checkout (customer)';
   if (tag === 'Auth' || tag === 'Me') return '1 · Auth';
   if (tag === 'Admin') return '8 · Admin (sign in as admin)';
@@ -1349,6 +1417,9 @@ function request(method: string, path: string, op: Operation) {
     });
   const content = op.requestBody?.content ?? {};
   const header: { key: string; value: string }[] = [...(HEADERS[key] ?? [])];
+  // F39: the person's own key, from "Join with a name".
+  if (path.startsWith('/api/v1/group-orders/') && !path.endsWith('/join'))
+    header.push({ key: 'X-Group-Key', value: '{{groupKey}}' });
   let body: Json | undefined;
   const given = BODIES[key];
   if (typeof given === 'string' || (!content['application/json'] && content['text/csv'])) {
@@ -1717,6 +1788,15 @@ const CART_ORDER = [
   'PUT /api/v1/cart/restaurants/{restaurantId}/prefs',
   'GET /api/v1/cart/restaurants/{restaurantId}/slots',
   'POST /api/v1/cart/merge',
+  'POST /api/v1/cart/restaurants/{restaurantId}/group',
+  'GET /api/v1/group-orders/{token}',
+  'POST /api/v1/group-orders/{token}/join',
+  'POST /api/v1/group-orders/{token}/items',
+  'PATCH /api/v1/group-orders/{token}/items/{lineId}',
+  'DELETE /api/v1/group-orders/{token}/items/{lineId}',
+  'PATCH /api/v1/cart/restaurants/{restaurantId}/group',
+  'DELETE /api/v1/cart/restaurants/{restaurantId}/group/participants/{participantId}',
+  'DELETE /api/v1/cart/restaurants/{restaurantId}/group',
   'DELETE /api/v1/cart/items/{lineId}',
   'DELETE /api/v1/cart/restaurants/{restaurantId}',
 ];
@@ -1736,6 +1816,9 @@ const ORDER_ORDER = [
   `GET ${R}/orders`,
   `GET ${R}/orders/{orderId}`,
   `POST ${R}/orders/{orderId}/accept`,
+  `POST ${R}/orders/{orderId}/changes`,
+  `GET ${R}/orders/{orderId}/messages`,
+  `POST ${R}/orders/{orderId}/messages`,
   `POST ${R}/orders/{orderId}/status`,
   `POST ${R}/orders/{orderId}/reject`,
 ];
@@ -2162,6 +2245,7 @@ for (const [folder, list] of entries) {
       by(`GET ${R}/payments/export`),
       by(`POST ${S}/{shiftId}/adjustments`),
       // Reports (F20): managers read the first five; the CSV and statements are the owner's.
+      by('GET /api/v1/merchant/overview'),
       by(`GET ${R}/reports/summary`),
       by(`GET ${R}/reports/items`),
       by(`GET ${R}/reports/fulfilment`),

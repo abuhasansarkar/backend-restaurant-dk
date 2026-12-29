@@ -3,6 +3,7 @@ import { IDEMPOTENCY_KEY_PATTERN } from '../config/checkout.js';
 import { hasPermission, type RestaurantTenantContext } from '../middlewares/tenant.js';
 import { auditContextFromRequest } from '../services/audit.service.js';
 import type { IdempotencyService } from '../services/idempotency.service.js';
+import type { OrderChangeService } from '../services/order-change.service.js';
 import type { OrderService, StaffContext } from '../services/order.service.js';
 import { sha256 } from '../utils/crypto.js';
 import { AppError } from '../utils/errors.js';
@@ -10,13 +11,14 @@ import { stableStringify } from '../utils/order-number.js';
 import type {
   AcceptOrderBody,
   AdminCancelBody,
+  ChangeOrderBody,
   CustomerCancelBody,
   MerchantOrdersQuery,
   OrderStatusBody,
   RejectOrderBody,
 } from '../validators/order.validators.js';
 import { encodeOrderCursor } from '../validators/order.validators.js';
-import { orderView } from '../views/checkout.view.js';
+import { customerOrderView } from '../views/checkout.view.js';
 import { merchantOrderDetailView, merchantOrderView } from '../views/order.view.js';
 import { actorOf } from './checkout.controller.js';
 
@@ -33,9 +35,11 @@ export function staffContext(req: Request): StaffContext {
 
 export function createOrderController({
   orders,
+  changes,
   idempotency,
 }: {
   orders: OrderService;
+  changes: OrderChangeService;
   idempotency: IdempotencyService;
 }) {
   const params = (req: Request) => req.valid.params as { restaurantId: string; orderId: string };
@@ -128,13 +132,35 @@ export function createOrderController({
       ),
     );
 
+  /** F34: remove, lower or replace lines. */
+  const change: RequestHandler = async (req, res) =>
+    maybeIdempotent(req, res, 'order.change', async () =>
+      merchantOrderDetailView(
+        await changes.change(
+          staffContext(req),
+          auditContextFromRequest(req),
+          params(req).orderId,
+          req.valid.body as ChangeOrderBody,
+        ),
+      ),
+    );
+
   /** POST /orders/:orderId/cancel — the customer or guest who placed it. */
   const cancelByCustomer: RequestHandler = async (req, res) => {
     const { orderId } = req.valid.params as { orderId: string };
     const body = req.valid.body as CustomerCancelBody;
     const order = await orders.cancelByCustomer(actorOf(req), orderId, body.version);
     res.set('Cache-Control', 'private, no-store');
-    res.json(orderView({ order, slug: null, payment: null, items: [] }));
+    res.json(
+      customerOrderView({
+        order,
+        slug: null,
+        payment: null,
+        items: [],
+        changes: [],
+        unread: { customer: 0, restaurant: 0 },
+      }),
+    );
   };
 
   /** POST /admin/orders/:orderId/cancel — support, with a reason (audited). */
@@ -148,7 +174,7 @@ export function createOrderController({
     res.json(merchantOrderDetailView(detail));
   };
 
-  return { list, get, accept, reject, status, cancelByCustomer, cancelByAdmin };
+  return { list, get, accept, reject, status, change, cancelByCustomer, cancelByAdmin };
 }
 
 export type OrderController = ReturnType<typeof createOrderController>;

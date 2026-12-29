@@ -6,6 +6,9 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppDeps } from '../app-deps.js';
 import type { createAuthController } from '../controllers/auth.controller.js';
+import type { OAuthController } from '../controllers/oauth.controller.js';
+import { rateLimit } from '../middlewares/rateLimit.js';
+import { appleNativeBody } from '../validators/auth.validators.js';
 import { COOKIES } from '../utils/cookies.js';
 import { Errors } from '../utils/errors.js';
 import { validate } from '../middlewares/validate.js';
@@ -42,6 +45,7 @@ export const point = z.object({
 export function mobileRoutes(
   deps: AppDeps,
   auth: ReturnType<typeof createAuthController>,
+  oauth: OAuthController,
   access: AccessService,
 ) {
   const router = Router();
@@ -62,7 +66,9 @@ export function mobileRoutes(
       if (
         !res.locals.mobile ||
         req.method !== 'POST' ||
-        !['/login', '/refresh', '/logout', '/otp/verify', '/google/exchange'].includes(req.path)
+        !['/login', '/refresh', '/logout', '/otp/verify', '/google/exchange', '/apple'].includes(
+          req.path,
+        )
       )
         return next(Errors.notFound());
       next();
@@ -78,6 +84,17 @@ export function mobileRoutes(
     '/mobile/auth/google/exchange',
     validate({ body: exchangeInput }),
     auth.exchangeGoogle(deps.redis),
+  );
+  router.post(
+    '/mobile/auth/apple',
+    rateLimit(deps.redis, {
+      keyPrefix: 'auth:apple-native:ip',
+      points: 20,
+      durationSeconds: 15 * 60,
+      failOpen: false,
+    }),
+    validate({ body: appleNativeBody }),
+    auth.appleNative(oauth),
   );
   router.put(
     '/me/native-device',

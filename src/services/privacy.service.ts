@@ -13,7 +13,8 @@ import {
   RETENTION,
 } from '../config/privacy.js';
 import { customerAddresses } from '../models/addresses.js';
-import { complaints } from '../models/admin.js';
+import { complaintPhotos, complaints } from '../models/admin.js';
+import { media } from '../models/media.js';
 import { emailTokens, otpCodes, refreshTokens, userIdentities } from '../models/auth.js';
 import { carts } from '../models/cart.js';
 import { deliveryAssignments, refunds } from '../models/delivery.js';
@@ -23,6 +24,9 @@ import {
   membershipRestaurantRoles,
   restaurants,
 } from '../models/merchants.js';
+import { coupons } from '../models/coupons.js';
+import { loyaltyCards, loyaltyStamps } from '../models/loyalty.js';
+import { orderMessages } from '../models/messages.js';
 import { notifications, pushSubscriptions } from '../models/notifications.js';
 import {
   checkouts,
@@ -155,6 +159,30 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
           ),
         )
     : [];
+  const chatRows = orderRows.length
+    ? await db
+        .select()
+        .from(orderMessages)
+        .where(
+          inArray(
+            orderMessages.restaurantOrderId,
+            orderRows.map((o) => o.id),
+          ),
+        )
+        .orderBy(orderMessages.createdAt)
+    : [];
+  const [cardRows, rewardRows] = await Promise.all([
+    db
+      .select({ card: loyaltyCards, restaurant: restaurants.name })
+      .from(loyaltyCards)
+      .innerJoin(restaurants, eq(restaurants.id, loyaltyCards.restaurantId))
+      .where(eq(loyaltyCards.customerUserId, userId)),
+    db
+      .select({ coupon: coupons, restaurant: restaurants.name })
+      .from(coupons)
+      .innerJoin(restaurants, eq(restaurants.id, coupons.restaurantId))
+      .where(eq(coupons.customerUserId, userId)),
+  ]);
   const roles = memberships.length
     ? await db
         .select({ role: membershipRestaurantRoles, restaurant: restaurants.name })
@@ -199,6 +227,7 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
       id: user.id,
       email: user.email,
       emailVerifiedAt: iso(user.emailVerifiedAt),
+      pendingEmail: user.pendingEmail,
       phone: user.phoneE164,
       phoneVerifiedAt: iso(user.phoneVerifiedAt),
       firstName: user.firstName,
@@ -243,7 +272,7 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
       asGuest: c.customerId === null,
       orders: parts
         .filter((p) => p.order.checkoutId === c.id)
-        .map(({ order: o, payment, items }) => ({
+        .map(({ order: o, payment, items, changes }) => ({
           orderNumber: o.orderNumber,
           restaurant: o.restaurantSnapshot.name,
           fulfilment: o.fulfilment,
@@ -259,7 +288,17 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
             unitPriceOre: item.unitPriceOre,
             lineTotalOre: item.lineTotalOre,
             note: item.note,
+            forName: item.forName,
           })),
+          changes: changes.map((x) => ({
+            at: x.createdAt.toISOString(),
+            lines: x.lines,
+            amountOre: x.amountOre,
+            refundOre: x.refundOre,
+          })),
+          messages: chatRows
+            .filter((m) => m.restaurantOrderId === o.id)
+            .map((m) => ({ from: m.sender, text: m.text, at: m.createdAt.toISOString() })),
           itemsSubtotalOre: o.itemsSubtotalOre,
           deliveryFeeOre: o.deliveryFeeOre,
           serviceFeeOre: o.serviceFeeOre,
@@ -302,6 +341,17 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
       reason: r.reason,
       note: r.note,
       createdAt: r.createdAt.toISOString(),
+    })),
+    stampCards: cardRows.map(({ card, restaurant }) => ({
+      restaurant,
+      stamps: card.stamps,
+      rewardsEarned: card.rewardsEarned,
+    })),
+    rewards: rewardRows.map(({ coupon: c, restaurant }) => ({
+      restaurant,
+      code: c.code,
+      validUntil: iso(c.validUntil),
+      used: c.usedCount > 0,
     })),
     favorites: favoriteRows.map((f) => ({ restaurant: f.restaurant, since: f.at.toISOString() })),
     consents: consentRows.map((c) => ({
@@ -394,6 +444,32 @@ export async function processExport(
 
 // ---------- anonymisation ----------
 
+/** F32: deletes the photos of these complaints; without an owner, the hourly cleanup removes the files. */
+async function removeComplaintPhotos(tx: DbOrTx, where: SQL) {
+  const gone = await tx
+    .delete(complaintPhotos)
+    .where(
+      inArray(
+        complaintPhotos.complaintId,
+        tx.select({ id: complaints.id }).from(complaints).where(where),
+      ),
+    )
+    .returning({ id: complaintPhotos.id });
+  if (!gone.length) return;
+  await tx
+    .update(media)
+    .set({ attachedToType: null, attachedToId: null, attachedAt: null })
+    .where(
+      and(
+        eq(media.attachedToType, 'complaint_photo'),
+        inArray(
+          media.attachedToId,
+          gone.map((g) => g.id),
+        ),
+      ),
+    );
+}
+
 /**
  * Removes a deleted account's personal data (F22 §3). Orders stay for the restaurants'
  * bookkeeping (amounts, items, dates, restaurant) without the customer's name, phone, address or
@@ -413,8 +489,21 @@ export async function anonymiseUser(db: Db, userId: string, now = new Date()): P
       .where(inArray(restaurantOrders.checkoutId, theirCheckouts));
     await tx
       .update(orderItems)
-      .set({ note: null })
-      .where(and(inArray(orderItems.restaurantOrderId, theirOrders), isNotNull(orderItems.note)));
+      .set({ note: null, forName: null })
+      .where(
+        and(
+          inArray(orderItems.restaurantOrderId, theirOrders),
+          or(isNotNull(orderItems.note), isNotNull(orderItems.forName)),
+        ),
+      );
+    // F38: the whole conversation about their orders; F40: cards, and rewards nobody else can use.
+    await tx.delete(orderMessages).where(inArray(orderMessages.restaurantOrderId, theirOrders));
+    await tx.delete(loyaltyCards).where(eq(loyaltyCards.customerUserId, userId));
+    await tx.delete(loyaltyStamps).where(eq(loyaltyStamps.customerUserId, userId));
+    await tx
+      .update(coupons)
+      .set({ active: false, deletedAt: now, updatedAt: now })
+      .where(and(eq(coupons.customerUserId, userId), isNull(coupons.deletedAt)));
     await tx
       .update(restaurantOrders)
       .set({ contact: DELETED_CONTACT, address: null, addressPoint: null, note: null })
@@ -423,6 +512,15 @@ export async function anonymiseUser(db: Db, userId: string, now = new Date()): P
       .update(checkouts)
       .set({ contact: DELETED_CONTACT, contactPhone: '' })
       .where(checkoutsOf(user));
+
+    // F32: complaint photos go (the cleanup deletes the files); the written case stays for disputes.
+    await removeComplaintPhotos(
+      tx,
+      or(
+        inArray(complaints.restaurantOrderId, theirOrders),
+        eq(complaints.customerUserId, userId),
+      )!,
+    );
 
     await tx.delete(customerAddresses).where(eq(customerAddresses.customerId, userId));
     await tx.delete(carts).where(eq(carts.customerId, userId));
@@ -484,6 +582,7 @@ export async function anonymiseUser(db: Db, userId: string, now = new Date()): P
         phoneE164: null,
         phoneVerifiedAt: null,
         passwordHash: null,
+        pendingEmail: null,
         firstName: DELETED_NAME,
         lastName: null,
         updatedAt: now,
@@ -528,7 +627,7 @@ export async function runRetentionSweep(db: Db, now = new Date()) {
     await db.transaction(async (tx) => {
       await tx
         .update(orderItems)
-        .set({ note: null })
+        .set({ note: null, forName: null })
         .where(
           inArray(
             orderItems.restaurantOrderId,
@@ -548,6 +647,20 @@ export async function runRetentionSweep(db: Db, now = new Date()) {
         .where(inArray(checkouts.id, guestIds));
     });
   }
+
+  await db.transaction((tx) =>
+    removeComplaintPhotos(
+      tx,
+      and(
+        eq(complaints.status, 'resolved'),
+        lte(complaints.resolvedAt, daysAgo(now, RETENTION.complaintPhotoDays)),
+      )!,
+    ),
+  );
+
+  await db
+    .delete(orderMessages)
+    .where(lte(orderMessages.createdAt, daysAgo(now, RETENTION.orderMessageDays)));
 
   const notificationsDeleted = await db
     .delete(notifications)
@@ -794,7 +907,20 @@ export function createPrivacyService(deps: { db: Db; otp: OtpService; encryption
           .set({ status: 'deleted', updatedAt: now })
           .where(eq(users.id, userId));
         await tx.delete(refreshTokens).where(eq(refreshTokens.userId, userId));
-        await tx.delete(userIdentities).where(eq(userIdentities.userId, userId));
+        // Apple wants its tokens revoked when the account goes (the worker does it, with retries).
+        const gone = await tx
+          .delete(userIdentities)
+          .where(eq(userIdentities.userId, userId))
+          .returning({ tokenEnc: userIdentities.refreshTokenEnc });
+        for (const { tokenEnc } of gone) {
+          if (!tokenEnc) continue;
+          await enqueueEvent(tx, {
+            aggregate: 'user',
+            aggregateId: userId,
+            eventType: PRIVACY_EVENTS.appleRevoke,
+            payload: { userId, tokenEnc },
+          });
+        }
         await tx
           .update(merchantMemberships)
           .set({ status: 'removed', updatedAt: now })

@@ -1,11 +1,14 @@
-import { asc, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { restaurants } from '../models/merchants.js';
+import { orderMessages, type MessageSender } from '../models/messages.js';
 import {
+  orderChanges,
   orderItemModifiers,
   orderItems,
   orderStatusHistory,
   payments,
   restaurantOrders,
+  type OrderChange,
   type OrderItem,
   type OrderItemModifier,
   type Payment,
@@ -18,11 +21,15 @@ export interface OrderWithParts {
   slug: string | null;
   payment: Payment | null;
   items: { item: OrderItem; modifiers: OrderItemModifier[] }[];
+  /** F34: what the restaurant removed or replaced, oldest first. */
+  changes: OrderChange[];
+  /** F38: unread chat messages, by who wrote them. */
+  unread: Record<MessageSender, number>;
 }
 
 export type StatusHistoryRow = typeof orderStatusHistory.$inferSelect;
 
-/** Payments, items and modifiers for these orders (three queries, whatever the count). */
+/** Payments, items, modifiers, changes and unread messages for these orders (five queries, whatever the count). */
 export async function loadOrderParts(
   db: DbOrTx,
   orders: { order: RestaurantOrder; slug: string | null }[],
@@ -46,6 +53,22 @@ export async function loadOrderParts(
           ),
         )
     : [];
+  const changes = await db
+    .select()
+    .from(orderChanges)
+    .where(inArray(orderChanges.restaurantOrderId, ids))
+    .orderBy(asc(orderChanges.createdAt), asc(orderChanges.id));
+  const unread = await db
+    .select({
+      orderId: orderMessages.restaurantOrderId,
+      sender: orderMessages.sender,
+      n: sql<number>`count(*)::int`,
+    })
+    .from(orderMessages)
+    .where(and(inArray(orderMessages.restaurantOrderId, ids), isNull(orderMessages.readAt)))
+    .groupBy(orderMessages.restaurantOrderId, orderMessages.sender);
+  const unreadFrom = (orderId: string, sender: MessageSender) =>
+    unread.find((u) => u.orderId === orderId && u.sender === sender)?.n ?? 0;
   return orders.map(({ order, slug }) => ({
     order,
     slug,
@@ -53,6 +76,11 @@ export async function loadOrderParts(
     items: items
       .filter((i) => i.restaurantOrderId === order.id)
       .map((item) => ({ item, modifiers: mods.filter((m) => m.orderItemId === item.id) })),
+    changes: changes.filter((c) => c.restaurantOrderId === order.id),
+    unread: {
+      customer: unreadFrom(order.id, 'customer'),
+      restaurant: unreadFrom(order.id, 'restaurant'),
+    },
   }));
 }
 

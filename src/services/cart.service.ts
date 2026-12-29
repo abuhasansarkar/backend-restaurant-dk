@@ -1,5 +1,5 @@
 import { getSetting } from './settings.service.js';
-import { and, asc, count, eq, isNull, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import {
   CART_QTY,
@@ -13,10 +13,14 @@ import {
   cartItems,
   cartRestaurantPrefs,
   carts,
+  groupOrderParticipants,
+  groupOrders,
   type Cart,
   type CartAddress,
   type CartItem,
   type Fulfilment,
+  type GroupOrder,
+  type GroupOrderParticipant,
 } from '../models/cart.js';
 import type { Media } from '../models/media.js';
 import { combos } from '../models/combos.js';
@@ -114,6 +118,23 @@ export type CartLineInput =
     }
   | { comboId: string; choices: ComboChoicePick[]; qty: number; note: string | null };
 
+/** A validated request body as a cart line. */
+export const cartLineInput = (body: AddCartItemBody): CartLineInput =>
+  body.comboId
+    ? {
+        comboId: body.comboId,
+        choices: body.choices ?? [],
+        qty: body.qty,
+        note: body.note ?? null,
+      }
+    : {
+        itemId: body.itemId!,
+        variantId: body.variantId ?? null,
+        optionIds: body.optionIds,
+        qty: body.qty,
+        note: body.note ?? null,
+      };
+
 /** Combo parts in a stable order: the same picks in any order are the same line. */
 const sortedPicks = (picks: readonly ComboChoicePick[]) =>
   [...picks].sort((a, b) =>
@@ -140,11 +161,18 @@ export function comboConfigHash(
   return sha256(['combo', comboId, parts, note ?? ''].join('|')).slice(0, 32);
 }
 
+/** F39: the same dish for another person in a group order is another line. */
+const forParticipant = (hash: string, participantId: string | null) =>
+  participantId ? sha256(`${hash}|${participantId}`).slice(0, 32) : hash;
+
 /** The hash of a stored line with another note. */
 const lineHash = (line: CartItem, note: string | null) =>
-  line.comboId
-    ? comboConfigHash(line.comboId, line.comboChoices ?? [], note)
-    : configHash(line.itemId!, line.variantId, line.optionIds, note);
+  forParticipant(
+    line.comboId
+      ? comboConfigHash(line.comboId, line.comboChoices ?? [], note)
+      : configHash(line.itemId!, line.variantId, line.optionIds, note),
+    line.participantId,
+  );
 
 /** A stored line as input again (guest-cart merge). */
 const asInput = (line: CartItem): CartLineInput =>
@@ -188,6 +216,8 @@ export interface CartView {
   /** Dish photos by menu item id (for the cart's line thumbnails). */
   itemImages: Map<string, Media>;
   comboImages: Map<string, Media>;
+  /** F39: group orders the owner started, with the people who joined. */
+  groupOrders: { group: GroupOrder; participants: GroupOrderParticipant[] }[];
 }
 
 export function createCartService({ db, addresses }: { db: Db; addresses: AddressService }) {
@@ -278,6 +308,30 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
     });
   }
 
+  async function groupsOf(tx: DbOrTx, cart: Cart | null): Promise<CartView['groupOrders']> {
+    if (!cart) return [];
+    const groups = await tx
+      .select()
+      .from(groupOrders)
+      .where(eq(groupOrders.cartId, cart.id))
+      .orderBy(asc(groupOrders.createdAt));
+    if (!groups.length) return [];
+    const people = await tx
+      .select()
+      .from(groupOrderParticipants)
+      .where(
+        inArray(
+          groupOrderParticipants.groupId,
+          groups.map((g) => g.id),
+        ),
+      )
+      .orderBy(asc(groupOrderParticipants.createdAt));
+    return groups.map((group) => ({
+      group,
+      participants: people.filter((p) => p.groupId === group.id),
+    }));
+  }
+
   async function view(tx: DbOrTx, cart: Cart | null, now: Date): Promise<CartView> {
     const quote = await quoteFor(tx, cart, now);
     const itemIds = [
@@ -300,7 +354,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
         ),
       ),
     ]);
-    return { cart, quote, logos, itemImages, comboImages };
+    return { cart, quote, logos, itemImages, comboImages, groupOrders: await groupsOf(tx, cart) };
   }
 
   /** Runs a cart change in a transaction; returns the new state (and a new guest token). */
@@ -439,11 +493,14 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
     cart: Cart,
     input: CartLineInput,
     now: Date,
+    /** F39: the person in a group order it is for (null: the cart's owner). */
+    participantId: string | null = null,
   ): Promise<CartItem> {
-    const { restaurant, unitPriceOre, hash, values } =
+    const { restaurant, unitPriceOre, values, ...config } =
       input.comboId !== undefined
         ? await comboLine(tx, input, now)
         : await itemLine(tx, input, now);
+    const hash = forParticipant(config.hash, participantId);
     const [existing] = await tx
       .select()
       .from(cartItems)
@@ -494,6 +551,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
         note: input.note,
         configHash: hash,
         priceSeenOre: unitPriceOre,
+        participantId,
       })
       .returning();
     return line!;
@@ -507,6 +565,104 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
       .limit(1);
     if (!line) throw Errors.notFound('Cart line');
     return line;
+  }
+
+  /** Another quantity or note; a note that makes it identical to another line merges them. */
+  async function updateLine(
+    tx: DbOrTx,
+    cart: Cart,
+    line: CartItem,
+    body: UpdateCartItemBody,
+    now: Date,
+  ) {
+    const note = body.note !== undefined ? body.note : line.note;
+    const qty = body.qty ?? line.qty;
+    const hash = lineHash(line, note);
+    if (hash !== line.configHash) {
+      const [twin] = await tx
+        .select()
+        .from(cartItems)
+        .where(
+          and(
+            eq(cartItems.cartId, cart.id),
+            eq(cartItems.restaurantId, line.restaurantId),
+            eq(cartItems.configHash, hash),
+            ne(cartItems.id, line.id),
+          ),
+        )
+        .limit(1);
+      if (twin) {
+        if (twin.qty + qty > CART_QTY.max) throw CartErrors.qtyLimit();
+        await tx
+          .update(cartItems)
+          .set({ qty: twin.qty + qty, updatedAt: now })
+          .where(eq(cartItems.id, twin.id));
+        await tx.delete(cartItems).where(eq(cartItems.id, line.id));
+        return;
+      }
+    }
+    await tx
+      .update(cartItems)
+      .set({ qty, note, configHash: hash, updatedAt: now })
+      .where(eq(cartItems.id, line.id));
+  }
+
+  async function removeLine(tx: DbOrTx, cart: Cart, line: CartItem) {
+    await tx.delete(cartItems).where(eq(cartItems.id, line.id));
+    await dropEmptyGroup(tx, cart.id, line.restaurantId);
+  }
+
+  /**
+   * F39: a guest host signs in. Their group orders and the others' lines move to the customer's
+   * cart, unless that cart already has one for the restaurant or no room for another restaurant.
+   */
+  async function moveGroupOrders(tx: DbOrTx, from: Cart, to: Cart) {
+    const max = await maxRestaurantsPerCheckout(tx);
+    for (const { group, participants } of await groupsOf(tx, from)) {
+      const [taken] = await tx
+        .select({ id: groupOrders.id })
+        .from(groupOrders)
+        .where(
+          and(eq(groupOrders.cartId, to.id), eq(groupOrders.restaurantId, group.restaurantId)),
+        );
+      const lines = await tx
+        .select({ id: cartItems.restaurantId })
+        .from(cartItems)
+        .where(and(eq(cartItems.cartId, to.id), ne(cartItems.restaurantId, group.restaurantId)));
+      if (taken || new Set(lines.map((l) => l.id)).size >= max) continue; // gone with the guest cart
+      await tx.update(groupOrders).set({ cartId: to.id }).where(eq(groupOrders.id, group.id));
+      if (!participants.length) continue;
+      const moved = await tx
+        .update(cartItems)
+        .set({ cartId: to.id })
+        .where(
+          and(
+            eq(cartItems.cartId, from.id),
+            inArray(
+              cartItems.participantId,
+              participants.map((p) => p.id),
+            ),
+          ),
+        )
+        .returning({ id: cartItems.id });
+      if (moved.length) {
+        const [prefs] = await tx
+          .select()
+          .from(cartRestaurantPrefs)
+          .where(
+            and(
+              eq(cartRestaurantPrefs.cartId, from.id),
+              eq(cartRestaurantPrefs.restaurantId, group.restaurantId),
+            ),
+          );
+        if (prefs) {
+          await tx
+            .insert(cartRestaurantPrefs)
+            .values({ ...prefs, cartId: to.id })
+            .onConflictDoNothing();
+        }
+      }
+    }
   }
 
   async function restaurantInCart(tx: DbOrTx, cart: Cart, restaurantId: string) {
@@ -535,72 +691,29 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
 
     async addItem(owner: CartOwner, body: AddCartItemBody, now = new Date()) {
       return change(owner, now, async (tx, cart) => {
-        const note = body.note ?? null;
-        await addLine(
-          tx,
-          cart,
-          body.comboId
-            ? { comboId: body.comboId, choices: body.choices ?? [], qty: body.qty, note }
-            : {
-                itemId: body.itemId!,
-                variantId: body.variantId ?? null,
-                optionIds: body.optionIds,
-                qty: body.qty,
-                note,
-              },
-          now,
-        );
+        await addLine(tx, cart, cartLineInput(body), now);
       });
     },
 
     async updateItem(owner: CartOwner, lineId: string, body: UpdateCartItemBody, now = new Date()) {
       return changeExisting(owner, now, async (tx, cart) => {
-        const line = await ownLine(tx, cart, lineId);
-        const note = body.note !== undefined ? body.note : line.note;
-        const qty = body.qty ?? line.qty;
-        const hash = lineHash(line, note);
-        if (hash !== line.configHash) {
-          // A new note can make the line identical to another one: merge them.
-          const [twin] = await tx
-            .select()
-            .from(cartItems)
-            .where(
-              and(
-                eq(cartItems.cartId, cart.id),
-                eq(cartItems.restaurantId, line.restaurantId),
-                eq(cartItems.configHash, hash),
-                ne(cartItems.id, line.id),
-              ),
-            )
-            .limit(1);
-          if (twin) {
-            if (twin.qty + qty > CART_QTY.max) throw CartErrors.qtyLimit();
-            await tx
-              .update(cartItems)
-              .set({ qty: twin.qty + qty, updatedAt: now })
-              .where(eq(cartItems.id, twin.id));
-            await tx.delete(cartItems).where(eq(cartItems.id, line.id));
-            return;
-          }
-        }
-        await tx
-          .update(cartItems)
-          .set({ qty, note, configHash: hash, updatedAt: now })
-          .where(eq(cartItems.id, line.id));
+        await updateLine(tx, cart, await ownLine(tx, cart, lineId), body, now);
       });
     },
 
     async removeItem(owner: CartOwner, lineId: string, now = new Date()) {
       return changeExisting(owner, now, async (tx, cart) => {
-        const line = await ownLine(tx, cart, lineId);
-        await tx.delete(cartItems).where(eq(cartItems.id, line.id));
-        await dropEmptyGroup(tx, cart.id, line.restaurantId);
+        await removeLine(tx, cart, await ownLine(tx, cart, lineId));
       });
     },
 
     async removeRestaurant(owner: CartOwner, restaurantId: string, now = new Date()) {
       return changeExisting(owner, now, async (tx, cart) => {
         if ((await groupCount(tx, cart.id, restaurantId)) === 0) throw CartErrors.notInCart();
+        // F39: a group order for it ends too.
+        await tx
+          .delete(groupOrders)
+          .where(and(eq(groupOrders.cartId, cart.id), eq(groupOrders.restaurantId, restaurantId)));
         await tx
           .delete(cartItems)
           .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.restaurantId, restaurantId)));
@@ -750,10 +863,11 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
           : null;
         const { cart } = await getOrCreate(tx, owner, now);
         if (guest) {
+          await moveGroupOrders(tx, guest, cart);
           const lines = await tx
             .select()
             .from(cartItems)
-            .where(eq(cartItems.cartId, guest.id))
+            .where(and(eq(cartItems.cartId, guest.id), isNull(cartItems.participantId)))
             .orderBy(asc(cartItems.createdAt));
           const prefs = await tx
             .select()
@@ -841,6 +955,19 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
         return view(tx, fresh!, now);
       });
       return { ...result, reorder: { added, skipped } };
+    },
+
+    /** For group orders (F39), which change the host's cart from outside. */
+    internals: {
+      change,
+      changeExisting,
+      quoteFor,
+      touch,
+      addLine,
+      ownLine,
+      updateLine,
+      removeLine,
+      dropEmptyGroup,
     },
 
     /** Empties the cart (used after checkout, F13). */

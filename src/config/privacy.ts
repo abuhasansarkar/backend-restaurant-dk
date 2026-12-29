@@ -19,6 +19,8 @@ export const EXPORT_FORMAT = 'restaurant-dk-export/1';
 export const PRIVACY_EVENTS = {
   exportRequested: 'account.export_requested',
   exportReady: 'account.export_ready',
+  /** F36: an account with Apple sign-in was deleted: revoke our access at Apple. */
+  appleRevoke: 'account.apple_revoke',
 } as const;
 
 /** Retention (⚖️ confirm). The nightly sweep applies these; "days" from the row's own date. */
@@ -31,6 +33,10 @@ export const RETENTION = {
   outboxDays: 30,
   /** Guest push subscriptions not used for this long. */
   guestPushDays: 90,
+  /** F32: photos of a solved complaint. */
+  complaintPhotoDays: 365,
+  /** F38: messages about an order (longer than problems can be reported). */
+  orderMessageDays: 180,
   /** Expired exports: the row (the content is dropped at expiry). */
   exportRowDays: 30,
   /** Finished deletion requests (proof that the request was handled). */
@@ -81,6 +87,7 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
       first_name: { onAccountDeletion: 'wipe', retention: ACCOUNT, why: '→ "Slettet bruger"' },
       last_name: { onAccountDeletion: 'wipe', retention: ACCOUNT },
       password_hash: { onAccountDeletion: 'wipe', retention: ACCOUNT },
+      pending_email: { onAccountDeletion: 'wipe', retention: ACCOUNT },
     },
   },
   customers: {
@@ -145,12 +152,22 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
     notPersonal: ['restaurant_snapshot', 'cancel_reason'],
   },
   order_items: {
-    personal: { note: { onAccountDeletion: 'wipe', retention: 'guests: 12 months' } },
+    personal: {
+      note: { onAccountDeletion: 'wipe', retention: 'guests: 12 months' },
+      // F39: the people of a group order.
+      for_name: { onAccountDeletion: 'wipe', retention: 'guests: 12 months' },
+    },
     notPersonal: ['name_da', 'name_en'],
   },
   order_item_modifiers: { personal: {}, notPersonal: ['name_da', 'name_en'] },
   order_status_history: { personal: {}, notPersonal: ['reason'] },
   order_item_progress: { personal: {} },
+  // F34: dish names and amounts.
+  order_changes: { personal: {} },
+  // F38: the chat about an order; staff stop seeing it 24 h after the order ended.
+  order_messages: {
+    personal: { text: { onAccountDeletion: 'delete', retention: '180 days' } },
+  },
   payments: { personal: {} },
   payment_transactions: { personal: {}, notPersonal: ['reason'] },
   refunds: { personal: {}, notPersonal: ['reason'] },
@@ -203,11 +220,12 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
   email_tokens: {
     personal: { token_hash: { onAccountDeletion: 'delete', retention: SESSION } },
   },
-  /** Sign in with Google (F02 §13): the link from a Google account to the user. */
+  /** Sign in with Google (F02 §13) or Apple (F36): the link from that account to the user. */
   user_identities: {
     personal: {
       subject: { onAccountDeletion: 'delete', retention: 'while the account exists' },
       email: { onAccountDeletion: 'delete', retention: 'while the account exists' },
+      refresh_token_enc: { onAccountDeletion: 'delete', retention: 'while the account exists' },
     },
   },
   otp_codes: {
@@ -282,12 +300,27 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
       },
     },
   },
+  // F32: the picture is a private media row; both go with the account.
+  complaint_photos: { personal: {} },
   staff_invites: {
     personal: {
       email: { onAccountDeletion: 'wipe', retention: 'until accepted or revoked' },
       phone_e164: { onAccountDeletion: 'wipe', retention: 'until accepted or revoked' },
       first_name: { onAccountDeletion: 'wipe', retention: 'until accepted or revoked' },
       token_hash: { onAccountDeletion: 'wipe', retention: 'until accepted or revoked' },
+    },
+  },
+  // F39: group orders live in a cart and go with it (7 days unused, or ordered).
+  group_orders: {
+    personal: {
+      host_name: { onAccountDeletion: 'delete', retention: 'with the cart' },
+      token: { onAccountDeletion: 'delete', retention: 'with the cart' },
+    },
+  },
+  group_order_participants: {
+    personal: {
+      name: { onAccountDeletion: 'delete', retention: 'with the cart' },
+      key_hash: { onAccountDeletion: 'delete', retention: 'with the cart' },
     },
   },
   staff_devices: { personal: {}, notPersonal: ['name'] },
@@ -355,6 +388,10 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
   payment_accounts: { personal: {} },
   // F27: discount codes are restaurant data; a use is tied to a hashed phone, never the number.
   coupons: { personal: {}, notPersonal: ['code'] },
+  // F40: stamp cards go with the account; rewards are the restaurant's coupons.
+  loyalty_programs: { personal: {} },
+  loyalty_cards: { personal: {} },
+  loyalty_stamps: { personal: {} },
   // F28: combos describe the menu, never a person.
   combos: { personal: {}, notPersonal: ['name_da', 'name_en', 'description_da', 'description_en'] },
   combo_slots: { personal: {}, notPersonal: ['name_da', 'name_en'] },

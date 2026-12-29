@@ -1,5 +1,6 @@
 import type { RealtimeEmitter } from '../../realtime/emitter.js';
 import { ROOMS } from '../../realtime/socket.js';
+import { ORDER_MESSAGE_EVENTS } from '../../config/messages.js';
 import { ORDER_EVENTS } from '../../services/checkout.service.js';
 import { RESTAURANT_EVENTS } from '../../services/restaurant-profile.service.js';
 import type { DomainEventJob } from '../queues.js';
@@ -12,8 +13,10 @@ export interface OrderEventDeps {
 export const ORDER_EVENT_TYPES = new Set<string>([
   ORDER_EVENTS.placed,
   ORDER_EVENTS.updated,
+  ORDER_EVENTS.changed,
   ORDER_EVENTS.escalated,
   ORDER_EVENTS.released,
+  ORDER_MESSAGE_EVENTS.created,
 ]);
 
 /** Restaurant events that the order screens show live (F14 §5). */
@@ -46,12 +49,30 @@ export function handleOrderEvent(event: DomainEventJob, deps: OrderEventDeps) {
   const restaurantId = typeof p.restaurantId === 'string' ? p.restaurantId : null;
   if (!restaurantId) return;
 
+  // F38: both sides load the conversation again; the text is not in the event.
+  if (deps.realtime && event.eventType === ORDER_MESSAGE_EVENTS.created) {
+    const payload = {
+      orderId: p.orderId,
+      messageId: p.messageId,
+      from: p.sender,
+      orderNumber: p.orderNumber,
+      eventId: event.outboxId,
+    };
+    deps.realtime.emit(ROOMS.restaurant(restaurantId), event.eventType, payload);
+    if (typeof p.checkoutId === 'string') {
+      deps.realtime.emit(ROOMS.checkout(p.checkoutId), event.eventType, payload);
+    }
+    return;
+  }
+
   if (deps.realtime) {
-    deps.realtime.emit(ROOMS.restaurant(restaurantId), event.eventType, {
+    // F34: a changed order is an updated order to every screen (they refetch it).
+    const name = event.eventType === ORDER_EVENTS.changed ? ORDER_EVENTS.updated : event.eventType;
+    deps.realtime.emit(ROOMS.restaurant(restaurantId), name, {
       ...p,
       eventId: event.outboxId,
     });
-    if (event.eventType === ORDER_EVENTS.updated && typeof p.checkoutId === 'string') {
+    if (name === ORDER_EVENTS.updated && typeof p.checkoutId === 'string') {
       deps.realtime.emit(ROOMS.checkout(p.checkoutId), ORDER_EVENTS.updated, {
         ...customerPayload(p),
         eventId: event.outboxId,

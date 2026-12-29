@@ -77,6 +77,7 @@ const QuoteSchema = registry.register(
             qty: z.number().int(),
             note: z.string().nullable(),
             available: z.boolean(),
+            minAge: z.number().int().nullable(),
             unitPriceOre: z.number().int().nullable(),
             lineTotalOre: z.number().int(),
           }),
@@ -111,6 +112,10 @@ const QuoteSchema = registry.register(
             description:
               'F27: why the code does not apply (the group is not orderable with it). Remove the code or fix the order. Per-customer and first-order rules are checked only once the phone is known.',
           }),
+        minAge: z.number().int().nullable().openapi({
+          description:
+            'F37: 16 or 18 when the group holds an age-restricted item; placing then needs `ageConfirmed: true`',
+        }),
         minOrderOre: z.number().int().nullable(),
         etaMin: z.number().int().nullable(),
         etaMax: z.number().int().nullable(),
@@ -124,6 +129,31 @@ const QuoteSchema = registry.register(
     ),
     totalOre: z.number().int(),
     orderable: z.boolean(),
+  }),
+);
+
+/** F34: what the restaurant removed, lowered or replaced. */
+export const OrderChangeSchema = registry.register(
+  'OrderChange',
+  z.object({
+    id: z.uuid(),
+    at: z.iso.datetime(),
+    lines: z.array(
+      z.object({
+        kind: z.enum(['removed', 'reduced', 'replaced']),
+        ...name,
+        qtyBefore: z.number().int(),
+        qtyAfter: z.number().int(),
+        savedOre: z.number().int(),
+        replacement: z.object(name).nullable(),
+      }),
+    ),
+    amountOre: z.number().int().openapi({
+      description:
+        'What the customer saves. Cash orders: the totals are already lower. Paid online: the totals stay as paid and `refundOre` goes back to the card.',
+    }),
+    refundOre: z.number().int(),
+    refundedAt: z.iso.datetime().nullable(),
   }),
 );
 
@@ -178,8 +208,25 @@ const OrderSchema = z.object({
       allergens: z.array(
         z.object({ code: z.string(), level: z.enum(['contains', 'may_contain']) }),
       ),
+      minAge: z.number().int().nullable(),
+      forName: z.string().nullable().openapi({ description: 'F39: whose food in a group order' }),
     }),
   ),
+  minAge: z
+    .number()
+    .int()
+    .nullable()
+    .openapi({ description: 'F37: ID is checked at hand-over when set' }),
+  deliveryPin: z.string().nullable().optional().openapi({
+    description:
+      'F33: 4 digits to tell the driver at the door. Only in the customer’s own view of a delivery order; the restaurant and the driver never see it.',
+  }),
+  unreadMessages: z
+    .number()
+    .int()
+    .optional()
+    .openapi({ description: 'F38: messages from the restaurant not read yet' }),
+  changes: z.array(OrderChangeSchema).openapi({ description: 'F34, oldest first' }),
   itemsSubtotalOre: z.number().int(),
   deliveryFeeOre: z.number().int(),
   serviceFeeOre: z.number().int(),
@@ -267,7 +314,7 @@ registry.registerPath({
       'PRICE_CHANGED (groups[] with expected and new totals), COD_LIMIT_REACHED (reason MAX_OPEN_ORDERS or FIRST_ORDER_MAX), CART_RESTAURANT_LIMIT, IDEMPOTENCY_IN_PROGRESS, ONLINE_PAYMENT_UNAVAILABLE (`restaurantId`)',
     ),
     422: problemResponse(
-      'CHECKOUT_INVALID (groups[] with restaurantId and issues[]), CART_EMPTY, IDEMPOTENCY_KEY_REUSED; F27 coupon codes with `restaurantId`: COUPON_INACTIVE, COUPON_EXPIRED, COUPON_NOT_STARTED, COUPON_MIN_ORDER_NOT_MET (`minSubtotalOre`), COUPON_USAGE_LIMIT_REACHED, COUPON_CUSTOMER_LIMIT_REACHED, COUPON_NOT_ELIGIBLE, COUPON_FULFILMENT_NOT_ALLOWED. A refused coupon places nothing.',
+      'CHECKOUT_INVALID (groups[] with restaurantId and issues[]), CART_EMPTY, IDEMPOTENCY_KEY_REUSED; AGE_CONFIRMATION_REQUIRED (`minAge`; F37: send `ageConfirmed: true`), F27 coupon codes with `restaurantId`: COUPON_INACTIVE, COUPON_EXPIRED, COUPON_NOT_STARTED, COUPON_MIN_ORDER_NOT_MET (`minSubtotalOre`), COUPON_USAGE_LIMIT_REACHED, COUPON_CUSTOMER_LIMIT_REACHED, COUPON_NOT_ELIGIBLE, COUPON_FULFILMENT_NOT_ALLOWED. A refused coupon places nothing.',
     ),
     429: problemResponse('RATE_LIMITED'),
     503: problemResponse(
@@ -275,6 +322,24 @@ registry.registerPath({
     ),
   },
 });
+
+const platformStatus = z.object({
+  minBuild: z.number().int().openapi({ description: 'Older builds must update; 0 = no limit' }),
+  latestBuild: z.number().int().openapi({ description: 'Older builds may be told; 0 = unknown' }),
+  storeUrl: z.url().nullable(),
+});
+const StatusSchema = registry.register(
+  'PlatformStatus',
+  z.object({
+    maintenance: z.boolean(),
+    ageRestrictedOrdering: z
+      .boolean()
+      .openapi({ description: 'F37: false = 16+/18+ items are shown but cannot be ordered' }),
+    app: z
+      .object({ android: platformStatus, ios: platformStatus })
+      .openapi({ description: 'F35: app build limits' }),
+  }),
+);
 
 registry.registerPath({
   method: 'get',
@@ -284,7 +349,7 @@ registry.registerPath({
   description:
     'While `maintenance` is true new checkouts answer 503 MAINTENANCE; browsing, carts, tracking, merchants and admin keep working. Cached 15 s.',
   responses: {
-    200: { description: 'Status', ...json(z.object({ maintenance: z.boolean() })) },
+    200: { description: 'Status', ...json(StatusSchema) },
   },
 });
 

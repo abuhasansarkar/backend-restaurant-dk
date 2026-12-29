@@ -17,6 +17,8 @@ import {
   specialHoursView,
   weeklyHoursView,
 } from '../views/restaurant.view.js';
+import type { LoyaltyService } from '../services/loyalty.service.js';
+import { publicLoyaltyView } from '../views/loyalty.view.js';
 import type { DiscoveryService } from '../services/discovery.service.js';
 import type { RestaurantDetailQuery } from '../validators/discovery.validators.js';
 import { eligibilityView } from '../views/discovery.view.js';
@@ -25,11 +27,14 @@ import { imageOf } from '../views/media.view.js';
 export function createRestaurantController({
   profile,
   discovery,
+  loyalty,
   publicUrl,
 }: {
   profile: RestaurantProfileService;
   /** F11: `?lat&lng` on the public page adds delivery/pickup eligibility for that point. */
   discovery?: DiscoveryService;
+  /** F40: the stamp card on the public page. */
+  loyalty: Pick<LoyaltyService, 'publicProgram'>;
   publicUrl: (key: string) => string;
 }) {
   const sendProfile = async (
@@ -122,6 +127,10 @@ export function createRestaurantController({
     const { slug } = req.valid.params as { slug: string };
     const result = await profile.publicBySlug(slug);
     if (!result) throw Errors.notFound('Restaurant');
+    const body = {
+      ...publicRestaurantView(result, publicUrl),
+      loyalty: publicLoyaltyView(await loyalty.publicProgram(result.restaurant.id)),
+    };
     // Short shared cache: a pause shows publicly within seconds (F06 §11).
     const point = (req.valid.query ?? {}) as RestaurantDetailQuery;
     if (discovery && point.lat !== undefined && point.lng !== undefined) {
@@ -132,13 +141,13 @@ export function createRestaurantController({
       // Per customer position: not for shared caches.
       res.set('Cache-Control', 'private, no-store');
       res.json({
-        ...publicRestaurantView(result, publicUrl),
+        ...body,
         eligibility: eligibilityView(eligibility),
       });
       return;
     }
     res.set('Cache-Control', `public, max-age=${PUBLIC_PROFILE_MAX_AGE_S}`);
-    res.json(publicRestaurantView(result, publicUrl));
+    res.json(body);
   };
 
   const listCuisines: RequestHandler = async (_req, res) => {

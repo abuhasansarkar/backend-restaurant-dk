@@ -1,6 +1,7 @@
 import { eq, inArray } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import {
+  APP_BUILD_SETTINGS,
   SETTING_KEYS,
   SETTINGS,
   SETTINGS_CACHE_MS,
@@ -40,6 +41,11 @@ export function settingValue(key: SettingKey, raw: unknown): number {
 export function crossCheck(values: Settings): string | null {
   if (values['orders.auto_expire_minutes'] <= values['orders.ack_escalation_minutes']) {
     return 'The expiry must be longer than the escalation';
+  }
+  for (const { min, latest } of Object.values(APP_BUILD_SETTINGS)) {
+    if (values[latest] > 0 && values[min] > values[latest]) {
+      return 'The oldest allowed build cannot be newer than the newest one';
+    }
   }
   return null;
 }

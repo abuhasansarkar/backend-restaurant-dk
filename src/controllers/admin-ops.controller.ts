@@ -2,6 +2,8 @@ import type { Request, RequestHandler, Response } from 'express';
 import type { SettingKey } from '../config/settings.js';
 import type { Db } from '../config/db.js';
 import type { PlatformImageSlot } from '../config/media.js';
+import type { ImageVariantName } from '../config/media.js';
+import type { Complaint } from '../models/admin.js';
 import type { Media } from '../models/media.js';
 import { imageOf, type PublicUrl } from '../views/media.view.js';
 import type { AdminRole } from '../models/users.js';
@@ -60,6 +62,7 @@ export function createAdminOpsController(deps: {
   };
   const role = (req: Request) => req.auth!.adminRole as AdminRole;
   const h = (fn: (req: Request, res: Response) => Promise<void>): RequestHandler => fn;
+  const withPhotos = async (c: Complaint) => complaintView(c, await complaints.photosOf([c.id]));
 
   return {
     metrics: h(async (_req, res) => send(res, await ops.metrics())),
@@ -138,20 +141,35 @@ export function createAdminOpsController(deps: {
         ...q,
         assignedTo: q.assignedTo === 'me' ? req.auth!.userId : q.assignedTo,
       });
-      send(res, { items: items.map(complaintView) });
+      const photos = await complaints.photosOf(items.map((c) => c.id));
+      send(res, {
+        items: items.map((c) =>
+          complaintView(
+            c,
+            photos.filter((p) => p.complaintId === c.id),
+          ),
+        ),
+      });
     }),
-    complaint: h(async (req, res) => send(res, complaintView(await complaints.get(id(req))))),
+    complaint: h(async (req, res) => send(res, await withPhotos(await complaints.get(id(req))))),
+    complaintPhoto: h(async (req, res) => {
+      const { photoId } = params<{ photoId: string }>(req);
+      const { size } = query<{ size: ImageVariantName }>(req);
+      const image = await complaints.photoFile(id(req), photoId, size);
+      res.set('Cache-Control', 'private, no-store');
+      res.type('image/webp').send(image);
+    }),
     createComplaint: h(async (req, res) =>
       send(
         res,
-        complaintView(await complaints.create(body<av.CreateComplaintBody>(req), ctx(req))),
+        await withPhotos(await complaints.create(body<av.CreateComplaintBody>(req), ctx(req))),
         201,
       ),
     ),
     updateComplaint: h(async (req, res) =>
       send(
         res,
-        complaintView(
+        await withPhotos(
           await complaints.update(id(req), body<av.UpdateComplaintBody>(req), ctx(req)),
         ),
       ),
@@ -159,7 +177,7 @@ export function createAdminOpsController(deps: {
     addComplaintMessage: h(async (req, res) =>
       send(
         res,
-        complaintView(
+        await withPhotos(
           await complaints.addMessage(
             id(req),
             body<Q<typeof av.complaintMessageBody>>(req),

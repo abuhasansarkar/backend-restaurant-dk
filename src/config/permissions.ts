@@ -24,6 +24,8 @@ export const MERCHANT_PERMISSIONS = [
   'order.reject',
   'order.status.write', // preparing / ready
   'order.handover', // ready → picked up at the counter (F14)
+  'order.change', // remove, lower or replace items of an order (F34)
+  'order.message', // the chat with the customer of an order (F38)
   'order.cancel', // cancel an accepted order, with a reason (F14)
   'order.payment.mark_paid', // paid at the counter (pickup orders, F17)
   'payment.manage', // offline refunds; payment corrections on delivery orders (F17)
@@ -31,7 +33,7 @@ export const MERCHANT_PERMISSIONS = [
   'cash.adjust', // owner only: corrections after a shift is reconciled (F17)
   'terminal.reconcile', // terminal transactions: review, match, unmatch (F24)
   'payment.account.manage', // owner only: the online payment account (PSP onboarding, F25)
-  'coupon.manage', // the restaurant's discount codes; the restaurant pays for them (F27)
+  'coupon.manage', // discount codes (F27) and the stamp card (F40); the restaurant pays for them
   'delivery.manage', // assign drivers, see all tasks of the restaurant
   'delivery.own', // a driver's own tasks and shifts
   'delivery.resolve', // after a failed delivery: retry or close as failed (F16)
@@ -92,6 +94,8 @@ const MERCHANT_GRANTS: Record<MerchantPermission, readonly StaffRole[]> = {
   'order.reject': ['manager', 'cashier'],
   'order.status.write': FLOOR,
   'order.handover': ['manager', 'cashier'],
+  'order.change': ['manager', 'cashier'],
+  'order.message': ['manager', 'cashier'],
   'order.cancel': ['manager'],
   'order.payment.mark_paid': ['manager', 'cashier'],
   'payment.manage': ['manager'],

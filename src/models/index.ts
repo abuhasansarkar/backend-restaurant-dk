@@ -24,3 +24,5 @@ export * from './online-payments.js';
 export * from './coupons.js';
 export * from './combos.js';
 export * from './mobile.js';
+export * from './messages.js';
+export * from './loyalty.js';

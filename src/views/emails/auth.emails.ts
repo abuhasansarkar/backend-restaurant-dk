@@ -56,16 +56,42 @@ export const authEmails = {
         };
   },
 
-  /** Google was linked to the account (F02 §13). Sent to the account's own address. */
-  googleLinked(locale: Locale, resetLink: string): Email {
+  /** F31: the code to a new address of an existing account (30 minutes). */
+  changeEmail(locale: Locale, code: string): Email {
     return locale === 'da'
       ? {
-          subject: 'Du kan nu logge ind med Google',
-          text: `Din Google-konto er nu forbundet til din Restaurant DK-konto, og du kan logge ind med "Fortsæt med Google".\n\nVar det ikke dig, så nulstil din adgangskode her (1 time) og kontakt os:\n${resetLink}\n\n— Restaurant DK`,
+          subject: `${code} er din kode til Restaurant DK`,
+          text: `Skriv denne kode for at bruge denne e-mailadresse på din konto (den virker i 30 minutter):\n${code}\n\nDel ikke koden med andre.${footer.da}`,
         }
       : {
-          subject: 'You can now sign in with Google',
-          text: `Your Google account is now connected to your Restaurant DK account, and you can sign in with "Continue with Google".\n\nIf this wasn't you, reset your password here (1 hour) and contact us:\n${resetLink}\n\n— Restaurant DK`,
+          subject: `${code} is your Restaurant DK code`,
+          text: `Enter this code to use this email address on your account (it works for 30 minutes):\n${code}\n\nDo not share the code.${footer.en}`,
+        };
+  },
+
+  /** F31: to the current address, before anything changes. */
+  emailChangeNotice(locale: Locale, maskedEmail: string, resetLink: string): Email {
+    return locale === 'da'
+      ? {
+          subject: 'Din e-mailadresse er ved at blive ændret',
+          text: `Der er bedt om at ændre e-mailadressen på din konto til ${maskedEmail}. Ændringen sker først, når den nye adresse er bekræftet.\n\nVar det ikke dig, så nulstil din adgangskode med det samme her (1 time):\n${resetLink}\n\n— Restaurant DK`,
+        }
+      : {
+          subject: 'Your email address is about to change',
+          text: `Someone asked to change the email address of your account to ${maskedEmail}. It changes only when the new address is confirmed.\n\nIf this wasn't you, reset your password right away here (1 hour):\n${resetLink}\n\n— Restaurant DK`,
+        };
+  },
+
+  /** Google or Apple was linked to the account. Sent to the account's own address. */
+  googleLinked(locale: Locale, resetLink: string, provider = 'Google'): Email {
+    return locale === 'da'
+      ? {
+          subject: `Du kan nu logge ind med ${provider}`,
+          text: `Din ${provider}-konto er nu forbundet til din Restaurant DK-konto, og du kan logge ind med "Fortsæt med ${provider}".\n\nVar det ikke dig, så nulstil din adgangskode her (1 time) og kontakt os:\n${resetLink}\n\n— Restaurant DK`,
+        }
+      : {
+          subject: `You can now sign in with ${provider}`,
+          text: `Your ${provider} account is now connected to your Restaurant DK account, and you can sign in with "Continue with ${provider}".\n\nIf this wasn't you, reset your password here (1 hour) and contact us:\n${resetLink}\n\n— Restaurant DK`,
         };
   },
 };

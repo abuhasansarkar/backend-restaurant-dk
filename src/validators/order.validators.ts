@@ -5,6 +5,7 @@ import {
   REJECT_REASONS,
   RESTAURANT_CANCEL_REASONS,
 } from '../config/orders.js';
+import { CART_QTY, MAX_CART_LINES } from '../config/cart.js';
 import { FULFILMENTS } from '../models/cart.js';
 import { PAYMENT_METHODS, type PaymentMethod } from '../models/orders.js';
 import { STAFF_STATUS_TARGETS } from '../services/order-state.js';
@@ -100,6 +101,8 @@ export const orderStatusBody = z
     /** Required for cancelled_by_restaurant. */
     reason: z.enum(RESTAURANT_CANCEL_REASONS).optional(),
     note,
+    /** F37: the customer showed valid ID (picking up an order with an age limit). */
+    idChecked: z.boolean().optional(),
   })
   .strict()
   .refine((b) => b.to !== 'cancelled_by_restaurant' || b.reason, {
@@ -107,6 +110,31 @@ export const orderStatusBody = z
     path: ['reason'],
   });
 export type OrderStatusBody = z.infer<typeof orderStatusBody>;
+
+/** F34: lower a line's quantity (0 removes it), or put another dish in its place. */
+const orderLineEdit = z
+  .object({
+    orderItemId: z.uuid(),
+    qty: z.number().int().min(0).max(CART_QTY.max).optional(),
+    replacement: z.object({ itemId: z.uuid(), variantId: z.uuid().nullish() }).strict().optional(),
+  })
+  .strict()
+  .refine((e) => (e.qty === undefined) !== (e.replacement === undefined), {
+    message: 'give qty or replacement',
+  });
+export const changeOrderBody = z
+  .object({
+    version,
+    items: z
+      .array(orderLineEdit)
+      .min(1)
+      .max(MAX_CART_LINES)
+      .refine((a) => new Set(a.map((e) => e.orderItemId)).size === a.length, 'duplicate line'),
+    /** The restaurant asked the customer; required for a replacement. */
+    customerAgreed: z.boolean().default(false),
+  })
+  .strict();
+export type ChangeOrderBody = z.infer<typeof changeOrderBody>;
 
 /** Customers and guests: before the restaurant accepts. `version` is optional (latest state). */
 export const customerCancelBody = z.object({ version: version.optional() }).strict();

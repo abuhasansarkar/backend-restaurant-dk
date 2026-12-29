@@ -1,3 +1,4 @@
+import { AGE_RESTRICTED_SETTING } from '../config/settings.js';
 import { getSetting } from './settings.service.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { SCHEDULE_DAYS_AHEAD, SLOT_MINUTES } from '../config/cart.js';
@@ -57,6 +58,8 @@ export interface PricingLine {
   note: string | null;
   /** The unit price the customer last saw (PRICE_CHANGED notice); null = unknown. */
   priceSeenOre: number | null;
+  /** F39: who in a group order it is for (null: the cart's owner). */
+  participantId?: string | null;
 }
 
 export interface PricingPrefs {
@@ -110,7 +113,13 @@ export interface MenuData {
   groupIdsByItem: Map<string, string[]>;
   groups: Map<string, GroupRow>;
   options: Map<string, OptionRow>;
+  /** F37: items with an age limit can be ordered online (platform setting). */
+  ageRestrictedAllowed: boolean;
 }
+
+/** F37: the highest age limit, or null when nothing has one. */
+export const strictestAge = (ages: readonly (number | null | undefined)[]): number | null =>
+  ages.reduce<number | null>((max, a) => (a && a > (max ?? 0) ? a : max), null);
 
 /** Everything needed to price lines of these items (one query per table). */
 export async function loadMenuData(
@@ -125,6 +134,7 @@ export async function loadMenuData(
     groupIdsByItem: new Map(),
     groups: new Map(),
     options: new Map(),
+    ageRestrictedAllowed: false,
   };
   if (itemIds.length === 0 || restaurantIds.length === 0) return empty;
   const items = await db.select().from(menuItems).where(inArray(menuItems.id, itemIds));
@@ -163,6 +173,7 @@ export async function loadMenuData(
     groupIdsByItem,
     groups: new Map(groups.map((g) => [g.id, g])),
     options: new Map(options.map((o) => [o.id, o])),
+    ageRestrictedAllowed: (await getSetting(db, AGE_RESTRICTED_SETTING)) === 1,
   };
 }
 
@@ -212,6 +223,7 @@ export function itemAvailability(
   const category = menu.categories.get(item.categoryId);
   if (!category || category.deletedAt) return fail('REMOVED');
   if (!item.isAvailable || !item.allergensDeclaredAt) return fail('UNAVAILABLE');
+  if (item.minAge && !menu.ageRestrictedAllowed) return fail('AGE_RESTRICTED');
   if (check.at) {
     if (item.soldOutUntil && item.soldOutUntil > check.at) return fail('SOLD_OUT');
     if (!windowOpen(category.availableFrom, category.availableUntil, check.at)) {
@@ -461,6 +473,12 @@ export function slotAvailable(
 }
 
 // ---------- the cart ----------
+
+/** F37: the age limit of a priced line (a combo: its strictest part). */
+export const lineMinAge = (l: Pick<PricedLine, 'item' | 'comboSelection'>) =>
+  l.comboSelection
+    ? strictestAge(l.comboSelection.components.map((c) => c.item.minAge))
+    : (l.item?.minAge ?? null);
 
 export interface PricedLine {
   line: PricingLine;

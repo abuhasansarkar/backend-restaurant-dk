@@ -72,6 +72,9 @@ const ComplaintSchema = registry.register(
         text: z.string(),
       }),
     ),
+    photos: z.array(z.object({ id: z.uuid(), ready: z.boolean() })).openapi({
+      description: "The customer's photos (F32); not ready = still processing or unusable",
+    }),
     resolution: z.string().nullable(),
     resolvedAt: z.iso.datetime().nullable(),
     createdBy: z.uuid().nullable(),
@@ -402,6 +405,20 @@ path(
   'One complaint',
   { params: idParam },
   { 200: { description: 'Complaint', ...json(ComplaintSchema) }, ...notFound },
+);
+path(
+  'get',
+  '/complaints/{id}/photos/{photoId}',
+  'admin.complaint.manage',
+  "One of the customer's photos (WebP)",
+  { params: av.complaintPhotoParams, query: av.complaintPhotoQuery },
+  {
+    200: {
+      description: 'The image',
+      content: { 'image/webp': { schema: z.string().openapi({ format: 'binary' }) } },
+    },
+    ...notFound,
+  },
 );
 path(
   'patch',

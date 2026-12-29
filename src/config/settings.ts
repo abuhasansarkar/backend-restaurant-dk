@@ -17,6 +17,19 @@ import { ACK_ESCALATION_MINUTES, AUTO_EXPIRE_MINUTES } from './orders.js';
 /** SA03: 1 = maintenance (new checkouts refused with 503 MAINTENANCE; everything else works). */
 export const MAINTENANCE_SETTING = 'platform.maintenance';
 
+/**
+ * F37: 1 = items with an age limit can be ordered online. ⚖️ Off until the platform has an age
+ * check that the authorities accept for online sales; the items stay on the menu meanwhile.
+ */
+export const AGE_RESTRICTED_SETTING = 'orders.age_restricted_enabled';
+
+/** F35: build numbers of the mobile app (Android versionCode, iOS buildNumber); 0 = no limit. */
+export const APP_BUILD_SETTINGS = {
+  android: { min: 'app.android_min_build', latest: 'app.android_latest_build' },
+  ios: { min: 'app.ios_min_build', latest: 'app.ios_latest_build' },
+} as const;
+const MAX_BUILD = 2_000_000_000;
+
 /*
  * Platform settings super admins change without a deploy (F21 §3), stored in `app_settings`.
  * Each key is a whole number with bounds; a missing or out-of-range value falls back to the code
@@ -95,6 +108,43 @@ export const SETTINGS = {
     max: 1,
     unit: 'on/off',
     description: 'Online card and MobilePay payments at checkout (F25; needs a payment provider)',
+  },
+  [AGE_RESTRICTED_SETTING]: {
+    default: 0,
+    min: 0,
+    max: 1,
+    unit: 'on/off',
+    description:
+      'Items with an age limit (16/18) can be ordered online (F37). ⚖️ Danish law requires an effective age check for online sales; keep it off until one is in place',
+  },
+  [APP_BUILD_SETTINGS.android.min]: {
+    default: 0,
+    min: 0,
+    max: MAX_BUILD,
+    unit: 'build',
+    description:
+      'Oldest Android build (versionCode) that may be used; older apps must update (F35)',
+  },
+  [APP_BUILD_SETTINGS.android.latest]: {
+    default: 0,
+    min: 0,
+    max: MAX_BUILD,
+    unit: 'build',
+    description: 'Newest Android build in the store; older apps are offered the update (F35)',
+  },
+  [APP_BUILD_SETTINGS.ios.min]: {
+    default: 0,
+    min: 0,
+    max: MAX_BUILD,
+    unit: 'build',
+    description: 'Oldest iPhone build (buildNumber) that may be used; older apps must update (F35)',
+  },
+  [APP_BUILD_SETTINGS.ios.latest]: {
+    default: 0,
+    min: 0,
+    max: MAX_BUILD,
+    unit: 'build',
+    description: 'Newest iPhone build in the store; older apps are offered the update (F35)',
   },
   // F29 ⚖️ open DAC7 choices, until legal review: each number names an option.
   [DAC7_CONSIDERATION_SETTING]: {

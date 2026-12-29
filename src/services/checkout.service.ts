@@ -9,7 +9,14 @@ import {
   ORDER_NUMBER_START,
 } from '../config/checkout.js';
 import { customerAddresses } from '../models/addresses.js';
-import { cartItems, cartRestaurantPrefs, carts, type Cart } from '../models/cart.js';
+import {
+  cartItems,
+  cartRestaurantPrefs,
+  carts,
+  groupOrderParticipants,
+  groupOrders,
+  type Cart,
+} from '../models/cart.js';
 import type { GeoPoint } from '../models/columns.js';
 import { menuItemAllergens } from '../models/menu.js';
 import { merchants, restaurants } from '../models/merchants.js';
@@ -33,7 +40,7 @@ import {
 } from '../models/orders.js';
 import { customers, users } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
-import { sha256 } from '../utils/crypto.js';
+import { numericCode, sha256 } from '../utils/crypto.js';
 import { AppError, Errors, getPgCodeAndConstraint, getPgErrorCode } from '../utils/errors.js';
 import { formatOrderNumber, orderPrefix } from '../utils/order-number.js';
 import { allocateDiscount, vatBreakdown } from '../utils/vat.js';
@@ -60,6 +67,8 @@ import {
   type CartIssue,
   type PricedGroup,
   type PricingPrefs,
+  lineMinAge,
+  strictestAge,
 } from './pricing.service.js';
 
 /*
@@ -73,6 +82,8 @@ export const ORDER_EVENTS = {
   checkoutPlaced: 'checkout.placed',
   /** Any status change (F14). */
   updated: 'order.updated',
+  /** The restaurant removed or replaced part of the order (F34). */
+  changed: 'order.changed',
   /** Not accepted after 3 minutes: SMS to owner and managers (F14). */
   escalated: 'order.escalated',
   /** A scheduled order became active for the restaurant (alarm, F14). */
@@ -123,6 +134,13 @@ export const CheckoutErrors = {
       { reason, ...details },
     ),
   cartEmpty: () => new AppError('CART_EMPTY', 422, 'The cart is empty'),
+  ageNotConfirmed: (minAge: number) =>
+    new AppError(
+      'AGE_CONFIRMATION_REQUIRED',
+      422,
+      `Confirm that you are at least ${minAge} years old`,
+      { minAge },
+    ),
   contactRequired: () => new AppError('CONTACT_REQUIRED', 400, 'A contact name is required'),
 };
 
@@ -139,6 +157,15 @@ export function groupVat(
 ): VatLine[] {
   // F28: a combo line contributes one part per VAT rate of its components.
   const food = g.lines.filter((l) => l.available).flatMap((l) => l.vatParts);
+  return orderVat(food, g.deliveryFeeOre, discountOre);
+}
+
+/** The VAT of an order from its food parts, delivery fee and discount. */
+export function orderVat(
+  food: { grossOre: number; rateBp: number }[],
+  deliveryFeeOre: number,
+  discountOre: number,
+): VatLine[] {
   const shares = [...allocateDiscount(discountOre, food)].map(([rateBp, share]) => ({
     grossOre: -share,
     rateBp,
@@ -146,7 +173,7 @@ export function groupVat(
   return vatBreakdown([
     ...food,
     ...shares,
-    { grossOre: g.deliveryFeeOre, rateBp: DELIVERY_FEE_VAT_BP },
+    { grossOre: deliveryFeeOre, rateBp: DELIVERY_FEE_VAT_BP },
   ]);
 }
 
@@ -165,6 +192,8 @@ export interface QuotedGroup {
   discountOre: number;
   /** What the customer pays for this group: priced total minus the discount. */
   totalOre: number;
+  /** F37: the strictest age limit among the lines. */
+  minAge: number | null;
 }
 
 export interface CheckoutQuote {
@@ -360,6 +389,7 @@ export function createCheckoutService({
         couponError: check && !check.ok ? check.error : null,
         discountOre,
         totalOre: (priced?.totalOre ?? 0) - discountOre,
+        minAge: strictestAge((priced?.lines ?? []).map(lineMinAge)),
       };
     });
     return {
@@ -543,6 +573,10 @@ export function createCheckoutService({
             );
           }
 
+          // F37: the customer states their age; the driver or the counter checks ID.
+          const minAge = strictestAge(quote.groups.map((g) => g.minAge));
+          if (minAge && body.ageConfirmed !== true) throw CheckoutErrors.ageNotConfirmed(minAge);
+
           // F25: online orders need the platform switch and the restaurant's payment account.
           const onlineIds = body.groups
             .filter((g) => isOnlineMethod(g.paymentMethod))
@@ -578,6 +612,26 @@ export function createCheckoutService({
             })
             .from(menuItemAllergens)
             .where(inArray(menuItemAllergens.restaurantId, restaurantIds));
+
+          // F39: whose food it is, as the restaurant writes on the bags.
+          const people = new Map(
+            (
+              await tx
+                .select({ id: groupOrderParticipants.id, name: groupOrderParticipants.name })
+                .from(groupOrderParticipants)
+                .innerJoin(groupOrders, eq(groupOrders.id, groupOrderParticipants.groupId))
+                .where(eq(groupOrders.cartId, cart.id))
+            ).map((p) => [p.id, p.name]),
+          );
+          const hosts = new Map(
+            (await tx.select().from(groupOrders).where(eq(groupOrders.cartId, cart.id))).map(
+              (g) => [g.restaurantId, g.hostName],
+            ),
+          );
+          const forName = (l: { line: { participantId?: string | null; restaurantId: string } }) =>
+            (l.line.participantId
+              ? people.get(l.line.participantId)
+              : hosts.get(l.line.restaurantId)) ?? null;
 
           const [checkout] = await tx
             .insert(checkouts)
@@ -630,6 +684,10 @@ export function createCheckoutService({
                 addressPoint: delivery ? point : null,
                 zoneId: delivery ? g.zoneId : null,
                 note: request.note ?? null,
+                // F33: the customer reads this to the driver at the door.
+                deliveryPin: delivery ? numericCode(4) : null,
+                minAge: quoted.minAge,
+                ageConfirmedAt: quoted.minAge ? now : null,
                 itemsSubtotalOre: g.subtotalOre,
                 deliveryFeeOre: g.deliveryFeeOre,
                 discountOre: quoted.discountOre,
@@ -720,6 +778,8 @@ export function createCheckoutService({
                         main?.rateBp ?? Math.max(...c.components.map((p) => p.item.vatRateBp)),
                       vatOre: vatBreakdown(l.vatParts).reduce((sum, v) => sum + v.vatOre, 0),
                       note: l.line.note,
+                      forName: forName(l),
+                      minAge: lineMinAge(l),
                       allergens: allergensOf(c.components.map((p) => p.item.id)),
                       sort,
                     };
@@ -744,6 +804,8 @@ export function createCheckoutService({
                     comboId: null,
                     combo: null,
                     note: l.line.note,
+                    forName: forName(l),
+                    minAge: lineMinAge(l),
                     allergens: allergensOf([s.item.id]),
                     sort,
                   };
@@ -797,7 +859,15 @@ export function createCheckoutService({
             });
           }
 
-          // The purchased groups leave the cart; other restaurants stay.
+          // The purchased groups leave the cart; other restaurants stay. F39: their links end.
+          await tx
+            .delete(groupOrders)
+            .where(
+              and(
+                eq(groupOrders.cartId, cart.id),
+                inArray(groupOrders.restaurantId, restaurantIds),
+              ),
+            );
           await tx
             .delete(cartItems)
             .where(

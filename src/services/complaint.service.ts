@@ -1,7 +1,19 @@
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
 import { ADMIN_PAGE_SIZE, CUSTOMER_COMPLAINT_WINDOW_DAYS } from '../config/admin.js';
 import type { Db } from '../config/db.js';
 import {
+  COMPLAINT_MEDIA_PURPOSE,
+  complaintOriginalKey,
+  PRESIGN_EXPIRES_SECONDS,
+  UPLOAD_MAX_BYTES,
+  type ImageVariantName,
+  type UploadContentType,
+} from '../config/media.js';
+import type { ObjectStorage } from '../integrations/storage/object-storage.js';
+import { media, type Media } from '../models/media.js';
+import {
+  complaintPhotos,
   complaints,
   type Complaint,
   type ComplaintCategory,
@@ -16,6 +28,7 @@ import type { CheckoutActor } from './checkout.service.js';
 import { adminUsers, customers } from '../models/users.js';
 import { AppError, Errors } from '../utils/errors.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
+import { startProcessing } from './media.service.js';
 
 /*
  * Complaints (F21 §4): support opens a case from a call or email and links it to the order,
@@ -58,6 +71,8 @@ export const ComplaintErrors = {
       409,
       'This order cannot be reported (it was never placed)',
     ),
+  photoInvalid: (mediaId: string) =>
+    new AppError('PHOTO_NOT_USABLE', 400, 'Upload this photo again', { photoId: mediaId }),
   noLink: () =>
     new AppError(
       'COMPLAINT_LINK_REQUIRED',
@@ -67,11 +82,12 @@ export const ComplaintErrors = {
 };
 
 /** C11: what a customer may see of their own report (no internal notes, no assignee). */
-export const customerComplaintView = (c: Complaint) => ({
+export const customerComplaintView = (c: Complaint, photoCount: number) => ({
   id: c.id,
   orderId: c.restaurantOrderId,
   category: c.category,
   status: c.status,
+  photoCount,
   createdAt: c.createdAt.toISOString(),
   resolvedAt: c.resolvedAt?.toISOString() ?? null,
 });
@@ -79,6 +95,15 @@ export const customerComplaintView = (c: Complaint) => ({
 export interface CustomerComplaintBody {
   category: ComplaintCategory;
   message: string;
+  /** F32: uploaded with …/complaints/photos first. */
+  photoIds?: string[] | undefined;
+}
+
+/** F32: a photo of a report. `ready` = support can open it. */
+export interface ComplaintPhoto {
+  id: string;
+  complaintId: string;
+  status: Media['status'];
 }
 
 export interface CreateComplaint {
@@ -100,7 +125,7 @@ export interface UpdateComplaint {
   resolution?: string | undefined;
 }
 
-export function createComplaintService({ db }: { db: Db }) {
+export function createComplaintService({ db, storage }: { db: Db; storage: ObjectStorage }) {
   async function assertAssignee(userId: string) {
     const [admin] = await db
       .select({ role: adminUsers.role })
@@ -181,8 +206,126 @@ export function createComplaintService({ db }: { db: Db }) {
     return row;
   }
 
+  /** An order the caller may report a problem about, still inside the window. */
+  function assertReportable(order: typeof restaurantOrders.$inferSelect, now: Date) {
+    if ((HIDDEN_ORDER_STATUSES as readonly string[]).includes(order.status)) {
+      throw ComplaintErrors.notReportable();
+    }
+    const ageMs = now.getTime() - order.createdAt.getTime();
+    if (ageMs > CUSTOMER_COMPLAINT_WINDOW_DAYS * 86_400_000) {
+      throw ComplaintErrors.windowClosed(CUSTOMER_COMPLAINT_WINDOW_DAYS);
+    }
+  }
+
+  /** Photos of complaints, in the order they were added. */
+  async function photosOf(complaintIds: string[]): Promise<ComplaintPhoto[]> {
+    if (!complaintIds.length) return [];
+    return db
+      .select({
+        id: complaintPhotos.id,
+        complaintId: complaintPhotos.complaintId,
+        status: media.status,
+      })
+      .from(complaintPhotos)
+      .innerJoin(
+        media,
+        and(
+          eq(media.attachedToType, 'complaint_photo'),
+          eq(media.attachedToId, complaintPhotos.id),
+        ),
+      )
+      .where(inArray(complaintPhotos.complaintId, complaintIds))
+      .orderBy(asc(complaintPhotos.sort));
+  }
+
   return {
     get,
+    photosOf,
+
+    /** F32 step 1: a presigned upload for a photo of a problem with this order. */
+    async presignPhoto(
+      actor: CheckoutActor | null,
+      orderId: string,
+      input: { contentType: UploadContentType; size: number },
+      now = new Date(),
+    ) {
+      if (!actor) throw Errors.unauthorized();
+      const { order } = await customerOrder(db, actor, orderId);
+      assertReportable(order, now);
+      if (input.size > UPLOAD_MAX_BYTES) {
+        throw new AppError('FILE_TOO_LARGE', 400, 'Images can be at most 10 MB', {
+          maxBytes: UPLOAD_MAX_BYTES,
+        });
+      }
+      const id = uuidv7();
+      const key = complaintOriginalKey(order.id, id);
+      const post = await storage.presignPost({
+        key,
+        contentType: input.contentType,
+        maxBytes: UPLOAD_MAX_BYTES,
+        expiresSeconds: PRESIGN_EXPIRES_SECONDS,
+      });
+      await db.insert(media).values({
+        id,
+        restaurantId: null,
+        purpose: COMPLAINT_MEDIA_PURPOSE,
+        contentType: input.contentType,
+        declaredBytes: input.size,
+        originalKey: key,
+        createdBy: actor.kind === 'customer' ? actor.userId : null,
+      });
+      return {
+        id,
+        upload: {
+          url: post.url,
+          fields: post.fields,
+          expiresAt: new Date(now.getTime() + PRESIGN_EXPIRES_SECONDS * 1000).toISOString(),
+        },
+      };
+    },
+
+    /** F32 step 2: the file is uploaded; processing starts. Idempotent. */
+    async completePhoto(actor: CheckoutActor | null, orderId: string, photoId: string) {
+      if (!actor) throw Errors.unauthorized();
+      const { order } = await customerOrder(db, actor, orderId);
+      const find = async () => {
+        const [row] = await db
+          .select()
+          .from(media)
+          .where(
+            and(
+              eq(media.id, photoId),
+              eq(media.originalKey, complaintOriginalKey(order.id, photoId)),
+            ),
+          )
+          .limit(1);
+        if (!row) throw Errors.notFound('Photo');
+        return row;
+      };
+      const row = await find();
+      if (row.status !== 'pending') return { id: row.id, status: row.status };
+      const started = await db.transaction((tx) => startProcessing(tx, storage, row));
+      return { id: row.id, status: (started ?? (await find())).status };
+    },
+
+    /** F32: the picture itself, for support (re-encoded, without the camera's metadata). */
+    async photoFile(complaintId: string, photoId: string, size: ImageVariantName) {
+      const [row] = await db
+        .select({ media })
+        .from(complaintPhotos)
+        .innerJoin(
+          media,
+          and(
+            eq(media.attachedToType, 'complaint_photo'),
+            eq(media.attachedToId, complaintPhotos.id),
+          ),
+        )
+        .where(and(eq(complaintPhotos.id, photoId), eq(complaintPhotos.complaintId, complaintId)))
+        .limit(1);
+      const variant = row?.media.variants?.[size];
+      if (!variant) throw Errors.notFound('Photo');
+      return storage.get(variant.webp.key);
+    },
 
     /** C11: the caller's reports about one of their orders, newest first. */
     async customerList(actor: CheckoutActor | null, orderId: string) {
@@ -209,13 +352,7 @@ export function createComplaintService({ db }: { db: Db }) {
       if (!actor) throw Errors.unauthorized();
       return db.transaction(async (tx) => {
         const { order, checkout } = await customerOrder(tx, actor, orderId);
-        if ((HIDDEN_ORDER_STATUSES as readonly string[]).includes(order.status)) {
-          throw ComplaintErrors.notReportable();
-        }
-        const ageMs = now.getTime() - order.createdAt.getTime();
-        if (ageMs > CUSTOMER_COMPLAINT_WINDOW_DAYS * 86_400_000) {
-          throw ComplaintErrors.windowClosed(CUSTOMER_COMPLAINT_WINDOW_DAYS);
-        }
+        assertReportable(order, now);
         // Serialise reports per order, then refuse a second open one.
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`complaint:${order.id}`}))`);
         const [open] = await tx
@@ -248,6 +385,26 @@ export function createComplaintService({ db }: { db: Db }) {
             createdAt: now,
           })
           .returning();
+        for (const [sort, mediaId] of [...new Set(body.photoIds ?? [])].entries()) {
+          const [photo] = await tx
+            .insert(complaintPhotos)
+            .values({ complaintId: row!.id, sort })
+            .returning({ id: complaintPhotos.id });
+          // Only a photo uploaded for this order, by whoever may see it, and not used before.
+          const [attached] = await tx
+            .update(media)
+            .set({ attachedToType: 'complaint_photo', attachedToId: photo!.id, attachedAt: now })
+            .where(
+              and(
+                eq(media.id, mediaId),
+                eq(media.originalKey, complaintOriginalKey(order.id, mediaId)),
+                inArray(media.status, ['processing', 'ready']),
+                isNull(media.attachedToId),
+              ),
+            )
+            .returning({ id: media.id });
+          if (!attached) throw ComplaintErrors.photoInvalid(mediaId);
+        }
         await recordAudit(tx, ctx, {
           action: 'customer.complaint_opened',
           entity: 'complaint',

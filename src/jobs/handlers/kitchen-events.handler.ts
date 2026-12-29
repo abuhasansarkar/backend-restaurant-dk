@@ -14,6 +14,7 @@ export const KITCHEN_EVENT_TYPES = new Set<string>([
   ORDER_EVENTS.placed,
   ORDER_EVENTS.released,
   ORDER_EVENTS.updated,
+  ORDER_EVENTS.changed,
   ...Object.values(KITCHEN_EVENTS),
 ]);
 
@@ -61,6 +62,9 @@ export function kitchenEvent(
       }
       return { event: 'order.updated', payload: ticket() };
     }
+    // F34: lines were removed or replaced; the screen loads the ticket again.
+    case ORDER_EVENTS.changed:
+      return { event: 'order.updated', payload: { ...ticket(), changed: true } };
     case KITCHEN_EVENTS.itemDone:
     case KITCHEN_EVENTS.itemUndone:
       return {

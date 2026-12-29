@@ -1,9 +1,11 @@
+import { HANDOVER_METHODS } from '../../config/delivery.js';
 import { REFUND_METHODS } from '../../config/payments.js';
 import { PAYMENT_TRANSACTION_TYPES } from '../../models/delivery.js';
 import { ORDER_STATUSES } from '../../models/orders.js';
 import { z } from 'zod';
 import * as ov from '../../validators/order.validators.js';
 import { problemResponse, registry } from '../registry.js';
+import { OrderChangeSchema } from './checkout.docs.js';
 import { json, route, tenantErrors } from './merchant.docs.js';
 
 // ---------- Schemas (F14) ----------
@@ -40,6 +42,12 @@ const MerchantOrderSchema = registry.register(
       address: z.record(z.string(), z.unknown()).nullable(),
       note: z.string().nullable(),
       items: z.array(z.record(z.string(), z.unknown())),
+      minAge: z.number().int().nullable(),
+      changes: z.array(OrderChangeSchema),
+      unreadMessages: z
+        .number()
+        .int()
+        .openapi({ description: 'F38: messages from the customer nobody here has read' }),
       totalOre: z.number().int(),
       prepMinutes: z.number().int(),
       releasedAt: z.iso.datetime().nullable().openapi({
@@ -81,6 +89,10 @@ const MerchantOrderSchema = registry.register(
           driver: z.object({ userId: z.uuid(), name: z.string().nullable() }),
           assignedAt: z.iso.datetime(),
           failReason: z.string().nullable(),
+          handover: z.enum(HANDOVER_METHODS).nullable().openapi({
+            description: 'F33: how the driver handed it over',
+          }),
+          idCheckedAt: z.iso.datetime().nullable().openapi({ description: 'F37' }),
         })
         .nullable()
         .openapi({ description: 'Current (or last finished) driver assignment (F16)' }),
@@ -193,8 +205,28 @@ path(
   'Move on: preparing, ready, picked up, or cancel',
   { params: ov.merchantOrderParams, headers: idempotencyHeader, body: json(ov.orderStatusBody) },
   { 200: { description: 'Updated', ...json(DetailSchema) } },
-  { ...conflict, 400: problemResponse('VALIDATION_FAILED, REASON_REQUIRED') },
+  {
+    ...conflict,
+    400: problemResponse('VALIDATION_FAILED, REASON_REQUIRED'),
+    422: problemResponse('ID_CHECK_REQUIRED (F37: picked_up of a 16+/18+ order needs idChecked)'),
+  },
   'preparing/ready: order.status.write. picked_up (pickup orders, then completed at once): also order.handover. cancelled_by_restaurant (accepted or preparing, reason required): also order.cancel. Out for delivery and delivered: the driver app (/api/v1/delivery, F16).',
+);
+
+path(
+  'order.change',
+  'Remove, lower or replace items of an order (F34)',
+  { params: ov.merchantOrderParams, headers: idempotencyHeader, body: json(ov.changeOrderBody) },
+  { 200: { description: 'Changed', ...json(DetailSchema) } },
+  {
+    409: problemResponse(
+      'ORDER_STATE_CONFLICT (stale version), ORDER_NOT_CHANGEABLE (the food has left), ORDER_ALREADY_PAID (paid at the counter)',
+    ),
+    422: problemResponse(
+      'ORDER_CHANGE_EMPTY (reject or cancel instead), ORDER_CHANGE_QTY (`max`), ORDER_CHANGE_COMBO, REPLACEMENT_UNAVAILABLE (`reason`), CUSTOMER_AGREEMENT_REQUIRED',
+    ),
+  },
+  'From placement until the food leaves. `qty: 0` removes a line; `replacement` puts another dish in its place at the lower of the two prices, after the customer agreed. The price never rises. Unpaid orders get a lower total; for orders paid online the difference is refunded. The customer is told.',
 );
 
 registry.registerPath({

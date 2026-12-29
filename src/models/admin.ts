@@ -76,6 +76,23 @@ export const complaints = pgTable(
   ],
 );
 
+/**
+ * F32: photos of a customer's problem report. The image itself is a private `media` row attached
+ * to this one (`complaint_photo`), so removing the row lets the cleanup delete the files.
+ */
+export const complaintPhotos = pgTable(
+  'complaint_photos',
+  {
+    id: idColumn(),
+    complaintId: uuid('complaint_id')
+      .notNull()
+      .references(() => complaints.id, { onDelete: 'cascade' }),
+    sort: integer('sort').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index('complaint_photos_complaint_idx').on(t.complaintId, t.sort)],
+);
+
 /** Discovery banners (F21): shown between `starts_at` and `ends_at`, in the listed cities (all if empty). */
 export const banners = pgTable(
   'banners',

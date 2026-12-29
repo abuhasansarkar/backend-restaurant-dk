@@ -5,7 +5,8 @@ import { createAddressController } from '../controllers/address.controller.js';
 import { createAuditController } from '../controllers/audit.controller.js';
 import { createAdminMerchantsController } from '../controllers/admin-merchants.controller.js';
 import { createAuthController } from '../controllers/auth.controller.js';
-import { createGoogleAuthController } from '../controllers/google-auth.controller.js';
+import { createOAuthController } from '../controllers/oauth.controller.js';
+import { createProfileService } from '../services/profile.service.js';
 import { createMediaController } from '../controllers/media.controller.js';
 import { createMenuController } from '../controllers/menu.controller.js';
 import { createZoneController } from '../controllers/zone.controller.js';
@@ -43,7 +44,11 @@ import { complaintRoutes } from './complaint.routes.js';
 import { createAdminMonitoringController } from '../controllers/admin-monitoring.controller.js';
 import { createAdminMonitoringService } from '../services/admin-monitoring.service.js';
 import { orderingOpen } from '../middlewares/maintenance.js';
-import { MAINTENANCE_SETTING } from '../config/settings.js';
+import {
+  AGE_RESTRICTED_SETTING,
+  APP_BUILD_SETTINGS,
+  MAINTENANCE_SETTING,
+} from '../config/settings.js';
 import { loadSettings } from '../services/settings.service.js';
 import { createCustomerComplaintController } from '../controllers/customer-complaint.controller.js';
 import { createCheckoutController } from '../controllers/checkout.controller.js';
@@ -55,6 +60,20 @@ import { createOrderService } from '../services/order.service.js';
 import * as ov from '../validators/order.validators.js';
 import * as kv from '../validators/kitchen.validators.js';
 import { createKitchenController } from '../controllers/kitchen.controller.js';
+import { createOrderChangeService } from '../services/order-change.service.js';
+import { requireAuth } from '../middlewares/authenticate.js';
+import { ORDER_MESSAGE_RATE_LIMIT } from '../config/messages.js';
+import { GROUP_JOIN_RATE_LIMIT } from '../config/group-orders.js';
+import { createLoyaltyController } from '../controllers/loyalty.controller.js';
+import { createLoyaltyService } from '../services/loyalty.service.js';
+import { loyaltyProgramBody } from '../validators/loyalty.validators.js';
+import { createOrderMessageController } from '../controllers/order-message.controller.js';
+import { createOrderMessageService } from '../services/order-message.service.js';
+import { orderMessageBody } from '../validators/message.validators.js';
+import { orderMessageRoutes } from './order-message.routes.js';
+import { createGroupOrderController } from '../controllers/group-order.controller.js';
+import { createGroupOrderService } from '../services/group-order.service.js';
+import { groupOrderRoutes } from './group-order.routes.js';
 import { createKitchenService } from '../services/kitchen.service.js';
 import * as rv from '../validators/report.validators.js';
 import { createReportController } from '../controllers/report.controller.js';
@@ -116,7 +135,7 @@ import { createComplaintService } from '../services/complaint.service.js';
 import { createSettingsAdminService } from '../services/settings.service.js';
 import { createSupportSessionService } from '../services/support-session.service.js';
 import * as adminV from '../validators/admin.validators.js';
-import { authRoutes, googleAuthRoutes, meRoutes, staffAuthRoutes } from './auth.routes.js';
+import { authRoutes, oauthRoutes, meRoutes, staffAuthRoutes } from './auth.routes.js';
 import { deliveryRoutes } from './delivery.routes.js';
 import { createDeliveryController } from '../controllers/delivery.controller.js';
 import { createDeliveryService } from '../services/delivery.service.js';
@@ -165,6 +184,15 @@ export function apiRoutes(deps: AppDeps): Router {
     otpService,
     tokens,
     access,
+    profile: createProfileService({ db: deps.db, config: config.auth }),
+  });
+  const oauthController = createOAuthController({
+    config: config.auth,
+    authService,
+    tokens,
+    redis: deps.redis,
+    ...(deps.google ? { google: deps.google } : {}),
+    ...(deps.apple ? { apple: deps.apple } : {}),
   });
   const merchantController = createMerchantController();
   // Notifications (F18). Events are sent by the worker; the API only sends admin test messages,
@@ -204,6 +232,7 @@ export function apiRoutes(deps: AppDeps): Router {
   const restaurantController = createRestaurantController({
     profile: createRestaurantProfileService({ db: deps.db, access }),
     discovery: discoveryService,
+    loyalty: createLoyaltyService({ db: deps.db }),
     publicUrl: (key: string) => deps.storage.publicUrl(key),
   });
   const onboardingController = createOnboardingController({
@@ -214,7 +243,7 @@ export function apiRoutes(deps: AppDeps): Router {
   const adminOpsController = createAdminOpsController({
     db: deps.db,
     ops: createAdminOpsService({ db: deps.db }),
-    complaints: createComplaintService({ db: deps.db }),
+    complaints: createComplaintService({ db: deps.db, storage: deps.storage }),
     catalog: createAdminCatalogService({ db: deps.db }),
     publicUrl: (key: string) => deps.storage.publicUrl(key),
     settings: createSettingsAdminService({ db: deps.db }),
@@ -290,7 +319,36 @@ export function apiRoutes(deps: AppDeps): Router {
     online: onlinePayments,
   });
   const orderService = createOrderService({ db: deps.db });
-  const orderController = createOrderController({ orders: orderService, idempotency });
+  const orderController = createOrderController({
+    orders: orderService,
+    changes: createOrderChangeService({ db: deps.db, orders: orderService }),
+    idempotency,
+  });
+  const loyaltyService = createLoyaltyService({ db: deps.db });
+  const loyaltyController = createLoyaltyController({ loyalty: loyaltyService });
+  const orderMessageController = createOrderMessageController({
+    messages: createOrderMessageService({ db: deps.db }),
+  });
+  const groupOrderController = createGroupOrderController({
+    groups: createGroupOrderService({ db: deps.db, carts: cartService }),
+    ownerOf: cartController.ownerOf,
+    sendCart: cartController.send,
+  });
+  // F38: per person, whichever side they write from.
+  const messageLimit = rateLimit(deps.redis, {
+    keyPrefix: 'order:message',
+    ...ORDER_MESSAGE_RATE_LIMIT,
+    key: (req) =>
+      req.auth
+        ? `u:${req.auth.userId}`
+        : req.guest
+          ? `p:${req.guest.phone}`
+          : (req.ip ?? 'unknown'),
+  });
+  const groupJoinLimit = rateLimit(deps.redis, {
+    keyPrefix: 'group:join',
+    ...GROUP_JOIN_RATE_LIMIT,
+  });
   const kitchenController = createKitchenController({
     kitchen: createKitchenService({ db: deps.db, orders: orderService }),
   });
@@ -360,7 +418,7 @@ export function apiRoutes(deps: AppDeps): Router {
   router.use(csrfProtection(config.auth));
   router.use(mobileTransport);
   router.use(authenticate(tokens));
-  router.use(mobileRoutes(deps, authController, access));
+  router.use(mobileRoutes(deps, authController, oauthController, access));
   router.use(endedAdminSessions(deps.db));
 
   if (config.apiDocsEnabled) {
@@ -368,23 +426,12 @@ export function apiRoutes(deps: AppDeps): Router {
   }
 
   router.use('/auth', authRoutes(deps, authController));
-  router.use(
-    '/auth',
-    googleAuthRoutes(
-      deps,
-      createGoogleAuthController({
-        config: config.auth,
-        authService,
-        tokens,
-        redis: deps.redis,
-        ...(deps.google ? { google: deps.google } : {}),
-      }),
-    ),
-  );
+  router.use('/auth', oauthRoutes(deps, oauthController));
   router.use('/auth', staffAuthRoutes(deps, staffController));
-  router.use('/me', meRoutes(authController));
+  router.use('/me', meRoutes(deps, authController));
   router.use('/me/addresses', savedAddressRoutes(addressController));
   router.use('/me', meNotificationRoutes(notificationController));
+  router.get('/me/rewards', requireAuth, loyaltyController.mine);
   router.use(
     '/me',
     privacyRoutes(
@@ -402,6 +449,8 @@ export function apiRoutes(deps: AppDeps): Router {
   router.get('/push/public-key', notificationController.publicKey);
   router.use(addressRoutes(addressController, deps.redis));
   router.use('/cart', cartRoutes(cartController));
+  router.use(groupOrderRoutes(groupOrderController, groupJoinLimit));
+  router.use(orderMessageRoutes(orderMessageController, messageLimit));
   router.use('/delivery', deliveryRoutes(access, deliveryController));
   router.use(
     checkoutRoutes(checkoutController, orderController, checkoutLimit, orderingOpen(deps.db)),
@@ -411,14 +460,25 @@ export function apiRoutes(deps: AppDeps): Router {
     try {
       const s = await loadSettings(deps.db);
       res.set('Cache-Control', 'public, max-age=15');
-      res.json({ maintenance: s[MAINTENANCE_SETTING] === 1 });
+      const app = (platform: 'android' | 'ios') => ({
+        minBuild: s[APP_BUILD_SETTINGS[platform].min],
+        latestBuild: s[APP_BUILD_SETTINGS[platform].latest],
+        storeUrl: config.storeUrls?.[platform] ?? null,
+      });
+      res.json({
+        maintenance: s[MAINTENANCE_SETTING] === 1,
+        ageRestrictedOrdering: s[AGE_RESTRICTED_SETTING] === 1,
+        app: { android: app('android'), ios: app('ios') },
+      });
     } catch (err) {
       next(err);
     }
   });
   router.use(
     complaintRoutes(
-      createCustomerComplaintController({ complaints: createComplaintService({ db: deps.db }) }),
+      createCustomerComplaintController({
+        complaints: createComplaintService({ db: deps.db, storage: deps.storage }),
+      }),
       deps.redis,
     ),
   );
@@ -546,6 +606,8 @@ export function apiRoutes(deps: AppDeps): Router {
       'zone.delete': [validate({ params: zv.zoneParams }), zoneController.remove],
       'zone.activate': [validate({ params: zv.zoneParams }), zoneController.activate],
       'zone.deactivate': [validate({ params: zv.zoneParams }), zoneController.deactivate],
+      'loyalty.get': loyaltyController.get,
+      'loyalty.save': [validate({ body: loyaltyProgramBody }), loyaltyController.save],
       'coupon.list': couponController.list,
       'coupon.create': [validate({ body: couponV.createCouponBody }), couponController.create],
       'coupon.get': [validate({ params: couponV.couponParams }), couponController.get],
@@ -587,6 +649,19 @@ export function apiRoutes(deps: AppDeps): Router {
       'order.status': [
         validate({ params: ov.merchantOrderParams, body: ov.orderStatusBody }),
         orderController.status,
+      ],
+      'order.change': [
+        validate({ params: ov.merchantOrderParams, body: ov.changeOrderBody }),
+        orderController.change,
+      ],
+      'orderMessage.list': [
+        validate({ params: ov.merchantOrderParams }),
+        orderMessageController.staffList,
+      ],
+      'orderMessage.send': [
+        messageLimit,
+        validate({ params: ov.merchantOrderParams, body: orderMessageBody }),
+        orderMessageController.staffSend,
       ],
       // Kitchen display (F19)
       'kitchen.queue': [validate({ params: ov.restaurantOrdersParams }), kitchenController.queue],
@@ -678,6 +753,7 @@ export function apiRoutes(deps: AppDeps): Router {
         validate({ params: ov.restaurantOrdersParams, query: pv.exportQuery }),
         paymentController.exportCsv,
       ],
+      'report.overview': [validate({ query: rv.reportRangeQuery }), reportController.overview],
       'report.summary': [
         validate({ params: ov.restaurantOrdersParams, query: rv.reportSummaryQuery }),
         reportController.summary,

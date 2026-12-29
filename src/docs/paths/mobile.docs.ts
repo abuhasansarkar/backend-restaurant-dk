@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { registry, problemResponse } from '../registry.js';
 import { SessionSchema } from './auth.docs.js';
-import { loginBody, otpVerifyBody } from '../../validators/auth.validators.js';
+import { appleNativeBody, loginBody, otpVerifyBody } from '../../validators/auth.validators.js';
 import { deviceInput, exchangeInput } from '../../services/native.service.js';
 import { point } from '../../routes/mobile.routes.js';
 const json = (schema: z.ZodType) => ({ content: { 'application/json': { schema } } });
@@ -72,8 +72,15 @@ route(
 route(
   'post',
   '/mobile/auth/google/exchange',
-  'Exchange one-time Google code using the device verifier',
+  'Exchange the one-time code of a Google or Apple web sign-in using the device verifier',
   exchangeInput,
+  session,
+);
+route(
+  'post',
+  '/mobile/auth/apple',
+  'Sign in with Apple on the iPhone (identity token from iOS; nonce = raw value, iOS gets its SHA-256 hex)',
+  appleNativeBody,
   session,
 );
 route('put', '/me/native-device', 'Bind Expo token to current device session', deviceInput);

@@ -200,6 +200,12 @@ export const restaurantOrders = pgTable(
     cancelNote: text('cancel_note'),
     /** When a final state was reached. */
     closedAt: timestamp('closed_at', { withTimezone: true }),
+    /** F33: the customer's code for the driver (delivery orders). Never in staff or driver views. */
+    deliveryPin: text('delivery_pin'),
+    /** F37: the highest age limit among the lines; ID is checked at the handover. */
+    minAge: integer('min_age'),
+    /** F37: the customer declared the age at checkout. */
+    ageConfirmedAt: timestamp('age_confirmed_at', { withTimezone: true }),
     /** The kitchen screen saw an accepted order's cancellation (F19); until then it stays red. */
     kitchenAckAt: timestamp('kitchen_ack_at', { withTimezone: true }),
     /** Optimistic lock for status changes (F14). */
@@ -225,6 +231,10 @@ export const restaurantOrders = pgTable(
     index('restaurant_orders_unreleased_idx')
       .on(t.scheduledFor)
       .where(sql`${t.releasedAt} is null`),
+    check(
+      'restaurant_orders_pin',
+      sql`${t.deliveryPin} is null or ${t.deliveryPin} ~ '^[0-9]{4}$'`,
+    ),
     check('restaurant_orders_no_commission', sql`${t.marketplaceCommissionOre} = 0`),
     check(
       'restaurant_orders_total',
@@ -265,6 +275,10 @@ export const orderItems = pgTable(
     vatOre: integer('vat_ore').notNull(),
     note: text('note'),
     allergens: jsonb('allergens').$type<OrderAllergen[]>().notNull().default([]),
+    /** F37: the item's age limit when ordered (combo: the highest of its parts). */
+    minAge: integer('min_age'),
+    /** F39: who in a group order this line is for. */
+    forName: text('for_name'),
     sort: integer('sort').notNull().default(0),
   },
   (t) => [
@@ -363,6 +377,48 @@ export const orderStatusHistory = pgTable(
   },
   (t) => [index('order_status_history_order_idx').on(t.restaurantOrderId, t.createdAt)],
 );
+
+/** F34: one line that the restaurant removed, reduced or replaced, as the customer reads it. */
+export interface OrderChangeLine {
+  orderItemId: string;
+  kind: 'removed' | 'reduced' | 'replaced';
+  nameDa: string;
+  nameEn: string | null;
+  qtyBefore: number;
+  qtyAfter: number;
+  /** How much less the line costs now. */
+  savedOre: number;
+  replacement: { itemId: string; nameDa: string; nameEn: string | null } | null;
+}
+
+/**
+ * F34: the restaurant could not deliver part of an order. Orders not paid yet get a lower total;
+ * for orders paid online the totals stay as paid and `refund_ore` goes back through the PSP
+ * (the worker, once: `refunded_at`).
+ */
+export const orderChanges = pgTable(
+  'order_changes',
+  {
+    id: idColumn(),
+    restaurantOrderId: uuid('restaurant_order_id')
+      .notNull()
+      .references(() => restaurantOrders.id, { onDelete: 'cascade' }),
+    restaurantId: uuid('restaurant_id').notNull(),
+    lines: jsonb('lines').$type<OrderChangeLine[]>().notNull(),
+    /** What the customer saves: food minus the part of the discount that no longer applies. */
+    amountOre: integer('amount_ore').notNull(),
+    refundOre: integer('refund_ore').notNull().default(0),
+    refundedAt: timestamp('refunded_at', { withTimezone: true }),
+    actorUserId: uuid('actor_user_id'),
+    actorRole: text('actor_role').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('order_changes_order_idx').on(t.restaurantOrderId, t.createdAt),
+    check('order_changes_amounts', sql`${t.amountOre} >= 0 and ${t.refundOre} >= 0`),
+  ],
+);
+export type OrderChange = typeof orderChanges.$inferSelect;
 
 /** Kitchen display (F19): a line ticked off as done. One row per finished line. */
 export const orderItemProgress = pgTable(

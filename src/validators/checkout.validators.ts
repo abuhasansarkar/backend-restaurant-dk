@@ -54,6 +54,8 @@ export const placeCheckoutBody = z
       .strict()
       .optional(),
     addressId: z.uuid().optional(),
+    /** F37: "I am old enough" — required when an item has an age limit. */
+    ageConfirmed: z.boolean().optional(),
     /** Language of the messages about this order (guests; customers use their account's). */
     locale: z.enum(LOCALES).optional(),
     groups: z

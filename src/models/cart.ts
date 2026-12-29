@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   check,
   index,
   integer,
@@ -95,6 +96,10 @@ export const cartItems = pgTable(
     note: text('note'),
     configHash: text('config_hash').notNull(),
     priceSeenOre: integer('price_seen_ore'),
+    /** F39: the person in a group order who added the line (null: the cart's owner). */
+    participantId: uuid('participant_id').references((): AnyPgColumn => groupOrderParticipants.id, {
+      onDelete: 'cascade',
+    }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -132,6 +137,57 @@ export const cartRestaurantPrefs = pgTable(
   ],
 );
 
+export const GROUP_ORDER_STATUSES = ['open', 'locked'] as const;
+export type GroupOrderStatus = (typeof GROUP_ORDER_STATUSES)[number];
+
+/**
+ * F39: one restaurant of a cart that others may add food to with a link. The token only opens
+ * the shared list: never the address, phone or payment. Deleted when the host closes it, places
+ * the order, or the cart goes.
+ */
+export const groupOrders = pgTable(
+  'group_orders',
+  {
+    id: idColumn(),
+    cartId: uuid('cart_id')
+      .notNull()
+      .references(() => carts.id, { onDelete: 'cascade' }),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    /** In the link the host shares (128 random bits). */
+    token: text('token').notNull(),
+    hostName: text('host_name').notNull(),
+    status: text('status', { enum: GROUP_ORDER_STATUSES }).notNull().default('open'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('group_orders_token_uq').on(t.token),
+    uniqueIndex('group_orders_cart_restaurant_uq').on(t.cartId, t.restaurantId),
+  ],
+);
+
+export const groupOrderParticipants = pgTable(
+  'group_order_participants',
+  {
+    id: idColumn(),
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => groupOrders.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** sha256 of the key only this person's browser or app holds. */
+    keyHash: text('key_hash').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('group_order_participants_name_uq').on(t.groupId, sql`lower(${t.name})`),
+    uniqueIndex('group_order_participants_key_uq').on(t.keyHash),
+  ],
+);
+
+export type GroupOrder = typeof groupOrders.$inferSelect;
+export type GroupOrderParticipant = typeof groupOrderParticipants.$inferSelect;
 export type Cart = typeof carts.$inferSelect;
 export type CartItem = typeof cartItems.$inferSelect;
 export type CartPrefs = typeof cartRestaurantPrefs.$inferSelect;

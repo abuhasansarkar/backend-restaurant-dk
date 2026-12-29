@@ -30,6 +30,7 @@ import {
 import {
   checkouts,
   isOnlineMethod,
+  orderChanges,
   orderStatusHistory,
   payments,
   restaurantOrders,
@@ -358,6 +359,8 @@ export interface RefundInput {
   reason: string;
   audit: AuditContext;
   now?: Date;
+  /** F34: the order change this refund is for; it is paid out once. */
+  changeId?: string;
 }
 
 /**
@@ -391,11 +394,24 @@ export async function refundOnline(
       throw OnlinePaymentErrors.notOnline();
     }
     const refundable = payment.amountPaidOre - payment.amountRefundedOre;
+    const settleChange = () =>
+      tx
+        .update(orderChanges)
+        .set({ refundedAt: now })
+        .where(and(eq(orderChanges.id, input.changeId!), isNull(orderChanges.refundedAt)))
+        .returning({ refundOre: orderChanges.refundOre });
+    let wanted = input.amountOre;
+    if (input.changeId) {
+      const [change] = await settleChange();
+      // Done before, or the whole order was refunded meanwhile (then the change is settled too).
+      if (!change || refundable <= 0) return null;
+      wanted = Math.min(change.refundOre, refundable);
+    }
     if (input.amountOre === 'rest' && refundable <= 0) return null;
     if (!REFUNDABLE.includes(payment.status)) {
       throw PaymentErrors.stateConflict(payment.status, 'Only a paid order can be refunded');
     }
-    const amountOre = input.amountOre === 'rest' ? refundable : input.amountOre;
+    const amountOre = wanted === 'rest' ? refundable : wanted;
     if (amountOre > refundable) throw PaymentErrors.refundExceedsPaid(refundable);
     const provider = providers.get(payment.provider ?? '');
     if (!provider) throw OnlinePaymentErrors.provider();
@@ -422,6 +438,29 @@ export async function refundOnline(
       audit: input.audit,
       now,
     });
+  });
+}
+
+/** F34: the worker pays back what an order change took off an online-paid order, once. */
+export async function refundOrderChange(
+  db: Db,
+  providers: PaymentProviders,
+  changeId: string,
+  now = new Date(),
+) {
+  const [change] = await db
+    .select()
+    .from(orderChanges)
+    .where(eq(orderChanges.id, changeId))
+    .limit(1);
+  if (!change || change.refundedAt || change.refundOre <= 0) return null;
+  return refundOnline(db, providers, {
+    orderId: change.restaurantOrderId,
+    amountOre: change.refundOre,
+    reason: 'Items the restaurant could not deliver',
+    audit: SYSTEM_AUDIT,
+    changeId,
+    now,
   });
 }
 

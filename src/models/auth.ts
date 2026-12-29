@@ -45,8 +45,13 @@ export const refreshTokens = pgTable(
 /** reauth (F22): confirms deleting the account or exporting data, to the account's verified phone. */
 export const PHONE_OTP_PURPOSES = ['verify_phone', 'guest_checkout', 'reauth'] as const;
 export type PhoneOtpPurpose = (typeof PHONE_OTP_PURPOSES)[number];
-/** verify_email: the 6-digit code in the verification email, bound to the user (no phone). */
-export const OTP_PURPOSES = [...PHONE_OTP_PURPOSES, 'verify_email'] as const;
+/**
+ * Codes sent by email, bound to the user (no phone). verify_email: the code in the verification
+ * email. change_email (F31): sent to the new address before it replaces the old one.
+ */
+export const EMAIL_OTP_PURPOSES = ['verify_email', 'change_email'] as const;
+export type EmailOtpPurpose = (typeof EMAIL_OTP_PURPOSES)[number];
+export const OTP_PURPOSES = [...PHONE_OTP_PURPOSES, ...EMAIL_OTP_PURPOSES] as const;
 export type OtpPurpose = (typeof OTP_PURPOSES)[number];
 
 /**
@@ -57,7 +62,7 @@ export const otpCodes = pgTable(
   'otp_codes',
   {
     id: idColumn(),
-    /** Null for verify_email codes, set for every SMS code. */
+    /** Null for codes sent by email, set for every SMS code. */
     phoneE164: text('phone_e164'),
     purpose: text('purpose', { enum: OTP_PURPOSES }).notNull(),
     /** verify_phone, reauth, verify_email: the user the code is for (it only works for them). */
@@ -77,7 +82,7 @@ export const otpCodes = pgTable(
       .where(sql`${t.userId} is not null`),
     check(
       'otp_codes_channel',
-      sql`case when ${t.purpose} = 'verify_email' then ${t.phoneE164} is null and ${t.userId} is not null else ${t.phoneE164} is not null end`,
+      sql`case when ${t.purpose} in ('verify_email', 'change_email') then ${t.phoneE164} is null and ${t.userId} is not null else ${t.phoneE164} is not null end`,
     ),
   ],
 );
@@ -108,11 +113,11 @@ export type RefreshToken = typeof refreshTokens.$inferSelect;
 export type OtpCode = typeof otpCodes.$inferSelect;
 
 /** Sign-in providers besides email + password (F02 §13). */
-export const IDENTITY_PROVIDERS = ['google'] as const;
+export const IDENTITY_PROVIDERS = ['google', 'apple'] as const;
 export type IdentityProvider = (typeof IDENTITY_PROVIDERS)[number];
 
 /**
- * An outside account (Google) linked to a user. `subject` is the provider's stable id for the
+ * An outside account (Google, Apple) linked to a user. `subject` is the provider's stable id for the
  * person (Google `sub`), never the email, which can change. One account per provider per user.
  */
 export const userIdentities = pgTable(
@@ -126,6 +131,11 @@ export const userIdentities = pgTable(
     subject: text('subject').notNull(),
     /** The provider's email when linked (for support and the data export). */
     email: citext('email'),
+    /**
+     * F36: Apple's refresh token, AES-256-GCM encrypted. Only used to revoke the sign-in at Apple
+     * when the account is deleted (App Store rule).
+     */
+    refreshTokenEnc: text('refresh_token_enc'),
     createdAt: createdAt(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   },

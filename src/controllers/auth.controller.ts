@@ -8,6 +8,11 @@ import { actorRoleFromRequest } from '../services/audit.service.js';
 import type { AuthService, RequestMeta, SessionResult } from '../services/auth.service.js';
 import type { OtpService } from '../services/otp.service.js';
 import type { TokenService } from '../services/token.service.js';
+import { auditContextFromRequest } from '../services/audit.service.js';
+import type { IdentityProvider } from '../models/auth.js';
+import type { User } from '../models/users.js';
+import type { ProfileService } from '../services/profile.service.js';
+import type { OAuthController } from './oauth.controller.js';
 import {
   COOKIES,
   clearSessionCookies,
@@ -17,10 +22,14 @@ import {
 import { AppError, Errors } from '../utils/errors.js';
 import { normalizePhone } from '../utils/phone.js';
 import type {
+  AppleNativeBody,
+  ChangeEmailBody,
+  ConfirmEmailBody,
   ForgotPasswordBody,
   LoginBody,
   OtpRequestBody,
   OtpVerifyBody,
+  ProfileBody,
   RegisterBody,
   ResendVerificationBody,
   ResetPasswordBody,
@@ -37,6 +46,7 @@ interface Deps {
   otpService: OtpService;
   tokens: TokenService;
   access: AccessService;
+  profile: ProfileService;
 }
 
 const meta = (req: Request): RequestMeta => ({
@@ -46,7 +56,14 @@ const meta = (req: Request): RequestMeta => ({
   ...(req.get('user-agent') ? { userAgent: req.get('user-agent') } : {}),
 });
 
-export function createAuthController({ config, authService, otpService, tokens, access }: Deps) {
+export function createAuthController({
+  config,
+  authService,
+  otpService,
+  tokens,
+  access,
+  profile,
+}: Deps) {
   const memberships = async (userId: string) => membershipSummary(await access.get(userId));
 
   async function respondWithSession(res: Response, session: SessionResult) {
@@ -211,8 +228,9 @@ export function createAuthController({ config, authService, otpService, tokens, 
     res.json({ guest: { phone } });
   };
 
-  const session: RequestHandler = async (req, res) => {
-    const user = await authService.getUser(req.auth!.userId);
+  /** The signed-in user as GET /me/session shows them. */
+  const sendUser = async (req: Request, res: Response, user: User) => {
+    res.set('Cache-Control', 'private, no-store');
     res.json(
       sessionView(user, {
         mfa: req.auth!.mfa,
@@ -222,6 +240,43 @@ export function createAuthController({ config, authService, otpService, tokens, 
     );
   };
 
+  const session: RequestHandler = async (req, res) =>
+    sendUser(req, res, await authService.getUser(req.auth!.userId));
+
+  // F31: own name and email.
+  const updateProfile: RequestHandler = async (req, res) =>
+    sendUser(req, res, await profile.updateName(req.auth!.userId, req.valid.body as ProfileBody));
+  const changeEmail: RequestHandler = async (req, res) => {
+    const result = await profile.requestEmailChange(
+      req.auth!.userId,
+      req.valid.body as ChangeEmailBody,
+      auditContextFromRequest(req),
+    );
+    res.status(202).json(result);
+  };
+  const confirmEmail: RequestHandler = async (req, res) =>
+    sendUser(
+      req,
+      res,
+      await profile.confirmEmailChange(
+        req.auth!.userId,
+        req.auth!.sessionId,
+        (req.valid.body as ConfirmEmailBody).code,
+        auditContextFromRequest(req),
+      ),
+    );
+  const cancelEmailChange: RequestHandler = async (req, res) => {
+    await profile.cancelEmailChange(req.auth!.userId);
+    res.status(204).end();
+  };
+
+  /** F36: Sign in with Apple on the iPhone (the token iOS gave the app). */
+  const appleNative =
+    (oauth: OAuthController): RequestHandler =>
+    async (req, res) =>
+      respondWithSession(res, await oauth.apple.native(req.valid.body as AppleNativeBody, req));
+
+  /** The one-time code the web callback handed to the app (Google, or Apple on Android). */
   const exchangeGoogle =
     (redis: Redis): RequestHandler =>
     async (req, res) => {
@@ -229,17 +284,23 @@ export function createAuthController({ config, authService, otpService, tokens, 
       const challenge = createHash('sha256').update(verifier).digest('base64url');
       const raw = await redis.getdel('oauth:mobile:' + challenge + ':' + code);
       if (!raw) throw Errors.unauthorized();
-      const { identity, locale } = JSON.parse(raw) as {
-        identity: Parameters<AuthService['signInWithGoogle']>[0];
+      const { provider, identity, locale } = JSON.parse(raw) as {
+        provider?: IdentityProvider;
+        identity: Parameters<AuthService['signInWithProvider']>[1];
         locale: 'da' | 'en';
       };
       await respondWithSession(
         res,
-        await authService.signInWithGoogle(identity, { locale }, meta(req)),
+        await authService.signInWithProvider(provider ?? 'google', identity, { locale }, meta(req)),
       );
     };
   return {
     exchangeGoogle,
+    appleNative,
+    updateProfile,
+    changeEmail,
+    confirmEmail,
+    cancelEmailChange,
     register,
     login,
     verifyTotp,

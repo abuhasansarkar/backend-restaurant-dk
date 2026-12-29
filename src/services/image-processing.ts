@@ -7,6 +7,9 @@ import {
   MIN_IMAGE_SIDE,
   PROCESSING_TIMEOUT_MS,
   UPLOAD_MAX_BYTES,
+  COMPLAINT_MEDIA_PURPOSE,
+  PRIVATE_VARIANT_CACHE_CONTROL,
+  privateVariantKey,
   VARIANT_CACHE_CONTROL,
   variantKey,
   type MediaPurpose,
@@ -119,7 +122,8 @@ export async function processImage(
               ? resized().avif({ quality: 50, effort: 4 })
               : resized().jpeg({ quality: 80, mozjpeg: true });
         const { data, info } = await pipeline.toBuffer({ resolveWithObject: true });
-        const key = variantKey(mediaId, name, ext === 'jpeg' ? 'jpg' : ext);
+        const keyOf = purpose === COMPLAINT_MEDIA_PURPOSE ? privateVariantKey : variantKey;
+        const key = keyOf(mediaId, name, ext === 'jpeg' ? 'jpg' : ext);
         files.set(key, { body: data, contentType: `image/${ext}` });
         return { key, bytes: data.length, width: info.width, height: info.height };
       };
@@ -190,8 +194,10 @@ export async function processMedia(
     throw err;
   }
 
+  const cacheControl =
+    row.purpose === COMPLAINT_MEDIA_PURPOSE ? PRIVATE_VARIANT_CACHE_CONTROL : VARIANT_CACHE_CONTROL;
   for (const [key, file] of result.files) {
-    await deps.storage.put(key, file.body, file.contentType, VARIANT_CACHE_CONTROL);
+    await deps.storage.put(key, file.body, file.contentType, cacheControl);
   }
   await deps.db
     .update(media)

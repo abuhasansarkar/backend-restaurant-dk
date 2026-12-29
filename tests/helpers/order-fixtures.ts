@@ -144,7 +144,7 @@ export function createOrderFixtures(
   function client(opts: { bearer?: string; guestPhone?: string } = {}) {
     const jar = new Map<string, string>();
     const call = async (
-      method: 'get' | 'post' | 'put',
+      method: 'get' | 'post' | 'put' | 'patch' | 'delete',
       path: string,
       body?: object,
       headers: Record<string, string> = {},

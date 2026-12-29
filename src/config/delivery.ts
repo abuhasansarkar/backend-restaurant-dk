@@ -21,7 +21,24 @@ export const REASSIGNABLE_STATUSES = ['assigned', 'accepted', 'picked_up'] as co
 /** Orders that can get a driver. */
 export const ASSIGNABLE_ORDER_STATUSES = ['accepted', 'preparing', 'ready'] as const;
 
-export const FAIL_REASONS = ['no_answer', 'wrong_address', 'refused', 'unsafe', 'other'] as const;
+export const FAIL_REASONS = [
+  'no_answer',
+  'wrong_address',
+  'refused',
+  'unsafe',
+  /** F37: an age-restricted order whose receiver could not show valid ID. */
+  'age_not_verified',
+  'other',
+] as const;
+
+/**
+ * F33: how the driver handed the food over. `pin`: the customer's code matched. The others are
+ * the driver's reason for finishing without it; `unconfirmed`: an older app sent nothing.
+ */
+export const HANDOVER_REASONS = ['left_at_door', 'handed_to_other', 'customer_no_pin'] as const;
+export const HANDOVER_METHODS = ['pin', ...HANDOVER_REASONS, 'unconfirmed'] as const;
+export type HandoverMethod = (typeof HANDOVER_METHODS)[number];
+export const DELIVERY_PIN_ATTEMPTS = 5;
 /** These count as a no-show for the customer's COD limits (F17 §3 → F13). */
 export const NO_SHOW_REASONS: readonly string[] = ['no_answer', 'refused'];
 

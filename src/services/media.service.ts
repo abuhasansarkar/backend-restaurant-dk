@@ -1,8 +1,9 @@
-import { and, eq, inArray, isNull, lt } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, ne } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { Db } from '../config/db.js';
 import { logger } from '../config/logger.js';
 import {
+  COMPLAINT_MEDIA_PURPOSE,
   ORIGINAL_RETENTION_MS,
   ORPHAN_AFTER_MS,
   originalKey,
@@ -28,6 +29,7 @@ const PURPOSE_OF: Record<MediaAttachmentType, MediaPurpose> = {
   banner: 'banner',
   cuisine: 'cuisine',
   platform_slot: 'platform',
+  complaint_photo: 'complaint',
 };
 
 /** Whose image it is: a restaurant's, or the platform's (null). */
@@ -35,7 +37,10 @@ export interface MediaOwner {
   restaurantId: string | null;
 }
 const ownedBy = ({ restaurantId }: MediaOwner) =>
-  restaurantId === null ? isNull(media.restaurantId) : eq(media.restaurantId, restaurantId);
+  restaurantId === null
+    ? // Customers' complaint photos have no restaurant either, but are not the platform's.
+      and(isNull(media.restaurantId), ne(media.purpose, COMPLAINT_MEDIA_PURPOSE))
+    : eq(media.restaurantId, restaurantId);
 
 /**
  * Attaches a ready image of the same owner to an entity, replacing (detaching) the previous
@@ -128,6 +133,29 @@ const allKeys = (m: Pick<Media, 'originalKey' | 'variants' | 'originalDeletedAt'
     [v.webp, v.avif, v.jpeg].filter((f) => f !== undefined).map((f) => f.key),
   ),
 ];
+
+/** Marks a pending upload as uploaded and starts processing. False: someone else already did. */
+export async function startProcessing(
+  tx: DbOrTx,
+  storage: ObjectStorage,
+  row: Media,
+): Promise<Media | null> {
+  const object = await storage.head(row.originalKey);
+  if (!object) throw new AppError('UPLOAD_MISSING', 409, 'Upload the file before completing');
+  const [updated] = await tx
+    .update(media)
+    .set({ status: 'processing', uploadedBytes: object.size })
+    .where(and(eq(media.id, row.id), eq(media.status, 'pending')))
+    .returning();
+  if (!updated) return null;
+  await enqueueEvent(tx, {
+    aggregate: 'media',
+    aggregateId: updated.id,
+    eventType: MEDIA_EVENTS.uploaded,
+    payload: { mediaId: updated.id, restaurantId: updated.restaurantId },
+  });
+  return updated;
+}
 
 /**
  * Hourly housekeeping (F07 §3, §7): delete uploads not attached within 24 h, and originals of
@@ -255,25 +283,8 @@ export function createMediaService({ db, storage }: { db: Db; storage: ObjectSto
     async complete(owner: MediaOwner, mediaId: string) {
       const current = await getFor(owner, mediaId);
       if (current.status !== 'pending') return current;
-      const object = await storage.head(current.originalKey);
-      if (!object) {
-        throw new AppError('UPLOAD_MISSING', 409, 'Upload the file before completing');
-      }
-      return db.transaction(async (tx) => {
-        const [row] = await tx
-          .update(media)
-          .set({ status: 'processing', uploadedBytes: object.size })
-          .where(and(eq(media.id, mediaId), eq(media.status, 'pending')))
-          .returning();
-        if (!row) return getFor(owner, mediaId); // completed concurrently
-        await enqueueEvent(tx, {
-          aggregate: 'media',
-          aggregateId: row.id,
-          eventType: MEDIA_EVENTS.uploaded,
-          payload: { mediaId: row.id, restaurantId: row.restaurantId },
-        });
-        return row;
-      });
+      const row = await db.transaction((tx) => startProcessing(tx, storage, current));
+      return row ?? getFor(owner, mediaId); // null: completed concurrently
     },
 
     get: getFor,

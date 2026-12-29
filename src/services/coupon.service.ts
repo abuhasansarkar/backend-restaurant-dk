@@ -164,7 +164,10 @@ export async function checkCoupon(
     )
     .limit(1);
   const [coupon] = input.lock ? await q.for('update') : await q;
-  if (!coupon) return fail('COUPON_NOT_FOUND');
+  // F40: a reward belongs to one customer; for everyone else it does not exist.
+  if (!coupon || (coupon.customerUserId && coupon.customerUserId !== input.customer.userId)) {
+    return fail('COUPON_NOT_FOUND');
+  }
 
   const state = couponStateError(coupon, input);
   if (state) {
@@ -283,6 +286,9 @@ const audited = (c: Coupon) => ({
   active: c.active,
 });
 
+/** The restaurant's own codes; personal rewards of the stamp card (F40) are not managed here. */
+const shared = isNull(coupons.customerUserId);
+
 export function createCouponService({ db }: { db: Db }) {
   /** Locks the restaurant, runs the change, audits it and emits `coupon.changed`, atomically. */
   async function change<T extends Coupon | null>(
@@ -344,6 +350,7 @@ export function createCouponService({ db }: { db: Db }) {
         and(
           eq(coupons.id, id),
           eq(coupons.restaurantId, scope.restaurantId),
+          shared,
           isNull(coupons.deletedAt),
         ),
       )
@@ -369,7 +376,7 @@ export function createCouponService({ db }: { db: Db }) {
       return db
         .select()
         .from(coupons)
-        .where(and(eq(coupons.restaurantId, scope.restaurantId), isNull(coupons.deletedAt)))
+        .where(and(eq(coupons.restaurantId, scope.restaurantId), shared, isNull(coupons.deletedAt)))
         .orderBy(asc(coupons.createdAt), asc(coupons.id));
     },
 
@@ -383,9 +390,9 @@ export function createCouponService({ db }: { db: Db }) {
         const [{ n }] = (await tx
           .select({ n: count() })
           .from(coupons)
-          .where(and(eq(coupons.restaurantId, scope.restaurantId), isNull(coupons.deletedAt)))) as [
-          { n: number },
-        ];
+          .where(
+            and(eq(coupons.restaurantId, scope.restaurantId), shared, isNull(coupons.deletedAt)),
+          )) as [{ n: number }];
         if (n >= MAX_COUPONS_PER_RESTAURANT) throw CouponErrors.limit();
         const [row] = await tx
           .insert(coupons)

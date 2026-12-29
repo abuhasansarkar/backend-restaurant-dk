@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ASSIGNMENT_STATUSES, FAIL_REASONS } from '../../config/delivery.js';
+import { ASSIGNMENT_STATUSES, FAIL_REASONS, HANDOVER_METHODS } from '../../config/delivery.js';
 import * as dv from '../../validators/delivery.validators.js';
 import * as ov from '../../validators/order.validators.js';
 import { problemResponse, registry } from '../registry.js';
@@ -29,6 +29,9 @@ const TaskSchema = registry.register(
       orderNumber: z.string(),
       status: z.string(),
       note: z.string().nullable(),
+      minAge: z.number().int().nullable().openapi({
+        description: 'F37: check ID and send `idChecked: true` with complete',
+      }),
       totalOre: z.number().int(),
       estimatedReadyAt: z.iso.datetime().nullable(),
       estimatedDeliveryAt: z.iso.datetime().nullable(),
@@ -63,6 +66,11 @@ const TaskSchema = registry.register(
         collectedDifferenceOre: z.number().int().nullable(),
       })
       .nullable(),
+    pinRequired: z
+      .boolean()
+      .openapi({ description: 'F33: the customer has a PIN to tell at the door' }),
+    pinLocked: z.boolean().openapi({ description: 'Five wrong PINs: use another hand-over' }),
+    handover: z.enum(HANDOVER_METHODS).nullable(),
     assignedAt: z.iso.datetime(),
     acceptedAt: z.iso.datetime().nullable(),
     pickedUpAt: z.iso.datetime().nullable(),
@@ -192,10 +200,13 @@ driverPath(
   { params: dv.taskParams, headers: idempotencyHeader, body: json(dv.completeTaskBody) },
   taskOk,
   {
-    ...stepConflict,
+    409: problemResponse(
+      'ASSIGNMENT_STATE_CONFLICT (`current` has status and version), ORDER_NOT_READY, ORDER_STATE_CONFLICT, DELIVERY_PIN_LOCKED (five wrong PINs)',
+    ),
     400: problemResponse('VALIDATION_FAILED, COLLECTION_REQUIRED'),
+    422: problemResponse('DELIVERY_PIN_INVALID (`attemptsLeft`), ID_CHECK_REQUIRED (`minAge`)'),
   },
-  'Cash or terminal (with `terminalRef`) for unpaid orders, or `collections` for a split (part cash, part card); `prepaid` with 0 for orders paid online. More than due is a tip; less is flagged for review (cash within 25 øre is rounding). The collection belongs to your open shift (one is opened if needed) for the cash count. The order completes.',
+  'Cash or terminal (with `terminalRef`) for unpaid orders, or `collections` for a split (part cash, part card); `prepaid` with 0 for orders paid online. More than due is a tip; less is flagged for review (cash within 25 øre is rounding). The collection belongs to your open shift (one is opened if needed) for the cash count. The order completes. F33: `handover` says how it was handed over; with `pin` the driver sends the 4 digits the customer told them.',
 );
 driverPath(
   'post',

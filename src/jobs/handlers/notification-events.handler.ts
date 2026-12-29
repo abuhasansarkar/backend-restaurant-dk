@@ -17,10 +17,12 @@ import {
 } from '../../models/merchants.js';
 import {
   checkouts,
+  orderChanges,
   orderItems,
   payments,
   restaurantOrders,
   type Checkout,
+  type OrderChangeLine,
   type RestaurantOrder,
 } from '../../models/orders.js';
 import { users, type Locale } from '../../models/users.js';
@@ -38,6 +40,9 @@ import { reasonText, type TemplateKey } from '../../views/notifications/template
 import type { DomainEventJob } from '../queues.js';
 import { SUPPORT_SESSION_STARTED } from '../../config/admin.js';
 import { PRIVACY_EVENTS } from '../../config/privacy.js';
+import { LOYALTY_EVENTS } from '../../config/loyalty.js';
+import { ORDER_MESSAGE_EVENTS } from '../../config/messages.js';
+import { coupons } from '../../models/coupons.js';
 import { REVIEW_EVENTS } from '../../config/reviews.js';
 
 export { SUPPORT_SESSION_STARTED };
@@ -49,7 +54,7 @@ export { SUPPORT_SESSION_STARTED };
  */
 
 export type Audience =
-  'customer' | 'staff' | 'managers' | 'escalation' | 'driver' | 'owners' | 'account';
+  'customer' | 'staff' | 'counter' | 'managers' | 'escalation' | 'driver' | 'owners' | 'account';
 
 export interface Route {
   templateKey: TemplateKey;
@@ -64,11 +69,14 @@ export const NOTIFICATION_EVENT_TYPES = new Set<string>([
   ORDER_EVENTS.placed,
   ORDER_EVENTS.released,
   ORDER_EVENTS.updated,
+  ORDER_EVENTS.changed,
   ORDER_EVENTS.escalated,
   DELIVERY_EVENTS.assigned,
   DELIVERY_EVENTS.failed,
   PAYMENT_EVENTS.paid,
   PAYMENT_EVENTS.refundRecorded,
+  ORDER_MESSAGE_EVENTS.created,
+  LOYALTY_EVENTS.rewardEarned,
   SUPPORT_SESSION_STARTED,
   PRIVACY_EVENTS.exportReady,
   REVIEW_EVENTS.published,
@@ -116,6 +124,29 @@ export function routeEvent(eventType: string, p: Record<string, unknown>): Route
         default:
           return [];
       }
+    case ORDER_EVENTS.changed:
+      return [{ ...customer('order.changed', ['push', 'in_app', 'email']), smsIfNoPush: true }];
+    case ORDER_MESSAGE_EVENTS.created:
+      if (p.sender === 'customer') {
+        return [
+          { templateKey: 'staff.order_message', audience: 'counter', channels: ['push', 'in_app'] },
+        ];
+      }
+      // An SMS (no push) only for the first message that is waiting.
+      return [
+        {
+          ...customer('order.message', ['push', 'in_app']),
+          smsIfNoPush: p.firstUnread === true,
+        },
+      ];
+    case LOYALTY_EVENTS.rewardEarned:
+      return [
+        {
+          templateKey: 'loyalty.reward_earned',
+          audience: 'account',
+          channels: ['email', 'in_app', 'push'],
+        },
+      ];
     case DELIVERY_EVENTS.assigned:
       return [
         {
@@ -323,6 +354,15 @@ const PAYMENT_TEXT: Record<Locale, Record<string, string>> = {
   },
 };
 
+/** F34: one changed line in words, e.g. "Pizza Margherita → Pizza Roma". */
+export function changeLineText(locale: Locale, l: OrderChangeLine): string {
+  const nameOf = (n: { nameDa: string; nameEn: string | null }) =>
+    locale === 'en' ? (n.nameEn ?? n.nameDa) : n.nameDa;
+  if (l.replacement) return `${nameOf(l)} → ${nameOf(l.replacement)}`;
+  if (l.qtyAfter > 0) return `${nameOf(l)}: ${l.qtyBefore} → ${l.qtyAfter}`;
+  return `${nameOf(l)}: ${locale === 'en' ? 'not available' : 'kan ikke leveres'}`;
+}
+
 interface EventContext {
   checkout: Checkout;
   order: RestaurantOrder | null;
@@ -437,6 +477,24 @@ async function contextFor(
     };
   }
 
+  if (event.eventType === ORDER_EVENTS.changed) {
+    const [change] =
+      typeof p.changeId === 'string'
+        ? await db.select().from(orderChanges).where(eq(orderChanges.id, p.changeId)).limit(1)
+        : [];
+    if (!change) return null;
+    return {
+      checkout,
+      order,
+      url: `/orders/${checkout.id}`,
+      vars: (locale, person) => ({
+        ...base(locale, person),
+        total: formatOre(typeof p.payableOre === 'number' ? p.payableOre : order.totalOre),
+        changes: change.lines.map((l) => changeLineText(locale, l)).join('\n'),
+      }),
+    };
+  }
+
   if (event.eventType === PAYMENT_EVENTS.refundRecorded) {
     const [refund] =
       typeof p.refundId === 'string'
@@ -537,6 +595,55 @@ async function planExportReady(
   return planned;
 }
 
+/** F40: the customer hears that their stamp card is full. */
+async function planRewardEarned(
+  db: Db,
+  event: DomainEventJob,
+  appPublicUrl: string,
+): Promise<PlannedNotification[]> {
+  const p = event.payload;
+  if (typeof p.userId !== 'string' || typeof p.couponId !== 'string') return [];
+  const person = await userPerson(db, p.userId);
+  const [row] = await db
+    .select({ coupon: coupons, restaurant: restaurants.name })
+    .from(coupons)
+    .innerJoin(restaurants, eq(restaurants.id, coupons.restaurantId))
+    .where(eq(coupons.id, p.couponId))
+    .limit(1);
+  if (!person?.userId || !row) return [];
+  const { coupon } = row;
+  const until = coupon.validUntil ? toCopenhagenParts(coupon.validUntil) : null;
+  const url = '/account/rewards';
+  const payload = {
+    name: person.name,
+    restaurant: row.restaurant,
+    code: coupon.code,
+    reward: coupon.type === 'fixed' ? formatOre(coupon.amountOre ?? 0) : `${coupon.percent} %`,
+    until: until ? `${until.day}.${until.month}.${until.year}` : '',
+    link: `${appPublicUrl}${person.locale === 'da' ? '' : '/en'}${url}`,
+    url,
+  };
+  const recipients = [
+    ['email', person.email],
+    ['in_app', pushKeyForUser(person.userId)],
+    ['push', person.pushKey],
+  ] as const;
+  return recipients.flatMap(([channel, recipient]) =>
+    recipient
+      ? [
+          {
+            channel,
+            recipient,
+            userId: person.userId,
+            templateKey: 'loyalty.reward_earned' as const,
+            locale: person.locale,
+            payload,
+          },
+        ]
+      : [],
+  );
+}
+
 /** F23: owners and managers see a new public review in the merchant app (in-app only). */
 async function planReviewPublished(db: Db, event: DomainEventJob): Promise<PlannedNotification[]> {
   const p = event.payload;
@@ -618,6 +725,9 @@ export async function planNotifications(
     return planExportReady(db, event, appPublicUrl);
   }
   if (event.eventType === REVIEW_EVENTS.published) return planReviewPublished(db, event);
+  if (event.eventType === LOYALTY_EVENTS.rewardEarned) {
+    return planRewardEarned(db, event, appPublicUrl);
+  }
   const ctx = await contextFor(db, event, appPublicUrl);
   if (!ctx) return [];
   const restaurantId = ctx.order?.restaurantId ?? null;
@@ -634,7 +744,11 @@ export async function planNotifications(
       people = await staffOf(
         db,
         restaurantId,
-        route.audience === 'staff' ? ['manager', 'cashier', 'kitchen'] : ['manager'],
+        route.audience === 'staff'
+          ? ['manager', 'cashier', 'kitchen']
+          : route.audience === 'counter'
+            ? ['manager', 'cashier']
+            : ['manager'],
       );
     }
     people = applyPreferences(route, people);

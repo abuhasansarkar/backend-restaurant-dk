@@ -57,6 +57,21 @@ export const otpVerifyBody = z.object({
   code: z.string().regex(/^\d{6}$/),
 });
 
+/** F31: a person's own name. */
+export const profileBody = z
+  .object({
+    firstName: z.string().trim().min(1).max(80),
+    lastName: z.string().trim().min(1).max(80),
+  })
+  .strict();
+
+/** F31: a code goes to the new address; the password proves it is the account's owner. */
+export const changeEmailBody = z.object({ email, password }).strict();
+export const confirmEmailBody = z.object({ code: z.string().regex(/^\d{6}$/) }).strict();
+
+export type ProfileBody = z.infer<typeof profileBody>;
+export type ChangeEmailBody = z.infer<typeof changeEmailBody>;
+export type ConfirmEmailBody = z.infer<typeof confirmEmailBody>;
 export type RegisterBody = z.infer<typeof registerBody>;
 export type LoginBody = z.infer<typeof loginBody>;
 export type TotpVerifyBody = z.infer<typeof totpVerifyBody>;
@@ -94,3 +109,24 @@ export const googleCallbackQuery = z.object({
   /** e.g. access_denied when the person pressed Cancel. */
   error: z.string().max(200).optional(),
 });
+
+/** POST /auth/apple/callback: Apple's form post (`user` is JSON, only on the first sign-in). */
+export const appleFormBody = z.object({
+  state: z.string().max(200).optional(),
+  code: z.string().max(4000).optional(),
+  error: z.string().max(200).optional(),
+  user: z.string().max(4000).optional(),
+});
+
+/** POST /mobile/auth/apple: what iOS returned; `nonce` is the raw value (iOS got its SHA-256). */
+export const appleNativeBody = z
+  .object({
+    identityToken: z.string().min(10).max(8000),
+    nonce: z.string().regex(/^[\w.~-]{32,128}$/),
+    authorizationCode: z.string().min(1).max(4000).optional(),
+    firstName: z.string().trim().max(80).nullish(),
+    lastName: z.string().trim().max(80).nullish(),
+    locale: z.enum(LOCALES).default('da'),
+  })
+  .strict();
+export type AppleNativeBody = z.infer<typeof appleNativeBody>;

@@ -17,7 +17,7 @@ import {
   paymentSessions,
   webhookEvents,
 } from '../../src/models/online-payments.js';
-import { orderStatusHistory } from '../../src/models/orders.js';
+import { orderItems, orderStatusHistory } from '../../src/models/orders.js';
 import { appSettings, outbox } from '../../src/models/platform.js';
 import { adminUsers } from '../../src/models/users.js';
 import { createAccessService } from '../../src/services/access.service.js';
@@ -747,5 +747,90 @@ describe('online payments · nightly reconciliation', () => {
     expect(r.mismatches.map((m) => m.paymentId)).not.toContain(finePayment.id);
     expect(missedPayment.needsReview).toBe(true);
     expect(finePayment.needsReview).toBe(false);
+  });
+});
+
+describe('online payments · items the restaurant could not deliver (F34)', () => {
+  /** Runs the order's change events as the worker does; every one twice (a retried job). */
+  async function runChanges(orderId: string) {
+    for (const e of await eventsOf(orderId, ORDER_EVENTS.changed)) {
+      const data = {
+        outboxId: e.id,
+        aggregate: e.aggregate,
+        aggregateId: e.aggregateId,
+        eventType: e.eventType,
+        payload: e.payload,
+        occurredAt: e.createdAt.toISOString(),
+      };
+      const deps = { db: infra.deps.db, payments: infra.deps.payments };
+      await handlePaymentEvent(data, deps);
+      await handlePaymentEvent(data, deps);
+    }
+  }
+  const change = async (s: Shop, orderId: string, qty: number) => {
+    const { version } = await fx.orderRow(orderId);
+    const [line] = await infra.deps.db
+      .select()
+      .from(orderItems)
+      .where(eq(orderItems.restaurantOrderId, orderId));
+    return s.api('post', `/${orderId}/changes`, 'manager', {
+      version,
+      items: [{ orderItemId: line!.id, qty }],
+    });
+  };
+
+  it('gives the difference back once per change; the paid total stays; a cancel refunds the rest', async () => {
+    const s = await onlineShop();
+    const c = await fx.customer();
+    await c.call('get', '/cart');
+    await c.call('post', '/cart/items', { itemId: s.dish.id, qty: 3 });
+    const placed = await c.call(
+      'post',
+      '/checkouts',
+      { groups: [{ restaurantId: s.id, fulfilment: 'pickup', paymentMethod: 'online_card' }] },
+      { 'Idempotency-Key': `online-${uuidv7()}` },
+    );
+    expect(placed.status, JSON.stringify(placed.body)).toBe(201);
+    const orderId = placed.body.orders[0].id as string;
+    // Not paid yet: the restaurant does not have the order.
+    expect((await change(s, orderId, 2)).status).toBe(404);
+    await pay(placed.body.paymentSession.sessionId as string);
+
+    // Two changes before the worker has refunded anything.
+    expect((await change(s, orderId, 2)).status).toBe(200);
+    expect((await change(s, orderId, 1)).status).toBe(200);
+    await runChanges(orderId);
+    await runChanges(orderId);
+    expect(await fx.orderRow(orderId)).toMatchObject({ totalOre: 30000 });
+    expect(await fx.paymentOf(orderId)).toMatchObject({
+      status: 'partially_refunded',
+      amountPaidOre: 30000,
+      amountRefundedOre: 20000,
+    });
+    const given = await infra.deps.db
+      .select()
+      .from(refunds)
+      .where(eq(refunds.restaurantOrderId, orderId));
+    expect(given.map((r) => r.amountOre)).toEqual([10000, 10000]);
+    const mine = await c.call('get', `/checkouts/${placed.body.id}`);
+    expect(
+      (mine.body.orders[0].changes as { refundOre: number; refundedAt: string | null }[]).every(
+        (x) => x.refundOre === 10000,
+      ),
+    ).toBe(true);
+
+    // Then the restaurant gives up: only what is left goes back.
+    const row = await fx.orderRow(orderId);
+    const cancel = await s.api('post', `/${orderId}/reject`, 'manager', {
+      reason: 'item_unavailable',
+      version: row.version,
+    });
+    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+    await autoRefund(infra.deps.db, infra.deps.payments, orderId);
+    await autoRefund(infra.deps.db, infra.deps.payments, orderId);
+    expect(await fx.paymentOf(orderId)).toMatchObject({
+      status: 'refunded',
+      amountRefundedOre: 30000,
+    });
   });
 });

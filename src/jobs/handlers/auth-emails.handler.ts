@@ -38,6 +38,9 @@ async function createLinkToken(db: Db, userId: string, purpose: EmailTokenPurpos
   return token;
 }
 
+/** "m•••@example.dk": enough for the owner to recognise it. */
+export const maskEmail = (email: string) => email.replace(/^(.)[^@]*/, '$1•••');
+
 export const AUTH_EMAIL_EVENT_TYPES = new Set<string>(Object.values(AUTH_EVENTS));
 
 export async function handleAuthEmailEvent(event: DomainEventJob, deps: AuthEmailDeps) {
@@ -83,6 +86,41 @@ export async function handleAuthEmailEvent(event: DomainEventJob, deps: AuthEmai
       const token = await createLinkToken(deps.db, user.id, 'reset_password');
       email = authEmails.googleLinked(
         user.locale,
+        frontendLink(base, user.locale, '/reset', token),
+        event.payload.provider === 'apple' ? 'Apple' : 'Google',
+      );
+      break;
+    }
+    case AUTH_EVENTS.emailChangeRequested: {
+      const next = user.pendingEmail;
+      if (!next || next === user.email) return;
+      // Someone else's address: they get the "you already have an account" email, never a code.
+      const owner = await usersRepository.findByEmail(deps.db, next);
+      if (owner) {
+        if (owner.status === 'active') {
+          const token = await createLinkToken(deps.db, owner.id, 'reset_password');
+          await deps.mailer.send({
+            to: next,
+            ...authEmails.registerExisting(
+              owner.locale,
+              frontendLink(base, owner.locale, '/reset', token),
+            ),
+          });
+        }
+      } else {
+        const code = await issueEmailVerificationCode(
+          deps.db,
+          deps.encryptionKey,
+          user.id,
+          new Date(),
+          { email: next },
+        );
+        await deps.mailer.send({ to: next, ...authEmails.changeEmail(user.locale, code) });
+      }
+      const token = await createLinkToken(deps.db, user.id, 'reset_password');
+      email = authEmails.emailChangeNotice(
+        user.locale,
+        maskEmail(next),
         frontendLink(base, user.locale, '/reset', token),
       );
       break;

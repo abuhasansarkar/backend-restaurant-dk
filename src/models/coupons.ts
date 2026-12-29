@@ -27,6 +27,8 @@ export const coupons = pgTable(
     restaurantId: uuid('restaurant_id')
       .notNull()
       .references(() => restaurants.id, { onDelete: 'cascade' }),
+    /** F40: a loyalty reward: only this customer can use it. Null: anyone with the code. */
+    customerUserId: uuid('customer_user_id').references(() => users.id, { onDelete: 'cascade' }),
     /** Upper-case; unique per restaurant among coupons that are not deleted. */
     code: text('code').notNull(),
     type: text('type', { enum: COUPON_TYPES }).notNull(),
@@ -57,6 +59,9 @@ export const coupons = pgTable(
       .on(t.restaurantId, t.code)
       .where(sql`${t.deletedAt} is null`),
     index('coupons_restaurant_idx').on(t.restaurantId, t.createdAt),
+    index('coupons_customer_idx')
+      .on(t.customerUserId)
+      .where(sql`${t.customerUserId} is not null`),
     check('coupons_code', sql`${t.code} ~ '^[A-Z0-9-]{3,32}$'`),
     check(
       'coupons_kind',

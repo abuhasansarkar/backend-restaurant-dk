@@ -423,6 +423,21 @@ export const MERCHANT_ROUTES = [
     permission: 'zone.toggle',
   },
   // --- Coupons (F27): restaurant-funded discount codes ---
+  // --- Stamp card (F40) ---
+  {
+    id: 'loyalty.get',
+    method: 'get',
+    path: '/restaurants/:restaurantId/loyalty',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'loyalty.save',
+    method: 'put',
+    path: '/restaurants/:restaurantId/loyalty',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
   {
     id: 'coupon.list',
     method: 'get',
@@ -551,6 +566,29 @@ export const MERCHANT_ROUTES = [
     path: '/restaurants/:restaurantId/orders/:orderId/status',
     scope: 'restaurant',
     permission: 'order.status.write',
+  },
+  {
+    // F34: something is missing: remove, lower or replace lines.
+    id: 'order.change',
+    method: 'post',
+    path: '/restaurants/:restaurantId/orders/:orderId/changes',
+    scope: 'restaurant',
+    permission: 'order.change',
+  },
+  // --- Order chat (F38) ---
+  {
+    id: 'orderMessage.list',
+    method: 'get',
+    path: '/restaurants/:restaurantId/orders/:orderId/messages',
+    scope: 'restaurant',
+    permission: 'order.message',
+  },
+  {
+    id: 'orderMessage.send',
+    method: 'post',
+    path: '/restaurants/:restaurantId/orders/:orderId/messages',
+    scope: 'restaurant',
+    permission: 'order.message',
   },
   // --- Kitchen display (F19): no customer contact data in any answer ---
   {
@@ -778,6 +816,14 @@ export const MERCHANT_ROUTES = [
     method: 'get',
     path: '/restaurants/:restaurantId/payments/export',
     scope: 'restaurant',
+    permission: 'report.read',
+  },
+  {
+    // F41: every restaurant the caller may see reports of, together.
+    id: 'report.overview',
+    method: 'get',
+    path: '/overview',
+    scope: 'merchant',
     permission: 'report.read',
   },
   {

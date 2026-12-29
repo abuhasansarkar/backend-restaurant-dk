@@ -10,7 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { MEDIA_PURPOSES, PLATFORM_MEDIA_PURPOSES, UPLOAD_CONTENT_TYPES } from '../config/media.js';
+import { MEDIA_PURPOSES, OWNERLESS_MEDIA_PURPOSES, UPLOAD_CONTENT_TYPES } from '../config/media.js';
 import { createdAt, idColumn, updatedAt } from './columns.js';
 import { restaurants } from './merchants.js';
 import { users } from './users.js';
@@ -27,6 +27,7 @@ export const MEDIA_ATTACHMENT_TYPES = [
   'banner',
   'cuisine',
   'platform_slot',
+  'complaint_photo',
 ] as const;
 export type MediaAttachmentType = (typeof MEDIA_ATTACHMENT_TYPES)[number];
 
@@ -51,7 +52,7 @@ export const media = pgTable(
   'media',
   {
     id: idColumn(),
-    /** null = an image of the platform itself (banner, cuisine, app image). */
+    /** null = of the platform itself (banner, cuisine, app image) or a complaint photo (F32). */
     restaurantId: uuid('restaurant_id').references(() => restaurants.id, { onDelete: 'cascade' }),
     purpose: text('purpose', { enum: MEDIA_PURPOSES }).notNull(),
     status: text('status', { enum: MEDIA_STATUSES }).notNull().default('pending'),
@@ -78,7 +79,7 @@ export const media = pgTable(
     check(
       'media_owner_matches_purpose',
       sql`(${t.restaurantId} is null) = (${t.purpose} in (${sql.raw(
-        PLATFORM_MEDIA_PURPOSES.map((p) => `'${p}'`).join(', '),
+        OWNERLESS_MEDIA_PURPOSES.map((p) => `'${p}'`).join(', '),
       )}))`,
     ),
     check(

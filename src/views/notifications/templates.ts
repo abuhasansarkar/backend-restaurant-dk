@@ -98,6 +98,133 @@ export const TEMPLATES = {
     },
   },
 
+  'order.changed': {
+    description: 'Customer: the restaurant removed or replaced items (SMS only without push)',
+    variables: ['name', 'orderNumber', 'restaurant', 'changes', 'total', 'link'],
+    sample: {
+      ...ORDER_SAMPLE,
+      changes: 'Tiramisu: kan ikke leveres\nCola → Fanta',
+      total: '185,00 kr.',
+    },
+    channels: {
+      push: {
+        da: {
+          subject: 'Ordren er ændret',
+          body: '{{restaurant}} har ændret ordre {{orderNumber}}. Ny total: {{total}}',
+        },
+        en: {
+          subject: 'Order changed',
+          body: '{{restaurant}} changed order {{orderNumber}}. New total: {{total}}',
+        },
+      },
+      in_app: {
+        da: {
+          subject: 'Ordren er ændret',
+          body: '{{restaurant}} har ændret ordre {{orderNumber}}. Ny total: {{total}}',
+        },
+        en: {
+          subject: 'Order changed',
+          body: '{{restaurant}} changed order {{orderNumber}}. New total: {{total}}',
+        },
+      },
+      sms: {
+        da: {
+          body: '{{restaurant}} har ændret din ordre {{orderNumber}}, fordi noget var udsolgt. Ny total: {{total}} Hilsen Restaurant DK',
+        },
+        en: {
+          body: '{{restaurant}} changed your order {{orderNumber}} because something ran out. New total: {{total}} Restaurant DK',
+        },
+      },
+      email: {
+        da: {
+          subject: 'Din ordre {{orderNumber}} er ændret',
+          body: 'Hej {{name}}\n\n{{restaurant}} har ændret din ordre {{orderNumber}}:\n\n{{changes}}\n\nNy total: {{total}}\nHar du betalt online, får du forskellen tilbage på dit kort.\n\nSe ordren her:\n{{link}}',
+        },
+        en: {
+          subject: 'Your order {{orderNumber}} was changed',
+          body: 'Hi {{name}}\n\n{{restaurant}} changed your order {{orderNumber}}:\n\n{{changes}}\n\nNew total: {{total}}\nIf you paid online, the difference goes back to your card.\n\nSee the order here:\n{{link}}',
+        },
+      },
+    },
+  },
+
+  'order.message': {
+    description: 'Customer: a message from the restaurant (SMS only without push, first one only)',
+    variables: ['orderNumber', 'restaurant', 'link'],
+    sample: ORDER_SAMPLE,
+    channels: {
+      push: {
+        da: { subject: 'Besked fra {{restaurant}}', body: 'Om ordre {{orderNumber}}.' },
+        en: { subject: 'Message from {{restaurant}}', body: 'About order {{orderNumber}}.' },
+      },
+      in_app: {
+        da: { subject: 'Besked fra {{restaurant}}', body: 'Om ordre {{orderNumber}}.' },
+        en: { subject: 'Message from {{restaurant}}', body: 'About order {{orderNumber}}.' },
+      },
+      sms: {
+        da: {
+          body: '{{restaurant}} har skrevet til dig om ordre {{orderNumber}}. Læs og svar på ordresiden. Hilsen Restaurant DK',
+        },
+        en: {
+          body: '{{restaurant}} wrote to you about order {{orderNumber}}. Read and reply on the order page. Restaurant DK',
+        },
+      },
+    },
+  },
+  'staff.order_message': {
+    description: 'Counter: a message from the customer of an order',
+    variables: ['orderNumber'],
+    sample: ORDER_SAMPLE,
+    channels: {
+      push: {
+        da: { subject: 'Ny besked fra kunden', body: 'Ordre {{orderNumber}}' },
+        en: { subject: 'New message from the customer', body: 'Order {{orderNumber}}' },
+      },
+      in_app: {
+        da: { subject: 'Ny besked fra kunden', body: 'Ordre {{orderNumber}}' },
+        en: { subject: 'New message from the customer', body: 'Order {{orderNumber}}' },
+      },
+    },
+  },
+  'loyalty.reward_earned': {
+    description: 'Customer: the stamp card is full and a discount is waiting (F40)',
+    variables: ['name', 'restaurant', 'reward', 'code', 'until', 'link'],
+    sample: {
+      name: 'Mette',
+      restaurant: 'Pizzeria Roma Vesterbro',
+      reward: '50,00 kr.',
+      code: 'KORT-7F3K9QPA',
+      until: '31.3.2027',
+      link: 'https://restaurant.dk/account/rewards',
+    },
+    channels: {
+      push: {
+        da: { subject: 'Dit stempelkort er fuldt', body: 'Du har fået {{reward}} rabat.' },
+        en: { subject: 'Your stamp card is full', body: 'You earned {{reward}} off.' },
+      },
+      in_app: {
+        da: {
+          subject: 'Dit stempelkort er fuldt',
+          body: '{{reward}} rabat hos {{restaurant}}. Brug den senest {{until}}.',
+        },
+        en: {
+          subject: 'Your stamp card is full',
+          body: '{{reward}} off at {{restaurant}}. Use it by {{until}}.',
+        },
+      },
+      email: {
+        da: {
+          subject: 'Du har fået {{reward}} rabat hos {{restaurant}}',
+          body: 'Hej {{name}}\n\nDit stempelkort hos {{restaurant}} er fuldt. Du får {{reward}} rabat på en ordre.\n\nKode: {{code}}\nGælder til og med {{until}}. Kun for din konto.\n\nSe dine belønninger:\n{{link}}',
+        },
+        en: {
+          subject: 'You earned {{reward}} off at {{restaurant}}',
+          body: 'Hi {{name}}\n\nYour stamp card at {{restaurant}} is full. You get {{reward}} off one order.\n\nCode: {{code}}\nValid until {{until}}. For your account only.\n\nSee your rewards:\n{{link}}',
+        },
+      },
+    },
+  },
+
   'order.rejected': {
     description: 'Customer: the restaurant could not take the order',
     variables: ['name', 'orderNumber', 'restaurant', 'reason'],
@@ -557,6 +684,7 @@ export const REASON_TEXT: Record<Locale, Record<string, string>> = {
     wrong_address: 'forkert adresse',
     refused: 'kunden afviste ordren',
     unsafe: 'utryg leveringssituation',
+    age_not_verified: 'alderen kunne ikke bekræftes med ID',
     other: 'andet',
   },
   en: {
@@ -570,6 +698,7 @@ export const REASON_TEXT: Record<Locale, Record<string, string>> = {
     wrong_address: 'wrong address',
     refused: 'the customer refused the order',
     unsafe: 'an unsafe delivery situation',
+    age_not_verified: 'the age could not be confirmed with ID',
     other: 'other',
   },
 };

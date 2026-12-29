@@ -11,6 +11,10 @@ export function sessionView(
       id: user.id,
       email: user.email,
       emailVerified: user.emailVerifiedAt !== null,
+      /** F31: a new address waiting for its code. */
+      pendingEmail: user.pendingEmail,
+      /** false: signed up with Google or Apple and never chose a password. */
+      hasPassword: user.passwordHash !== null,
       phone: user.phoneE164,
       phoneVerified: user.phoneVerifiedAt !== null,
       firstName: user.firstName,

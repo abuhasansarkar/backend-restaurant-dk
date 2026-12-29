@@ -81,6 +81,8 @@ export function createCartController({
   };
 
   return {
+    ownerOf,
+    send,
     get,
     addItem,
     updateItem,

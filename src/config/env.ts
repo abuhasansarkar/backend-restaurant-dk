@@ -57,6 +57,25 @@ const envSchema = z.object({
   /** OAuth client ("Web application") from Google Cloud Console → APIs & Services → Credentials. */
   GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().optional()),
   GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
+  /** Sign in with Apple (F36): "none" = off, "apple" = real Apple, "fake" = development/tests only. */
+  APPLE_SIGNIN_PROVIDER: z.enum(['none', 'apple', 'fake']).default('none'),
+  /** Apple Developer → Membership (team ID) and Keys (a key with "Sign in with Apple"). */
+  APPLE_TEAM_ID: z.preprocess(emptyToUndefined, z.string().optional()),
+  APPLE_KEY_ID: z.preprocess(emptyToUndefined, z.string().optional()),
+  /** The .p8 file's text; line breaks may be written as \n. */
+  APPLE_PRIVATE_KEY: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .transform((v) => v.replaceAll('\\n', '\n'))
+      .optional(),
+  ),
+  /** F35: where an outdated app sends its user (shown by the apps; empty until published). */
+  APP_STORE_URL: z.preprocess(emptyToUndefined, z.url().optional()),
+  PLAY_STORE_URL: z.preprocess(emptyToUndefined, z.url().optional()),
+  /** Services ID (website) and bundle ID (iPhone app): at least one. */
+  APPLE_SERVICE_ID: z.preprocess(emptyToUndefined, z.string().optional()),
+  APPLE_BUNDLE_ID: z.preprocess(emptyToUndefined, z.string().optional()),
   /** Defaults to true in production, false otherwise (plain-http local development). */
   COOKIE_SECURE: envBool(),
   COOKIE_DOMAIN: z
@@ -299,7 +318,31 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
         });
     }
   }
+  if (env.APPLE_SIGNIN_PROVIDER === 'apple') {
+    for (const key of ['APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY'] as const) {
+      if (!env[key])
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: 'required when APPLE_SIGNIN_PROVIDER is apple',
+        });
+    }
+    if (!env.APPLE_SERVICE_ID && !env.APPLE_BUNDLE_ID) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['APPLE_SERVICE_ID'],
+        message: 'APPLE_SERVICE_ID (website) or APPLE_BUNDLE_ID (iPhone app) is required',
+      });
+    }
+  }
   if (env.NODE_ENV !== 'production') return;
+  if (env.APPLE_SIGNIN_PROVIDER === 'fake') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['APPLE_SIGNIN_PROVIDER'],
+      message: 'the fake Apple sign-in cannot be used in production',
+    });
+  }
   if (env.GOOGLE_SIGNIN_PROVIDER === 'fake') {
     ctx.addIssue({
       code: 'custom',

@@ -364,6 +364,7 @@ export function createMenuService({ db, redis }: { db: Db; redis: Redis }) {
     dietaryFlags: i.dietaryFlags,
     deliveryAllowed: i.deliveryAllowed,
     pickupAllowed: i.pickupAllowed,
+    minAge: i.minAge,
   });
 
   async function assertOrder(current: string[], ids: string[]) {
@@ -685,6 +686,7 @@ export function createMenuService({ db, redis }: { db: Db; redis: Redis }) {
             basePriceOre: input.basePriceOre,
             vatRateBp: input.vatRateBp,
             dietaryFlags: input.dietaryFlags ?? [],
+            minAge: input.minAge ?? null,
             deliveryAllowed: input.deliveryAllowed ?? true,
             pickupAllowed: input.pickupAllowed ?? true,
             sort: (sortRow?.m ?? -1) + 1,

@@ -66,6 +66,7 @@ const importItem = z.object({
   modifierGroups: z.array(z.string().max(40)).max(MENU_LIMITS.groupsPerItem).optional(),
   deliveryAllowed: z.boolean().optional(),
   pickupAllowed: z.boolean().optional(),
+  minAge: z.union([z.literal(16), z.literal(18)]).optional(),
 });
 
 const importGroup = z
@@ -199,6 +200,7 @@ export function csvToImport(text: string): { data: unknown; errors: ImportError[
         .filter(Boolean);
     if (col(r, 'delivery')) item.deliveryAllowed = yes(col(r, 'delivery'));
     if (col(r, 'pickup')) item.pickupAllowed = yes(col(r, 'pickup'));
+    if (col(r, 'min_age')) item.minAge = Number(col(r, 'min_age')) as 16 | 18;
 
     const categoryName = col(r, 'category');
     if (!categoryName) errors.push({ row, message: 'category is empty' });
@@ -439,6 +441,8 @@ async function applyImport(
         dietaryFlags: item.dietaryFlags ?? [],
         deliveryAllowed: item.deliveryAllowed ?? true,
         pickupAllowed: item.pickupAllowed ?? true,
+        // Left out: an existing item keeps its age limit.
+        ...(item.minAge ? { minAge: item.minAge } : {}),
         sort: ii,
       };
       const [existing] = await tx

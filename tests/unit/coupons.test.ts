@@ -30,6 +30,7 @@ const coupon = (over: Partial<Coupon> = {}): Coupon => ({
   fulfilment: 'any',
   active: true,
   usedCount: 0,
+  customerUserId: null,
   version: 1,
   createdBy: null,
   createdAt: NOW,

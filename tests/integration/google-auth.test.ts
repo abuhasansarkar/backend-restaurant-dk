@@ -100,9 +100,17 @@ async function createPasswordUser(email: string, verified: boolean) {
 
 describe('GET /auth/providers', () => {
   it('says whether Google sign-in is on', async () => {
-    expect((await request(app).get('/api/v1/auth/providers')).body).toEqual({ google: true });
+    expect((await request(app).get('/api/v1/auth/providers')).body).toEqual({
+      google: true,
+      apple: false,
+      appleNative: false,
+    });
     const off = infra.makeApp();
-    expect((await request(off).get('/api/v1/auth/providers')).body).toEqual({ google: false });
+    expect((await request(off).get('/api/v1/auth/providers')).body).toEqual({
+      google: false,
+      apple: false,
+      appleNative: false,
+    });
   });
 });
 

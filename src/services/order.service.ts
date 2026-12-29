@@ -1,5 +1,6 @@
 import { COUPON_RELEASE_STATUSES } from '../config/coupons.js';
 import { releaseCouponUse } from './coupon.service.js';
+import { stampOrder } from './loyalty.service.js';
 import { getSetting, loadSettings } from './settings.service.js';
 import {
   and,
@@ -93,6 +94,13 @@ export const OrderErrors = {
       from,
       to,
     }),
+  idCheckRequired: (minAge: number) =>
+    new AppError(
+      'ID_CHECK_REQUIRED',
+      422,
+      `Check that the customer is at least ${minAge} and confirm it`,
+      { minAge },
+    ),
   reasonRequired: () => new AppError('REASON_REQUIRED', 400, 'A reason is required'),
   forbidden: (permission: string) =>
     new AppError('FORBIDDEN', 403, 'Your role does not allow this action', { permission }),
@@ -136,6 +144,8 @@ export async function transition(
     reason?: string | null;
     note?: string | null;
     set?: Partial<typeof restaurantOrders.$inferInsert>;
+    /** Kept in the history only (`reason` also becomes the order's cancel reason). */
+    historyNote?: string;
     now: Date;
     check?: (rule: TransitionRule) => void;
   },
@@ -184,6 +194,8 @@ export async function transition(
   if ((COUPON_RELEASE_STATUSES as readonly string[]).includes(final)) {
     await releaseCouponUse(tx, order.id, opts.now);
   }
+  // F40: a completed order is one stamp on the customer's card.
+  if (final === 'completed') await stampOrder(tx, updated, opts.now);
 
   await tx.insert(orderStatusHistory).values([
     {
@@ -192,7 +204,7 @@ export async function transition(
       toStatus: to,
       actorUserId: actor.userId,
       actorRole: actor.role,
-      reason: opts.reason ?? null,
+      reason: opts.reason ?? opts.historyNote ?? null,
       createdAt: opts.now,
     },
     ...(final !== to
@@ -525,7 +537,10 @@ export function createOrderService({ db }: { db: Db }) {
     async setStatus(ctx: StaffContext, orderId: string, body: OrderStatusBody, now = new Date()) {
       return db.transaction(async (tx) => {
         const order = await staffOrder(tx, ctx, orderId);
+        const handsOver = body.to === 'picked_up' && order.minAge !== null;
+        if (handsOver && !body.idChecked) throw OrderErrors.idCheckRequired(order.minAge!);
         const updated = await transition(tx, order, body.to, staffActor(ctx), {
+          ...(handsOver ? { historyNote: 'id_checked' } : {}),
           version: body.version,
           reason: body.reason ?? null,
           note: body.note,

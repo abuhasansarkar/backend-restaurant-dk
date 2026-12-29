@@ -1,4 +1,5 @@
 import type { PlatformImageSlot } from '../config/media.js';
+import type { ComplaintPhoto } from '../services/complaint.service.js';
 import type { Complaint, ServiceArea, SupportSession } from '../models/admin.js';
 import type { Media } from '../models/media.js';
 import type { BannerWithImage } from '../services/admin-catalog.service.js';
@@ -73,7 +74,7 @@ export const checkoutOrderAdminView = (
   })),
 });
 
-export const complaintView = (c: Complaint) => ({
+export const complaintView = (c: Complaint, photos: ComplaintPhoto[] = []) => ({
   id: c.id,
   category: c.category,
   status: c.status,
@@ -85,6 +86,8 @@ export const complaintView = (c: Complaint) => ({
   restaurantId: c.restaurantId,
   assignedTo: c.assignedTo,
   messages: c.messages,
+  /** F32: open one with GET /admin/complaints/{id}/photos/{photoId}. */
+  photos: photos.map((p) => ({ id: p.id, ready: p.status === 'ready' })),
   resolution: c.resolution,
   resolvedAt: iso(c.resolvedAt),
   createdBy: c.createdBy,

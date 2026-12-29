@@ -1,4 +1,8 @@
-import { ACTIVE_ASSIGNMENT_STATUSES, TASK_ADDRESS_VISIBLE_HOURS } from '../config/delivery.js';
+import {
+  ACTIVE_ASSIGNMENT_STATUSES,
+  DELIVERY_PIN_ATTEMPTS,
+  TASK_ADDRESS_VISIBLE_HOURS,
+} from '../config/delivery.js';
 import type { DeliveryAssignment, DriverShift } from '../models/delivery.js';
 import type { DriverInfo, TaskRow } from '../services/delivery.service.js';
 import { maskPhone } from '../utils/phone.js';
@@ -43,6 +47,8 @@ export function taskView(row: TaskRow, now = new Date()) {
       status: o.status,
       note: active ? o.note : null,
       totalOre: o.totalOre,
+      /** F37: ask for ID at the door. */
+      minAge: o.minAge,
       estimatedReadyAt: iso(o.estimatedReadyAt),
       estimatedDeliveryAt: iso(o.estimatedDeliveryAt),
       scheduledFor: iso(o.scheduledFor),
@@ -68,6 +74,10 @@ export function taskView(row: TaskRow, now = new Date()) {
           collectedDifferenceOre: parts.payment.collectionDifferenceOre,
         }
       : null,
+    /** F33: the customer has a 4-digit code for the driver; `pinLocked`: finish with a reason. */
+    pinRequired: o.deliveryPin !== null,
+    pinLocked: a.pinAttempts >= DELIVERY_PIN_ATTEMPTS,
+    handover: a.handover,
     assignedAt: a.assignedAt.toISOString(),
     acceptedAt: iso(a.acceptedAt),
     pickedUpAt: iso(a.pickedUpAt),

@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import {
+  changeEmailBody,
+  confirmEmailBody,
   forgotPasswordBody,
   loginBody,
   otpRequestBody,
   otpVerifyBody,
+  profileBody,
   registerBody,
   resendVerificationBody,
   resetPasswordBody,
@@ -21,6 +24,13 @@ export const SessionSchema = registry.register(
       id: z.uuid(),
       email: z.string().nullable(),
       emailVerified: z.boolean(),
+      pendingEmail: z
+        .string()
+        .nullable()
+        .openapi({ description: 'New address waiting for its 6-digit code (F31)' }),
+      hasPassword: z
+        .boolean()
+        .openapi({ description: 'false = signed up with Google or Apple, no password yet' }),
       phone: z.string().nullable(),
       phoneVerified: z.boolean(),
       firstName: z.string().nullable(),
@@ -256,16 +266,71 @@ registry.registerPath({
   },
 });
 
-// ---------- Sign in with Google (F02 §13) ----------
+// ---------- Own profile (F31) ----------
+
+const ownSession = { 200: { description: 'The changed user', ...json(SessionSchema) } };
+
+registry.registerPath({
+  method: 'patch',
+  path: '/api/v1/me/profile',
+  tags: ['Me'],
+  summary: 'Change my name',
+  request: body(profileBody),
+  responses: { ...ownSession, ...errors, 401: problemResponse('UNAUTHORIZED') },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/me/email/change',
+  tags: ['Me'],
+  summary: 'Change my email: sends a 6-digit code to the new address',
+  description:
+    'Needs the password. The old address keeps working until the code is confirmed, and gets a notice. The answer is the same when the new address belongs to another account. Limit: 5 per hour.',
+  request: body(changeEmailBody),
+  responses: {
+    202: { description: 'Code sent', ...json(z.object({ email: z.string() })) },
+    ...errors,
+    401: problemResponse('UNAUTHORIZED'),
+    403: problemResponse('REAUTH_FAILED (wrong password), ADMIN_ACCOUNT'),
+    409: problemResponse('PASSWORD_REQUIRED (Google/Apple account without one), EMAIL_UNCHANGED'),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/me/email/confirm',
+  tags: ['Me'],
+  summary: 'Confirm the new email with its code',
+  description: 'The code works for 30 minutes and 5 tries. Other sessions are signed out.',
+  request: body(confirmEmailBody),
+  responses: {
+    ...ownSession,
+    ...errors,
+    400: problemResponse('OTP_INVALID (details.attemptsLeft), OTP_EXPIRED'),
+    401: problemResponse('UNAUTHORIZED'),
+    409: problemResponse('EMAIL_IN_USE'),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/api/v1/me/email/change',
+  tags: ['Me'],
+  summary: 'Forget an email change that was not confirmed',
+  responses: { 204: { description: 'Forgotten' }, 401: problemResponse('UNAUTHORIZED') },
+});
+
+// ---------- Sign in with Google (F02 §13) and Apple (F36) ----------
 
 registry.registerPath({
   method: 'get',
   path: '/api/v1/auth/providers',
   tags: ['Auth'],
   summary: 'Which outside sign-in providers are on',
-  description: 'The web app shows "Continue with Google" only when `google` is true.',
+  description:
+    'The website shows a button only when its value is true. `appleNative`: the iPhone app may use Sign in with Apple.',
   responses: {
-    200: { description: 'Providers', ...json(z.object({ google: z.boolean() })) },
+    200: {
+      description: 'Providers',
+      ...json(z.object({ google: z.boolean(), apple: z.boolean(), appleNative: z.boolean() })),
+    },
   },
 });
 
@@ -310,4 +375,44 @@ registry.registerPath({
     }),
   },
   responses: { 302: { description: 'To the web app' } },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/auth/apple/start',
+  tags: ['Auth'],
+  summary: 'Start Sign in with Apple (browser navigation, 302)',
+  description:
+    'As `/auth/google/start`, for Apple. Off: redirects to `/login?error=apple_unavailable`.',
+  request: {
+    query: z.object({
+      locale: z.enum(['da', 'en']).optional(),
+      next: z.string().optional(),
+      mobileChallenge: z.string().optional(),
+    }),
+  },
+  responses: { 302: { description: "To Apple's sign-in page (or back to /login with an error)" } },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/auth/apple/callback',
+  tags: ['Auth'],
+  summary: 'Apple posts the result here (browser navigation, 303 to the GET callback)',
+  responses: { 303: { description: 'To GET /auth/apple/callback' } },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/auth/apple/callback',
+  tags: ['Auth'],
+  summary: 'Finishes Sign in with Apple (browser navigation, 302)',
+  description:
+    'Same rules and outcomes as the Google callback, with `apple_` instead of `google_` in the error names.',
+  request: {
+    query: z.object({
+      state: z.string().optional(),
+      code: z.string().optional(),
+      error: z.string().optional(),
+    }),
+  },
+  responses: { 302: { description: 'Back to the web app' } },
 });

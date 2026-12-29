@@ -287,3 +287,9 @@ export const adminStatementsQuery = z.object({
   merchantId: z.uuid().optional(),
   page: pageNo,
 });
+
+/** F32: a photo of a customer's report. */
+export const complaintPhotoParams = z.object({ id: z.uuid(), photoId: z.uuid() });
+export const complaintPhotoQuery = z.object({
+  size: z.enum(['thumb', 'card', 'full']).default('full'),
+});

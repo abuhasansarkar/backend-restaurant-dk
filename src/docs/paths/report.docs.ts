@@ -214,6 +214,56 @@ doc(
   { 200: { description: 'Items by revenue', ...json(ItemsSchema) } },
   `${RANGE_NOTE} Line totals incl. VAT, before order discounts; the newest name of each item.`,
 );
+const overviewFigures = {
+  orders: z.number().int(),
+  completed: z.number().int(),
+  lost: z.number().int(),
+  grossOre: z.number().int(),
+  refundsOre: z.number().int(),
+  netOre: z.number().int(),
+  averageOrderOre: z.number().int(),
+  previousGrossOre: z
+    .number()
+    .int()
+    .openapi({ description: 'The same number of days just before' }),
+};
+doc(
+  'report.overview',
+  'All my restaurants together (F41)',
+  { query: rv.reportRangeQuery },
+  {
+    200: {
+      description: 'Totals, per restaurant and per day',
+      ...json(
+        registry.register(
+          'ReportOverview',
+          z.object({
+            from: z.iso.date(),
+            to: z.iso.date(),
+            previous: z.object({ from: z.iso.date(), to: z.iso.date() }),
+            totals: z.object(overviewFigures),
+            restaurants: z.array(
+              z.object({
+                id: z.uuid(),
+                name: z.string(),
+                status: z.string(),
+                ...overviewFigures,
+              }),
+            ),
+            series: z.array(
+              z.object({
+                day: z.iso.date(),
+                completed: z.number().int(),
+                grossOre: z.number().int(),
+              }),
+            ),
+          }),
+        ),
+      ),
+    },
+  },
+  `${RANGE_NOTE} The restaurants whose reports you may read, best sales first.`,
+);
 doc(
   'report.fulfilment',
   'Delivery vs pickup: volume, prep time, punctuality',
