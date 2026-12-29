@@ -231,6 +231,28 @@ const envSchema = z.object({
 export const isR2 = (endpoint: string | undefined) =>
   !!endpoint && new URL(endpoint).hostname.endsWith('.r2.cloudflarestorage.com');
 
+/** What `check:services` needs; the rest of the file may still be empty then. */
+export const serviceEnvSchema = envSchema.pick({
+  APP_PUBLIC_URL: true,
+  SMTP_HOST: true,
+  SMTP_PORT: true,
+  SMTP_USER: true,
+  SMTP_PASSWORD: true,
+  SMTP_URL: true,
+  EMAIL_FROM: true,
+  SMS_SENDER: true,
+  GATEWAYAPI_TOKEN: true,
+  GATEWAYAPI_BASE_URL: true,
+  S3_BUCKET: true,
+  S3_PUBLIC_BUCKET: true,
+  S3_REGION: true,
+  S3_ENDPOINT: true,
+  S3_FORCE_PATH_STYLE: true,
+  S3_ACCESS_KEY_ID: true,
+  S3_SECRET_ACCESS_KEY: true,
+  MEDIA_PUBLIC_BASE_URL: true,
+});
+
 const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
   if (
     (env.STRIPE_LIVE_ENABLED || env.STRIPE_LIVE_KEY || env.STRIPE_LIVE_WEBHOOK_SECRET) &&

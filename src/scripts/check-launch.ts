@@ -13,8 +13,11 @@ try {
   for (const issue of err.issues) missing.add(issue.split(':')[0]!);
 }
 for (const key of [
+  'S3_ENDPOINT',
+  'S3_PUBLIC_BUCKET',
+  'S3_ACCESS_KEY_ID',
+  'S3_SECRET_ACCESS_KEY',
   'MEDIA_PUBLIC_BASE_URL',
-  'SMTP_URL',
   'EMAIL_FROM',
   'EMAIL_LEGAL_FOOTER',
   'SALES_INBOX_EMAIL',
@@ -25,6 +28,7 @@ for (const key of [
 ]) {
   if (!input[key]?.trim()) missing.add(key);
 }
+if (!input.SMTP_HOST?.trim() && !input.SMTP_URL?.trim()) missing.add('SMTP_HOST');
 if (input.NODE_ENV !== 'production') missing.add('NODE_ENV');
 if (input.HIBP_ENABLED !== 'true') missing.add('HIBP_ENABLED');
 // Behind the one proxy: 0 gives every visitor the same IP (one shared rate limit), more lets
@@ -42,6 +46,6 @@ if (missing.size) {
   process.exitCode = 1;
 } else {
   process.stdout.write(
-    'Backend configuration validated. Live services and payment readiness require separate checks.\n',
+    'Backend configuration validated. Now try the services themselves with npm run check:services.\n',
   );
 }

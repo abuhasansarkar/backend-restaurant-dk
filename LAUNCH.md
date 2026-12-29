@@ -6,7 +6,7 @@
 - Validate the populated backend settings with `node --import tsx src/scripts/check-launch.ts path-to-private-file` after npm ci. This checks configuration only. Confirm mailboxes, address lookup, object storage permissions, SMS delivery and alert routing separately.
 - Use managed PostGIS and Redis on private connections. Take a backup and verify a restore into a separate database before applying migrations. In backend run npm ci, npm run build and npm run db:migrate:prod once. Start npm run start and npm run start:worker under service supervision. Never run demo seed scripts against a live database. After each migration run scripts/db-roles.sql as a superuser: the API signs in as rdk_app, the worker as rdk_maintenance and migrations as rdk_migrator, so a leaked API credential cannot alter the audit log.
 - Redis holds the job queues: set a password, maxmemory-policy noeviction and appendonly yes. While Redis is down general requests pass without a rate limit, sign-in answers 503 and nothing waits for it.
-- Object storage must support presigned POST uploads. AWS S3 does and Cloudflare R2 does not. Allow public reads of public/* only, CORS POST from https://restaurant.starpay.dk and GET from any origin, and expire originals/ after 30 days (src/integrations/storage/bucket-setup.ts shows the same rules).
+- Set up the file storage and the mail server as described under Cloudflare R2 and SendPulse below. Then try both, and SMS, for real: `npm run check:services -- path-to-private-file --email you@example.dk --sms +4512345678`. It prints what is wrong and removes its test files.
 - With SENTRY_DSN set, errors the API and worker log also arrive in Sentry, without query parameters. Add an alert rule there.
 - Bind the public proxy to ports 80 and 443. The Caddyfile assumes one proxy on the same machine. Restrict ports 3000 and 4000 to local traffic. Point restaurant.starpay.dk at this host after confirming DNS ownership. Verify the API locally at /health/ready on port 4000 before building frontend.
 - Set the frontend production variables before npm ci and npm run build. The live API must be running and reachable during that build, or sitemap.xml is built without the restaurants. Confirm the support address and map service. Start npm run start on port 3000. Verify HTTPS, sign-in, websocket updates, customer and merchant pages and an authenticated order. Monitor API errors, failed jobs and payment discrepancies. Roll back to the previous compatible application image if checks fail.
@@ -30,9 +30,42 @@ Use two approved restaurants with licensed menus and images. First verify indepe
 
 ## CI across the two repositories
 
-The frontend workflow checks out the backend next to the frontend. Publish the backend seed changes first. The default backend branch is feat/f14-f15-orders-staff. Set the frontend repository variable BACKEND_REF to the reviewed backend commit SHA when available. For a private backend, configure BACKEND_READ_TOKEN with read-only contents access to that repository. Run cross-repository checks only on trusted code. Fork pull requests without access to this secret need a trusted rerun.
+The frontend workflow checks out the backend next to the frontend. Publish the backend seed changes first. The default backend branch is main. Set the frontend repository variable BACKEND_REF to the reviewed backend commit SHA when available. For a private backend, configure BACKEND_READ_TOKEN with read-only contents access to that repository. Run cross-repository checks only on trusted code. Fork pull requests without access to this secret need a trusted rerun.
 
 Playwright uses a fresh demo database with the --e2e flag on the seed command for all-day opening hours. The --reset flag is for throwaway test data only. A real pilot must use separate production accounts, credentials and menus.
+
+## Cloudflare R2 (images)
+
+All images go to R2, straight from the browser or the app. Every restaurant has its own folder, named after it: `restaurants/<name>-<end of its id>/logo`, `cover`, `menu`, `combos` and `complaints`. Images of the platform are in `platform/`.
+
+1. R2 > Create bucket, twice, both with the location _Specify jurisdiction: European Union_ (it cannot be changed later): one private (S3_BUCKET, e.g. starpay-private) and one for the images everyone sees (S3_PUBLIC_BUCKET, e.g. starpay-media). R2 opens a bucket as a whole, so complaint photos and originals must not share one with public images. The API refuses to start with one bucket.
+2. Public bucket > Settings > Custom Domains > Add, e.g. media.starpay.dk. The domain must be on the same Cloudflare account. This is MEDIA_PUBLIC_BASE_URL. Never connect a domain or r2.dev to the private bucket.
+3. Private bucket > Settings > CORS Policy:
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://restaurant.starpay.dk"],
+       "AllowedMethods": ["PUT"],
+       "AllowedHeaders": ["content-type"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+
+4. R2 > Manage API tokens > Create: _Object Read & Write_, for these two buckets only. It gives S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY (shown once). S3_ENDPOINT is `https://<account id>.eu.r2.cloudflarestorage.com`.
+5. Optional backstop: private bucket > Settings > Object lifecycle rules, delete `originals/` after 30 days. The worker already deletes originals after 7 days.
+
+## SendPulse (email)
+
+1. Activate the SMTP service in SendPulse. They review a new account first, which can take a day.
+2. Verify the sender domain with the SPF and DKIM records SendPulse shows. EMAIL_FROM must use that domain. A domain has one SPF record: add SendPulse to an existing one instead of making a second.
+3. Copy server, login and SMTP password (not the password of the account) to SMTP_HOST, SMTP_USER and SMTP_PASSWORD. SMTP_PORT is 465; use 587 if the server's host blocks 465. Both are encrypted, and the login is never sent without TLS.
+4. Choose a paid plan before the launch: the free one stops at 50 emails an hour, and sign-up codes and receipts share that limit.
+5. Turn off click tracking if it is on: it rewrites the links for password resets and invitations through SendPulse's servers.
+6. Sign a data processing agreement and name SendPulse in the privacy policy.
+
+Mail that cannot be delivered to SendPulse is tried again from the queue. Watch failed jobs in the worker metrics.
 
 ## Admin sign-in (2FA)
 
@@ -46,6 +79,8 @@ Admins always need a 6-digit code in production. DEV_SKIP_ADMIN_TOTP=true turns 
 Customers and guests always confirm their mobile number with an SMS code in production. DEV_SKIP_PHONE_OTP=true turns the code off for local development only. The API refuses to start with it when NODE_ENV=production, so leave it out or set it to false. Production needs a working SMS provider (GATEWAYAPI_TOKEN).
 
 ## Mobile API and rollback
+
+Apply migrations 0033 and 0034 before starting the updated API and worker. 0034 adds the storage folder of a restaurant. Uploads changed from a form POST to a signed PUT: release the API and the website together, and use app builds from this version on (older ones cannot send complaint photos). Files stored earlier keep working.
 
 Apply migration 0032 before starting the updated API and worker (banner, cuisine, app and combo images). It only relaxes two columns and adds cuisines.id, so the previous API keeps working on it. Afterwards a super admin uploads the banners and app images under Admin > Bannere, billeder & køkkener.
 

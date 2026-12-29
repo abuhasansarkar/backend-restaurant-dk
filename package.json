@@ -12,6 +12,7 @@
     "infra:local": "docker compose -f docker-compose.yml -f compose.local.yml up -d --wait",
     "check:local": "tsx src/scripts/check-local.ts",
     "check:launch": "tsx src/scripts/check-launch.ts",
+    "check:services": "tsx src/scripts/check-services.ts",
     "dev:worker": "tsx watch --clear-screen=false src/worker.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
