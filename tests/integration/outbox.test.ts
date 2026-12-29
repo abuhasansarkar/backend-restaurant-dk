@@ -88,7 +88,8 @@ describe('outbox relay · failures', () => {
       calls++;
       throw new Error('ECONNREFUSED redis');
     };
-    const r = await relayOutboxBatch(db(), down);
+    // Slightly ahead: the events were written in this very millisecond, by the database's clock.
+    const r = await relayOutboxBatch(db(), down, { now: ahead(0.1) });
     // Heads of a, b, c, d are due; after 3 failures the rest is released untouched.
     expect(r).toMatchObject({ claimed: 4, published: 0, failed: OUTBOX_BATCH_FAILURE_LIMIT });
     expect(calls).toBe(OUTBOX_BATCH_FAILURE_LIMIT);

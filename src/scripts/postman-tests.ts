@@ -23,20 +23,66 @@ const DROP = new Set(['example', 'examples', 'externalDocs', 'xml', 'discriminat
  * Steps of the flows that are meant to fail (the collection shows the error on purpose): the
  * planned status and error code. Keyed by request name; anything else must succeed.
  */
-export const EXPECTED_ERRORS: Record<string, { status: number | number[]; code: string[] }> = {
+export const EXPECTED_ERRORS: Record<
+  string,
+  {
+    status: number | number[];
+    code: string[];
+    /** Success is fine too: it depends on the settings, or the step works only the first time. */
+    orOk?: true;
+  }
+> = {
   'Confirm an email address with the emailed token': { status: 400, code: ['TOKEN_INVALID'] },
   'Set a new password with the emailed token (logs out all sessions)': {
     status: 400,
     code: ['TOKEN_INVALID'],
   },
-  'Verify an SMS code': { status: 400, code: ['OTP_INVALID'] },
+  // Any 6 digits work with DEV_SKIP_PHONE_OTP=true (local); otherwise the code is wrong.
+  'Verify an SMS code': { status: 400, code: ['OTP_INVALID', 'OTP_EXPIRED'], orOk: true },
+  'Verify phone or issue guest token': {
+    status: 400,
+    code: ['OTP_INVALID', 'OTP_EXPIRED'],
+    orOk: true,
+  },
   'Verify the email with the 6-digit code from the email': {
     status: 400,
     code: ['OTP_EXPIRED', 'OTP_INVALID'],
   },
-  'Download the export (JSON file)': { status: 409, code: ['EXPORT_NOT_READY'] },
+  // Ready as soon as the worker has made the file.
+  'Download the export (JSON file)': { status: 409, code: ['EXPORT_NOT_READY'], orOk: true },
+  // Needs the challenge of "Sign in as admin, step 1" (never given with DEV_SKIP_ADMIN_TOTP=true).
+  'Complete admin login with a TOTP code': {
+    status: 401,
+    code: ['CHALLENGE_EXPIRED'],
+    orOk: true,
+  },
+  'Admin invitation: get a TOTP secret for the authenticator app': {
+    status: 400,
+    code: ['TOKEN_INVALID'],
+  },
+  'Admin invitation: confirm a code, set the password, become an admin': {
+    status: 400,
+    code: ['TOKEN_INVALID'],
+  },
+  'Exchange one-time Google code using the device verifier': {
+    status: 401,
+    code: ['UNAUTHORIZED'],
+  },
   'Delete my account': { status: 403, code: ['REAUTH_FAILED'] },
   'Reject with a reason': { status: 409, code: ['ORDER_TRANSITION_NOT_ALLOWED'] },
+  // One export per hour, one application per company: refused on a second run.
+  'Download my data: start an export': { status: 429, code: ['EXPORT_TOO_SOON'], orOk: true },
+  'Apply as a merchant (creates the merchant, owner membership and terminal claim)': {
+    status: 409,
+    code: ['MEMBER_OF_OTHER_MERCHANT'],
+    orOk: true,
+  },
+  // Approved on the first run; the demo application stays approved.
+  'Approve: merchant verified, pending terminals verified (except rejectPosDeviceIds)': {
+    status: 409,
+    code: ['APPLICATION_NOT_PENDING'],
+    orOk: true,
+  },
   'Reject with a reason (the applicant is emailed and may apply again)': {
     status: 409,
     code: ['APPLICATION_NOT_PENDING'],
@@ -137,7 +183,11 @@ export function findOperation(
   method: string,
   segments: string[],
 ): { path: string; op: DocOperation } | null {
-  for (const [path, ops] of Object.entries(doc.paths)) {
+  // Literal paths first: `/checkouts/recover` is not `/checkouts/{checkoutId}`.
+  const paths = Object.entries(doc.paths).sort(
+    ([a], [b]) => a.split('{').length - b.split('{').length,
+  );
+  for (const [path, ops] of paths) {
     const parts = path.split('/').filter(Boolean);
     if (parts.length !== segments.length) continue;
     const same = parts.every((p, i) => {
@@ -157,15 +207,13 @@ export function findOperation(
 /** Test lines for one request. */
 export function requestTests(name: string, op: DocOperation, doc: OpenApiDoc): string[] {
   const expected = EXPECTED_ERRORS[name];
-  if (expected) {
-    const statuses = ([] as number[]).concat(expected.status);
-    return [
-      `pm.test('planned error ${statuses.join('|')} ${expected.code.join('|')}', () => {`,
-      `  pm.expect(${JSON.stringify(statuses)}).to.include(pm.response.code);`,
-      `  pm.expect(${JSON.stringify(expected.code)}).to.include(pm.response.json().code);`,
-      '});',
-    ];
-  }
+  const planned = expected && [
+    `pm.test('planned error ${[expected.status].flat().join('|')} ${expected.code.join('|')}', () => {`,
+    `  pm.expect(${JSON.stringify([expected.status].flat())}).to.include(pm.response.code);`,
+    `  pm.expect(${JSON.stringify(expected.code)}).to.include(pm.response.json().code);`,
+    '});',
+  ];
+  if (planned && !expected.orOk) return planned;
   // Success, or a documented redirect (browser endpoints such as Google sign-in).
   const ok = Object.keys(op.responses)
     .filter((c) => /^[23]/.test(c))
@@ -198,10 +246,13 @@ export function requestTests(name: string, op: DocOperation, doc: OpenApiDoc): s
       }
     }
   }
-  return lines;
+  return planned
+    ? ['if (pm.response.code >= 400) {', ...planned, '} else {', ...lines, '}']
+    : lines;
 }
 
-interface PostmanItem {
+export interface PostmanItem {
+  id?: string;
   name: string;
   item?: PostmanItem[];
   event?: { listen: string; script: { type: string; exec: string[] } }[];
@@ -227,25 +278,4 @@ export function addTests(items: PostmanItem[], doc: OpenApiDoc): string[] {
   };
   items.forEach(visit);
   return unmatched;
-}
-
-// ---------- environments ----------
-
-export interface EnvVar {
-  key: string;
-  value: string;
-  type?: 'default' | 'secret';
-}
-
-export function environment(name: string, values: EnvVar[]) {
-  return {
-    name,
-    values: values.map((v) => ({
-      key: v.key,
-      value: v.value,
-      type: v.type ?? 'default',
-      enabled: true,
-    })),
-    _postman_variable_scope: 'environment',
-  };
 }

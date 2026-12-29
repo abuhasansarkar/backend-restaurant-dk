@@ -240,7 +240,8 @@ describe('email verification by code, and resending the email', () => {
       .orderBy(desc(otpCodes.createdAt))
       .limit(1);
     expect(row).toMatchObject({ phoneE164: null });
-    expect(row!.codeHash).not.toContain(code);
+    // Stored as a hash (a random hash may well contain the six digits, so no `not.toContain`).
+    expect(row!.codeHash).toMatch(/^[0-9a-f]{64}$/);
 
     // Address is case-insensitive, like sign-in.
     const ok = await client.post('/api/v1/auth/verify-email/code', {

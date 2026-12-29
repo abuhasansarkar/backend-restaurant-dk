@@ -28,12 +28,18 @@ const TITLES: Record<number, string> = {
 
 function toProblem(err: unknown): Problem {
   if (err instanceof AppError) {
-    const extra =
+    let extra =
       err.details && typeof err.details === 'object' && !Array.isArray(err.details)
         ? (err.details as Record<string, unknown>)
         : err.details !== undefined
           ? { details: err.details }
           : undefined;
+    // `status` in a problem document is the HTTP status; the state of the order, payment, … that
+    // caused a conflict is sent as `currentStatus`.
+    if (extra && 'status' in extra) {
+      const { status: currentStatus, ...rest } = extra;
+      extra = { ...rest, currentStatus };
+    }
     return {
       code: err.code,
       status: err.status,

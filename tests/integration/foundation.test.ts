@@ -105,6 +105,9 @@ describe('global API rate limit', () => {
 });
 
 describe('outbox relay', () => {
+  // An event is due from the database's now() (microseconds, its own clock). Relaying in the very
+  // same millisecond may find it "not due yet"; the worker would take it on its next round.
+  const now = () => new Date(Date.now() + 100);
   beforeEach(async () => {
     await infra.deps.db.execute(sql`truncate table outbox restart identity`);
   });
@@ -126,8 +129,8 @@ describe('outbox relay', () => {
     const publish = async (e: OutboxRow) => {
       seen.push(e.payload.n as number);
     };
-    expect((await relayOutboxBatch(db, publish)).published).toBe(3);
-    expect((await relayOutboxBatch(db, publish)).published).toBe(0);
+    expect((await relayOutboxBatch(db, publish, { now })).published).toBe(3);
+    expect((await relayOutboxBatch(db, publish, { now })).published).toBe(0);
     expect(seen).toEqual([1, 2, 3]);
 
     const rows = await db.select().from(outbox);
@@ -155,14 +158,14 @@ describe('outbox relay', () => {
       seen.push(e.payload.n as number);
     };
 
-    expect((await relayOutboxBatch(db, publish)).published).toBe(0);
+    expect((await relayOutboxBatch(db, publish, { now })).published).toBe(0);
     const [first] = await db.select().from(outbox).orderBy(outbox.id);
     expect(first?.attempts).toBe(1);
     expect(first?.lastError).toContain('queue down');
 
     fail = false;
     // Still in its backoff (2 s ± 20 %), and event 2 waits behind it.
-    expect((await relayOutboxBatch(db, publish)).published).toBe(0);
+    expect((await relayOutboxBatch(db, publish, { now })).published).toBe(0);
     const later = () => new Date(Date.now() + 60_000);
     expect((await relayOutboxBatch(db, publish, { now: later })).published).toBe(1);
     expect((await relayOutboxBatch(db, publish, { now: later })).published).toBe(1);
@@ -185,12 +188,12 @@ describe('outbox relay', () => {
       seen.push(e.payload.n as number);
     };
     const results = await Promise.all([
-      relayOutboxBatch(db, publish, { limit: 30 }),
-      relayOutboxBatch(db, publish, { limit: 30 }),
-      relayOutboxBatch(db, publish, { limit: 30 }),
+      relayOutboxBatch(db, publish, { limit: 30, now }),
+      relayOutboxBatch(db, publish, { limit: 30, now }),
+      relayOutboxBatch(db, publish, { limit: 30, now }),
     ]);
     // Drain anything left
-    while ((await relayOutboxBatch(db, publish)).published > 0) {
+    while ((await relayOutboxBatch(db, publish, { now })).published > 0) {
       /* keep draining */
     }
     expect(results.reduce((a, b) => a + b.published, 0)).toBeLessThanOrEqual(50);

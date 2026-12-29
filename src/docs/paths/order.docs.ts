@@ -1,4 +1,6 @@
 import { REFUND_METHODS } from '../../config/payments.js';
+import { PAYMENT_TRANSACTION_TYPES } from '../../models/delivery.js';
+import { ORDER_STATUSES } from '../../models/orders.js';
 import { z } from 'zod';
 import * as ov from '../../validators/order.validators.js';
 import { problemResponse, registry } from '../registry.js';
@@ -89,8 +91,9 @@ const MerchantOrderSchema = registry.register(
 const DetailSchema = MerchantOrderSchema.extend({
   history: z.array(
     z.object({
-      from: z.enum(STATUSES).nullable(),
-      to: z.enum(STATUSES),
+      // Online orders start in `awaiting_payment` (F25).
+      from: z.enum(ORDER_STATUSES).nullable(),
+      to: z.enum(ORDER_STATUSES),
       actorRole: z.string(),
       reason: z.string().nullable(),
       at: z.iso.datetime(),
@@ -100,7 +103,7 @@ const DetailSchema = MerchantOrderSchema.extend({
     .array(
       z.object({
         id: z.uuid(),
-        type: z.enum(['cash_collection', 'terminal_collection', 'refund_offline', 'adjustment']),
+        type: z.enum(PAYMENT_TRANSACTION_TYPES),
         amountOre: z.number().int().openapi({ description: 'Refunds are negative' }),
         terminalRef: z.string().nullable(),
         reason: z.string().nullable(),
@@ -109,7 +112,7 @@ const DetailSchema = MerchantOrderSchema.extend({
         createdAt: z.iso.datetime(),
       }),
     )
-    .openapi({ description: 'Collections and offline refunds of the payment (F17)' }),
+    .openapi({ description: 'Collections, online payments and refunds of the payment (F17, F25)' }),
   refunds: z.array(
     z.object({
       id: z.uuid(),

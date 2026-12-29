@@ -14,6 +14,9 @@ function buildApp() {
   app.get('/app-error', () => {
     throw new AppError('ITEM_SOLD_OUT', 422, 'Item is sold out', { itemId: 'abc' });
   });
+  app.get('/state-conflict', () => {
+    throw new AppError('ORDER_NOT_READY', 409, 'Not ready', { status: 'accepted', version: 2 });
+  });
   app.post(
     '/validated',
     validate({ body: z.object({ name: z.string().min(2), qty: z.number().int().positive() }) }),
@@ -50,6 +53,12 @@ describe('error handler', () => {
       itemId: 'abc',
       requestId: 'test-request-123',
     });
+  });
+
+  it('keeps the HTTP status when the details carry a status of their own', async () => {
+    const res = await request(app).get('/state-conflict');
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ status: 409, currentStatus: 'accepted', version: 2 });
   });
 
   it('maps ZodError to 400 VALIDATION_FAILED with field paths', async () => {

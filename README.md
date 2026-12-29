@@ -31,10 +31,10 @@ npm run db:seed:food           # 17 live demo restaurants (Copenhagen, Aarhus, O
 npm run db:seed:food -- --always-open   # open all day (testing at night); --normal-hours = 10–23 again
 npm run db:seed:ecosystem      # after db:seed:food: staff logins per restaurant, combos, coupons, two weeks of orders and reviews, orders in progress
 npm run db:seed:ecosystem -- --live     # add a fresh set of orders in progress
-npm run postman                # regenerates postman/restaurant-dk.postman_collection.json from the OpenAPI docs
+npm run postman                # regenerates ../restaurant-dk.postman_collection.json from the OpenAPI docs
 ```
 
-Import `postman/restaurant-dk.postman_collection.json` in Postman (File → Import) and check its `baseUrl` variable (the port from `PORT` in `.env`). Run a request in **0 · Start here**; each merchant/admin folder also signs in first, so "Run folder" works.
+Import `restaurant-dk.postman_collection.json` (in the folder above `backend/`) in Postman (File → Import) and check its `baseUrl` variable (the port from `PORT` in `.env`). It is the only file: variables, demo logins, tests and saved example responses are inside. Run a sign-in in **0 · Start here**, then any request; its docs list which earlier requests it needs. Each folder also signs in first, so "Run folder" works.
 
 - Every demo account (`owner@`, `manager@`, `cashier@`, `kitchen@`, `driver@`, `customer@`, `admin@demo.test`) has the password `Demo-Restaurant-2026`. The admin's TOTP code is computed by the collection.
 - Sessions are cookies (Postman keeps them); the collection echoes the `rdk_csrf` cookie as `x-csrf-token` automatically. Created ids (category, item, group, …) are saved into collection variables for the next requests.
@@ -76,28 +76,31 @@ Order as `customer@demo.test` (Copenhagen), `kunde.aarhus@demo.test` or `kunde.o
 
 ### Automated API tests (Postman / Newman)
 
-`npm run postman` writes three things to `postman/`:
+`npm run postman` writes one file, `../restaurant-dk.postman_collection.json`:
 
-| File                                                               | What it is                                                                                                                                                                                                                                            |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `restaurant-dk.postman_collection.json`                            | Every endpoint, in flow order. Each request checks its exact status (planned error steps check their status and error code), and JSON responses are validated against the schema in the API docs. It creates and changes data: local or staging only. |
-| `restaurant-dk.production-smoke.postman_collection.json`           | Read-only, safe against production: health, public pages (with schema checks), security headers, anonymous callers refused, signed webhooks, CORS, unknown routes, docs hidden.                                                                       |
-| `environments/{local,staging,production}.postman_environment.json` | `baseUrl`, `maxResponseMs`, `docsEnabled`, `slug` and the test credentials and sandbox secrets. Secrets are filled in only for local: set the staging ones in Postman, or pass them with `--env-var`.                                                 |
+- **Folders 0–8**: every endpoint, in flow order. Each request checks its exact status (planned error steps check their status and error code), and JSON responses are validated against the schema in the API docs. They create and change data: local or staging only.
+- **Folder 9 · Safe for production**: read-only. Health, public pages, security headers, anonymous callers refused, unsigned webhooks refused, CORS, unknown routes, docs hidden.
 
 Every response is also checked for: a response time under `maxResponseMs`, an `x-request-id` header, `x-content-type-options: nosniff`, and errors sent as `application/problem+json` with a `code`.
 
-The full collection sends about 300 requests from one IP, so run the API with a higher global limit for it (`RATE_LIMIT_POINTS=2000`), with both sandbox secrets set to the values in the local environment, on fresh demo data:
+A full run sends about 400 requests, so wait 250 ms between them (300 per minute are allowed), and leave 15 minutes between two full runs (30 sign-ins per 15 minutes). For the two signed webhooks, start the API with the sandbox secrets of `.env.example`, or pass yours with `--env-var`:
 
 ```bash
-npm run db:seed:dev -- --reset
-RATE_LIMIT_POINTS=2000 POS_SANDBOX_WEBHOOK_SECRET=dev-terminal-sandbox-secret \
-  PAYMENTS_SANDBOX_WEBHOOK_SECRET=dev-payments-sandbox-secret npm run dev
-npx newman run postman/restaurant-dk.postman_collection.json -e postman/environments/local.postman_environment.json
-npx newman run postman/restaurant-dk.production-smoke.postman_collection.json \
-  -e postman/environments/production.postman_environment.json --env-var baseUrl=https://api.example.dk --env-var slug=<a live restaurant>
+npx newman run ../restaurant-dk.postman_collection.json --delay-request 250
+npx newman run ../restaurant-dk.postman_collection.json --folder "9 · Safe for production (read-only checks)" \
+  --env-var baseUrl=https://api.example.dk --env-var slug=<a live restaurant> --env-var docsEnabled=false
 ```
 
-The checkout steps need open restaurants: run the full collection while Demo Pizzeria is open (or widen its opening hours locally). Planned error steps (an invalid emailed token, a wrong SMS code, …) are listed in `src/scripts/postman-tests.ts`; every other request must succeed.
+A run leaves a few things behind: demo orders, a draft "Demo Sushi", a pending terminal, the approved demo application (`customer@demo.test` then also owns that company), and Demo Pizzeria with new texts and open around the clock. `npm run db:seed:dev -- --reset` starts over.
+
+Planned error steps (an invalid emailed token, a wrong SMS code, …) are listed in `src/scripts/postman-tests.ts`; every other request must succeed.
+
+To refresh the saved example responses, run the collection on a database with only demo data and pass the report. Tokens and email addresses outside `demo.test` are masked, but look through the file before sharing it:
+
+```bash
+npx newman run ../restaurant-dk.postman_collection.json --reporters json --reporter-json-export run.json
+npm run postman -- --examples run.json
+```
 
 ## Scripts
 

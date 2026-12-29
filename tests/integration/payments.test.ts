@@ -139,7 +139,11 @@ describe('payments · paid at the counter', () => {
       method: 'cash',
       amountOre: 10000,
     });
-    expect(again.body).toMatchObject({ code: 'PAYMENT_STATE_CONFLICT', status: 'paid' });
+    expect(again.body).toMatchObject({
+      status: 409,
+      code: 'PAYMENT_STATE_CONFLICT',
+      currentStatus: 'paid',
+    });
 
     const [audit] = await infra.deps.db
       .select()

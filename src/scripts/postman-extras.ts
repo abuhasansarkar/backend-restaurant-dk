@@ -1,81 +1,10 @@
 /**
- * Written next to the main collection by `npm run postman`:
- * - environments for local, staging and production (secrets left blank outside local);
- * - a read-only production smoke collection: safe to run against the live API at any time
- *   (it signs nobody in, creates nothing and changes nothing).
+ * The last folder of the collection: read-only checks that are safe against the live API at any
+ * time (they sign nobody in, create nothing and change nothing).
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import {
-  COLLECTION_CHECKS,
-  environment,
-  findOperation,
-  jsonSchemaOf,
-  type EnvVar,
-  type OpenApiDoc,
-} from './postman-tests.js';
+import { findOperation, jsonSchemaOf, type OpenApiDoc } from './postman-tests.js';
 
-const DIR = resolve(import.meta.dirname, '../../postman');
-
-interface Local {
-  baseUrl: string;
-  password: string;
-  emails: Record<string, string>;
-  adminTotpSecret: string;
-  posSandboxSecret: string;
-  paymentsSandboxSecret: string;
-}
-
-function environments(local: Local): Record<string, EnvVar[]> {
-  const common = (o: {
-    baseUrl: string;
-    secrets: boolean;
-    maxResponseMs: string;
-    docsEnabled: string;
-  }): EnvVar[] => [
-    { key: 'baseUrl', value: o.baseUrl },
-    { key: 'maxResponseMs', value: o.maxResponseMs },
-    { key: 'docsEnabled', value: o.docsEnabled },
-    { key: 'slug', value: o.secrets ? 'demo-pizzeria' : '' },
-    { key: 'smokeLat', value: '55.6731' },
-    { key: 'smokeLng', value: '12.5615' },
-    // The full collection signs in with these: only ever for local and staging test data.
-    ...Object.entries(local.emails).map(([key, value]) => ({
-      key,
-      value: o.secrets ? value : '',
-    })),
-    { key: 'password', value: o.secrets ? local.password : '', type: 'secret' },
-    { key: 'adminTotpSecret', value: o.secrets ? local.adminTotpSecret : '', type: 'secret' },
-    { key: 'posSandboxSecret', value: o.secrets ? local.posSandboxSecret : '', type: 'secret' },
-    {
-      key: 'paymentsSandboxSecret',
-      value: o.secrets ? local.paymentsSandboxSecret : '',
-      type: 'secret',
-    },
-  ];
-  return {
-    local: common({
-      baseUrl: local.baseUrl,
-      secrets: true,
-      maxResponseMs: '3000',
-      docsEnabled: 'true',
-    }),
-    staging: common({
-      baseUrl: 'https://api.staging.example.dk',
-      secrets: false,
-      maxResponseMs: '2000',
-      docsEnabled: 'false',
-    }),
-    production: common({
-      baseUrl: 'https://api.example.dk',
-      secrets: false,
-      maxResponseMs: '1500',
-      docsEnabled: 'false',
-    }),
-  };
-}
-
-// ---------- production smoke collection ----------
+export const PRODUCTION_SAFE_FOLDER = '9 · Safe for production (read-only checks)';
 
 const js = (exec: string[]) => ({ type: 'text/javascript', exec });
 
@@ -90,6 +19,8 @@ function req(
   return {
     name,
     event: [{ listen: 'test', script: js(tests) }],
+    // Anonymous on purpose, also when Postman holds a session.
+    protocolProfileBehavior: { disableCookies: true },
     request: {
       method,
       header: extra.header ?? [],
@@ -113,7 +44,8 @@ function req(
   };
 }
 
-function smokeCollection(doc: OpenApiDoc) {
+/** Folder 9: point `baseUrl` and `slug` at the environment to check, then run only this folder. */
+export function productionSafeFolder(doc: OpenApiDoc) {
   const schemaTest = (method: string, path: string) => {
     const op = findOperation(doc, method, path.split('/').filter(Boolean))?.op;
     const schema = op?.responses['200']?.content?.['application/json']?.schema;
@@ -215,7 +147,7 @@ function smokeCollection(doc: OpenApiDoc) {
       [
         // 429 once the sign-in limit for this IP is used up: refused either way.
         ...problem([401, 429], ['INVALID_CREDENTIALS', 'RATE_LIMITED']),
-        "pm.test('sets no session', () => pm.expect(pm.cookies.has('rdk_access')).to.eql(false));",
+        "pm.test('sets no session', () => pm.expect(String(pm.response.headers.get('set-cookie'))).to.not.include('rdk_access'));",
       ],
       {
         header: [{ key: 'Content-Type', value: 'application/json' }],
@@ -261,54 +193,17 @@ function smokeCollection(doc: OpenApiDoc) {
       "pm.test(on ? 'docs served' : 'docs hidden', () => pm.response.to.have.status(on ? 200 : 404));",
     ]),
   ];
-  // The CORS preflight and the docs JSON are not API problems; the rest get the shared checks.
-  const checks = [
-    "if (pm.info.requestName === 'CORS: another site is not allowed') return;",
-    ...COLLECTION_CHECKS,
-  ];
   return {
-    info: {
-      name: 'Restaurant DK API · production smoke (read-only)',
-      description: [
-        'Read-only checks that are safe against any environment, production included: health, security headers, public pages, response times and that protected routes refuse anonymous callers.',
-        'It signs nobody in and changes no data. Pick an environment (local, staging or production) and set `slug` to a live restaurant.',
-        '',
-        'Newman: `npx newman run postman/restaurant-dk.production-smoke.postman_collection.json -e postman/environments/production.postman_environment.json`',
-      ].join('\n'),
-      schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
-    },
-    event: [{ listen: 'test', script: js(['(() => {', ...checks, '})();']) }],
-    variable: [
-      { key: 'baseUrl', value: 'http://localhost:4000' },
-      { key: 'slug', value: 'demo-pizzeria' },
-      { key: 'smokeLat', value: '55.6731' },
-      { key: 'smokeLng', value: '12.5615' },
-      { key: 'maxResponseMs', value: '1500' },
-      { key: 'docsEnabled', value: 'false' },
-    ],
+    name: PRODUCTION_SAFE_FOLDER,
+    description: [
+      'The only folder to run against production: health, public pages, response times, security headers, and protected routes refusing anonymous callers. It signs nobody in and changes no data.',
+      '',
+      'Set the collection variables `baseUrl` (e.g. `https://api.example.dk`), `slug` (a live restaurant) and `docsEnabled` (`false` in production), then **Run folder**.',
+    ].join('\n'),
     item: [
-      { name: '1 · Health', item: health },
-      { name: '2 · Public API', item: publicApi },
-      { name: '3 · Security', item: security },
+      { name: 'Health', item: health },
+      { name: 'Public API', item: publicApi },
+      { name: 'Security', item: security },
     ],
   };
-}
-
-/** Writes the environments and the smoke collection; returns the paths written. */
-export function writeExtras(doc: OpenApiDoc, local: Local): string[] {
-  const written: string[] = [];
-  const write = (file: string, data: unknown) => {
-    const path = resolve(DIR, file);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
-    written.push(path);
-  };
-  for (const [name, values] of Object.entries(environments(local))) {
-    write(
-      `environments/${name}.postman_environment.json`,
-      environment(`Restaurant DK · ${name}`, values),
-    );
-  }
-  write('restaurant-dk.production-smoke.postman_collection.json', smokeCollection(doc));
-  return written;
 }

@@ -107,7 +107,11 @@ describe('delivery · the happy path', () => {
 
     expect((await d('post', `/tasks/${taskId}/accept`)).body.status).toBe('accepted');
     const early = await d('post', `/tasks/${taskId}/picked-up`);
-    expect(early.body).toMatchObject({ code: 'ORDER_NOT_READY', status: 'accepted' });
+    expect(early.body).toMatchObject({
+      status: 409,
+      code: 'ORDER_NOT_READY',
+      currentStatus: 'accepted',
+    });
     await markReady(s, o.id);
     // The driver's screen waits for the kitchen, so it is told as soon as the food is ready.
     const told = await infra.deps.db

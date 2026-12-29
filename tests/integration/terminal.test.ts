@@ -489,7 +489,11 @@ describe('POS · the manual queue', () => {
     const res = await queue(s)('post', `/${(await txRow(declined.id)).id}/match`, {
       orderId: p.orderId,
     });
-    expect(res.body).toMatchObject({ code: 'TERMINAL_TX_NOT_MATCHABLE', status: 'declined' });
+    expect(res.body).toMatchObject({
+      status: 409,
+      code: 'TERMINAL_TX_NOT_MATCHABLE',
+      currentStatus: 'declined',
+    });
   });
 });
 

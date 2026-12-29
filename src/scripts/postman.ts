@@ -1,15 +1,18 @@
 import 'dotenv/config';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { MERCHANT_TERMS_VERSION } from '../config/onboarding.js';
 import { buildOpenApiDocument } from '../docs/openapi.js';
-import { addTests, COLLECTION_CHECKS, type OpenApiDoc } from './postman-tests.js';
-import { writeExtras } from './postman-extras.js';
+import { addTests, COLLECTION_CHECKS, type OpenApiDoc, type PostmanItem } from './postman-tests.js';
+import { addExamples, addNeeds, assignIds } from './postman-examples.js';
+import { productionSafeFolder } from './postman-extras.js';
 import { DEMO } from './demo-data.js';
 
 /**
- * Generates a Postman collection (v2.1) from the OpenAPI document:
- *   npm run postman   →   postman/restaurant-dk.postman_collection.json
+ * Generates the one Postman collection (v2.1) from the OpenAPI document, next to the project
+ * folders (the parent of `backend/`):
+ *   npm run postman   →   ../restaurant-dk.postman_collection.json
+ *   npm run postman -- --examples <newman report.json>   also saves that run's responses as examples
  * Pair it with `npm run db:seed:dev` (demo accounts). Every endpoint in the API docs is included;
  * hand-written example bodies cover the main flows, the rest are derived from the schemas.
  */
@@ -42,13 +45,132 @@ interface Operation {
   responses?: Record<string, unknown>;
 }
 
-const OUT = resolve(import.meta.dirname, '../../postman/restaurant-dk.postman_collection.json');
+const OUT = resolve(import.meta.dirname, '../../../restaurant-dk.postman_collection.json');
+const option = process.argv.indexOf('--examples');
+const REPORT = option > 0 ? process.argv[option + 1] : undefined;
 const baseUrl = `http://localhost:${process.env.PORT ?? 4000}`;
 const email = (local: string) => `${local}@${DEMO.domain}`;
+
+/** Collection variables: settings and demo accounts first, then ids filled in by the requests. */
+const variables: Record<string, string> = {
+  baseUrl,
+  password: DEMO.password,
+  adminEmail: email('admin'),
+  superAdminEmail: email(DEMO.extraAdmins[0].local),
+  supportAdminEmail: email(DEMO.extraAdmins[1].local),
+  salesAdminEmail: email(DEMO.extraAdmins[2].local),
+  ownerEmail: email('owner'),
+  managerEmail: email('manager'),
+  cashierEmail: email('cashier'),
+  kitchenEmail: email('kitchen'),
+  driverEmail: email('driver'),
+  customerEmail: email('customer'),
+  adminTotpSecret: DEMO.adminTotpSecret,
+  slug: 'demo-pizzeria',
+  code: '8000',
+  cvr: DEMO.applyCvr,
+  restaurantId: '',
+  burgerRestaurantId: '',
+  newRestaurantId: '',
+  newPosDeviceId: '',
+  merchantId: '',
+  applicantMerchantId: '',
+  categoryId: '',
+  itemId: '',
+  variantId: '',
+  groupId: '',
+  optionId: '',
+  specialHoursId: '',
+  specialDate: '',
+  mediaId: '',
+  posDeviceId: '',
+  applicationId: '',
+  providerId: '',
+  savedAddressId: '',
+  zoneId: '',
+  couponId: '',
+  couponVersion: '1',
+  couponCode: DEMO.couponCode,
+  cartItemId: '',
+  cartComboId: '',
+  cartComboChoices: '[]',
+  comboId: '',
+  comboVersion: '1',
+  cartOptionIds: '[]',
+  cartLineId: '',
+  cartRestaurantId: '',
+  checkoutExpectedTotal: '0',
+  idempotencyKey: 'pm-first-checkout',
+  checkoutId: '',
+  orderId: '',
+  orderVersion: '1',
+  staffMembershipId: '',
+  inviteId: '',
+  deviceId: '',
+  pairingCode: '',
+  driverUserId: '',
+  taskId: '',
+  taskAmountDue: '0',
+  shiftId: '',
+  shiftExpectedCash: '0',
+  pushSubscriptionId: '',
+  kitchenItemId: '',
+  statementPeriod: '',
+  adminCustomerId: '',
+  exportId: '',
+  terminalTxId: '',
+  posProvider: 'default',
+  terminalOrderId: '',
+  webhookBody: '{}',
+  posSandboxSecret: 'dev-terminal-sandbox-secret',
+  onlineCheckoutId: '',
+  onlineOrderId: '',
+  paymentSessionId: '',
+  paymentWebhookBody: '{}',
+  paymentsSandboxSecret: 'dev-payments-sandbox-secret',
+  publicReviewId: '',
+  reviewOrderId: '',
+  reviewId: '',
+  complaintId: '',
+  complaintVersion: '1',
+  cuisineCode: 'nordic-demo',
+  platformImageSlot: 'app_login',
+  bannerId: '',
+  serviceAreaId: '',
+  settingKey: 'checkout.max_restaurants',
+  settingVersion: '0',
+  adminUserId: '',
+  adminInviteId: '',
+  mobileAccessToken: '',
+  mobileRefreshToken: '',
+  deliveryOrderId: '',
+  orderTotal: '0',
+  smokeLat: '55.6731',
+  smokeLng: '12.5615',
+  maxResponseMs: '3000',
+  docsEnabled: 'true',
+  supportSessionId: '',
+  key: 'order.receipt',
+  channel: 'email',
+  locale: 'da',
+  challengeToken: '',
+  totpCode: '',
+  csrfToken: '',
+  totpStep: '',
+  outboxEventId: '1',
+  categoryIds: '[]',
+  itemIds: '[]',
+  categoryOrder: '[]',
+  itemOrder: '[]',
+};
 
 // ---------- collection scripts (run inside Postman) ----------
 
 const COLLECTION_PRE = [
+  '// Ids come from earlier requests: say which one is missing instead of sending a broken URL.',
+  "const sent = pm.request.url.toString() + (pm.request.body ? pm.request.body.toString() : '');",
+  'const empty = [...new Set((sent.match(/{{\\w+}}/g) || []).map((v) => v.slice(2, -2)))].filter((v) => !pm.variables.get(v));',
+  "if (empty.length) console.warn('Empty variable: ' + empty.join(', ') + '. See \"Needs\" in the docs of this request.');",
   '// Cookie sessions + double-submit CSRF: echo the rdk_csrf cookie on every request.',
   "const csrf = pm.collectionVariables.get('csrfToken');",
   "if (csrf) pm.request.headers.upsert({ key: 'x-csrf-token', value: csrf });",
@@ -57,7 +179,10 @@ const COLLECTION_TEST = [
   "const csrf = pm.cookies.get('rdk_csrf');",
   "if (csrf) pm.collectionVariables.set('csrfToken', csrf);",
   "pm.test('no server error', () => pm.expect(pm.response.code).to.be.below(500));",
-  ...COLLECTION_CHECKS,
+  // A CORS preflight is answered before the API: no request id, no problem document.
+  "if (pm.request.method !== 'OPTIONS') {",
+  ...COLLECTION_CHECKS.map((l) => `  ${l}`),
+  '}',
 ];
 
 const loginTest = (label: string) => [
@@ -71,6 +196,23 @@ const loginTest = (label: string) => [
   "if (pizzeria) pm.collectionVariables.set('restaurantId', pizzeria.id);",
   "if (burger) pm.collectionVariables.set('burgerRestaurantId', burger.id);",
   "if (b.memberships && b.memberships[0]) pm.collectionVariables.set('merchantId', b.memberships[0].merchantId);",
+];
+
+/**
+ * Folders sign in first so each one runs alone. In a full run that is a lot of sign-ins (30 per
+ * 15 minutes per IP), so the step is skipped while the right account is still signed in.
+ */
+const SKIP_IF_SIGNED_IN = (emailVar: string, needs: string[]) => [
+  `const email = pm.variables.get('${emailVar}');`,
+  `const ready = ${JSON.stringify(needs)}.every((v) => pm.collectionVariables.get(v));`,
+  "pm.sendRequest(pm.variables.replaceIn('{{baseUrl}}/api/v1/me/session'), (err, res) => {",
+  '  let user;',
+  '  try { user = !err && res.code === 200 && res.json().user; } catch (e) { /* not signed in */ }',
+  '  if (ready && user && user.email === email) {',
+  "    console.log('Already signed in as ' + email + ': skipped');",
+  '    pm.execution.skipRequest();',
+  '  }',
+  '});',
 ];
 
 const TOTP_PRE = [
@@ -137,7 +279,14 @@ function saveIds(method: string, path: string): string[] {
     );
   if (is('POST', '/merchant/applications')) lines.push(...set('applicationId', 'b.id'));
   if (is('GET', '/admin/merchant-applications'))
-    lines.push(...set('applicationId', '(b.items || [])[0] && b.items[0].id'));
+    lines.push(
+      ...set(
+        'applicationId',
+        "((b.items || []).find((a) => a.status === 'pending') || (b.items || [])[0] || {}).id",
+      ),
+    );
+  if (is('POST', '/merchant/applications') || is('GET', '/merchant/applications/me'))
+    lines.push(...set('applicantMerchantId', 'b.merchant && b.merchant.id'));
   if (is('GET', '/merchant/me')) lines.push(...set('merchantId', 'b.merchant && b.merchant.id'));
   if (is('GET', '/addresses/autocomplete'))
     lines.push(...set('providerId', '(b.items || [])[0] && b.items[0].providerId'));
@@ -194,11 +343,19 @@ function saveIds(method: string, path: string): string[] {
     lines.push(...set('checkoutId', 'b.id'));
     lines.push(...set('orderId', '(b.orders || [])[0] && b.orders[0].id'));
     lines.push(...set('orderVersion', '(b.orders || [])[0] && String(b.orders[0].version)'));
+    lines.push(
+      ...set('orderTotal', '(b.orders || [])[0] && String(b.orders[0].totalOre)'),
+      // The delivery order goes on to the restaurant (4b), the driver (4d) and the cash count (4e).
+      "if (b.orders[0].fulfilment === 'delivery') pm.collectionVariables.set('deliveryOrderId', b.orders[0].id);",
+    );
   }
   if (path.startsWith('/api/v1/merchant/') && is('GET', '/orders')) {
-    // The oldest active order (the one placed in "2d · Checkout").
-    lines.push(...set('orderId', '(b.items || [])[0] && b.items[0].id'));
-    lines.push(...set('orderVersion', '(b.items || [])[0] && String(b.items[0].version)'));
+    // The order placed in "2d · Checkout"; without it a new delivery order, else the oldest one.
+    lines.push(
+      'const list = b.items || [];',
+      "const order = list.find((o) => o.id === pm.collectionVariables.get('deliveryOrderId')) || list.find((o) => o.status === 'placed' && o.fulfilment === 'delivery') || list[0];",
+      "if (order) { pm.collectionVariables.set('orderId', order.id); pm.collectionVariables.set('orderVersion', String(order.version)); }",
+    );
   }
   // Staff (F15): the demo driver is the one whose roles are changed and who is (de)activated.
   if (path.startsWith('/api/v1/merchant/') && is('GET', '/staff'))
@@ -307,6 +464,12 @@ function saveIds(method: string, path: string): string[] {
         "((b.items || []).find((a) => a.email === pm.variables.get('adminEmail')) || {}).userId",
       ),
     );
+  if (is('POST', '/admin/admin-invites')) lines.push(...set('adminInviteId', 'b.id'));
+  if (/\/mobile\/auth\/(login|refresh)$/.test(path))
+    lines.push(
+      ...set('mobileAccessToken', 'b.accessToken'),
+      ...set('mobileRefreshToken', 'b.refreshToken'),
+    );
   if (is('POST', '/admin/support-sessions')) lines.push(...set('supportSessionId', 'b.id'));
   // F30: the newest event of the list (dead by default) for the replay request.
   if (method === 'GET' && path.endsWith('/admin/outbox'))
@@ -358,16 +521,44 @@ const reverseInto = (from: string, to: string) => [
 ];
 
 const NT = '/api/v1/admin/notification-templates/{key}/{channel}/{locale}';
-const BODIES: Record<string, unknown> = {
-  // Web push (F18): a made-up subscription; real ones come from PushManager.subscribe().
-  'POST /api/v1/me/push-subscriptions': {
-    endpoint: 'https://push.example.test/send/postman-demo-browser',
-    keys: {
-      p256dh:
-        'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
-      auth: 'tBHItJI5svbpez7KI4CCXg',
-    },
+/** Around the clock, so orders can be tried at any hour. */
+const ALWAYS_OPEN = [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
+  weekday,
+  opensAt: '00:00',
+  closesAt: '24:00',
+}));
+/** Web push (F18): a made-up subscription; real ones come from PushManager.subscribe(). */
+const PUSH_SUBSCRIPTION = {
+  endpoint: 'https://push.example.test/send/postman-demo-browser',
+  keys: {
+    p256dh:
+      'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+    auth: 'tBHItJI5svbpez7KI4CCXg',
   },
+};
+const BODIES: Record<string, unknown> = {
+  'POST /api/v1/me/push-subscriptions': PUSH_SUBSCRIPTION,
+  'POST /api/v1/me/push-subscriptions/status': PUSH_SUBSCRIPTION,
+  'PUT /api/v1/me/notification-preferences': { newOrderPush: true, escalationSms: false },
+  'POST /api/v1/orders/{orderId}/complaints': {
+    category: 'missing_item',
+    message: 'Der manglede en dip i posen. Kan I hjælpe?',
+  },
+  // The app's API (tokens in the body instead of cookies).
+  'POST /api/v1/mobile/auth/login': {
+    email: '{{customerEmail}}',
+    password: '{{password}}',
+    portal: 'customer',
+  },
+  'POST /api/v1/mobile/auth/refresh': { refreshToken: '{{mobileRefreshToken}}' },
+  'POST /api/v1/mobile/auth/logout': { refreshToken: '{{mobileRefreshToken}}' },
+  'POST /api/v1/mobile/auth/otp/verify': {
+    phone: '+4520123456',
+    purpose: 'guest_checkout',
+    code: '123456',
+  },
+  'POST /api/v1/mobile/auth/google/exchange': { code: 'x'.repeat(43), verifier: 'y'.repeat(43) },
+  'PUT /api/v1/me/native-device': { token: 'ExponentPushToken[postman-demo-device]', locale: 'da' },
   'POST /api/v1/me/notifications/read': { all: true },
   // No {{variables}} here: Postman would replace them with collection variables.
   [`PUT ${NT}`]: {
@@ -428,8 +619,26 @@ const BODIES: Record<string, unknown> = {
     token: 'paste-the-token-from-the-email-in-mailpit',
     password: 'Another-Demo-Password-2026',
   },
-  'POST /api/v1/auth/otp/request': { phone: '+4520123456', purpose: 'verify_phone', locale: 'da' },
-  'POST /api/v1/auth/otp/verify': { phone: '+4520123456', purpose: 'verify_phone', code: '123456' },
+  'POST /api/v1/auth/otp/request': {
+    phone: '+4520123456',
+    purpose: 'guest_checkout',
+    locale: 'da',
+  },
+  'POST /api/v1/auth/otp/verify': {
+    phone: '+4520123456',
+    purpose: 'guest_checkout',
+    code: '123456',
+  },
+  'POST /api/v1/auth/admin-invite/enrol': {
+    token: 'paste-the-token-from-the-invite-email-in-mailpit',
+  },
+  'POST /api/v1/auth/admin-invite/accept': {
+    token: 'paste-the-token-from-the-invite-email-in-mailpit',
+    code: '123456',
+    password: '{{password}}',
+    firstName: 'Ida',
+    lastName: 'Jensen',
+  },
   'POST /api/v1/merchant/applications': {
     cvr: DEMO.applyCvr,
     legalName: 'Ny Restaurant ApS',
@@ -450,8 +659,8 @@ const BODIES: Record<string, unknown> = {
   'PATCH /api/v1/me/addresses/{addressId}': { label: 'Kontor', isDefault: true },
   'POST /api/v1/merchant/pos-devices': {
     provider: 'default',
-    serialNo: 'SN-DEMO-0003',
-    invoiceNo: 'INV-DEMO-0003',
+    serialNo: 'SN-PM-{{$timestamp}}',
+    invoiceNo: 'INV-PM-{{$timestamp}}',
   },
   'POST /api/v1/merchant/restaurants': { name: 'Demo Sushi' },
   [`PATCH ${R}`]: {
@@ -462,13 +671,9 @@ const BODIES: Record<string, unknown> = {
     lastOrderMinutes: 15,
   },
   [`PUT ${R}/opening-hours`]: {
-    intervals: [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
-      weekday,
-      opensAt: '11:00',
-      closesAt: weekday >= 5 ? '23:00' : '22:00',
-    })),
+    intervals: ALWAYS_OPEN,
   },
-  [`POST ${R}/special-hours`]: { date: '2027-12-24', closed: true, note: 'Juleaften' },
+  [`POST ${R}/special-hours`]: { date: '{{specialDate}}', closed: true, note: 'Ferielukket' },
   [`POST ${R}/pause`]: { minutes: 30, reason: 'busy' },
   [`PATCH ${R}/prep-time`]: { minutes: 30 },
   [`POST ${R}/uploads/presign`]: { purpose: 'logo', contentType: 'image/png', size: 20000 },
@@ -620,6 +825,7 @@ const BODIES: Record<string, unknown> = {
     ],
   },
   [`POST ${R}/devices`]: { name: 'Køkkenskærm 1' },
+  [`PATCH ${R}/devices/{deviceId}`]: { name: 'Køkkenskærm ved ovnen' },
   'POST /api/v1/auth/device/pair': { code: '{{pairingCode}}' },
   'POST /api/v1/auth/staff/accept-invite': {
     token: 'paste-the-token-from-the-invite-email-in-mailpit',
@@ -720,8 +926,8 @@ const BODIES: Record<string, unknown> = {
     titleEn: 'Free delivery in December',
     imageUrl: 'https://images.example.dk/banners/december.jpg',
     linkUrl: '/restauranter',
-    startsAt: '2026-12-01T00:00:00+01:00',
-    endsAt: '2027-01-01T00:00:00+01:00',
+    startsAt: '2030-12-01T00:00:00+01:00',
+    endsAt: '2031-01-01T00:00:00+01:00',
     cities: [],
   },
   'PATCH /api/v1/admin/banners/{id}': { active: false },
@@ -740,6 +946,17 @@ const BODIES: Record<string, unknown> = {
     reason: 'Moved to the support team (Postman demo)',
   },
   'POST /api/v1/admin/admin-users/{userId}/revoke': { reason: 'Left the company (Postman demo)' },
+  'POST /api/v1/admin/admin-invites': {
+    email: email('new.support'),
+    role: 'support',
+    firstName: 'Ida',
+    lastName: 'Jensen',
+    locale: 'da',
+    reason: 'New colleague in the support team (Postman demo)',
+  },
+  'POST /api/v1/admin/admin-invites/{id}/revoke': {
+    reason: 'Invited by mistake (Postman demo)',
+  },
   'POST /api/v1/admin/support-sessions': {
     restaurantId: '{{restaurantId}}',
     reason: 'The owner asked for help with the menu (Postman demo)',
@@ -779,9 +996,17 @@ const QUERY_EXAMPLES: Record<string, string> = {
 
 /** Pre-request scripts per endpoint. */
 const PRE: Record<string, string[]> = {
+  [`POST ${R}/special-hours`]: [
+    '// A day about two months ahead (at most a year is allowed).',
+    "pm.collectionVariables.set('specialDate', new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10));",
+  ],
+  'POST /api/v1/auth/admin/totp/verify': [
+    '// Without a challenge (see "Sign in as admin, step 1") this shows the refusal.',
+    "if (!pm.collectionVariables.get('challengeToken')) pm.variables.set('challengeToken', 'run-sign-in-as-admin-step-1-first');",
+    ...TOTP_PRE,
+  ],
   [`PUT ${M}/categories/order`]: reverseInto('categoryIds', 'categoryOrder'),
   [`PUT ${M}/categories/{categoryId}/items/order`]: reverseInto('itemIds', 'itemOrder'),
-  'POST /api/v1/auth/admin/totp/verify': TOTP_PRE,
   // F29: the export wants a fresh code (step-up), never the one used to sign in.
   'GET /api/v1/admin/exports/dac7': TOTP_PRE,
   // A new key per attempt; "Repeat the same request" below reuses it (stored response).
@@ -813,13 +1038,45 @@ const PRE: Record<string, string[]> = {
 };
 
 /** Extra request headers per endpoint. */
+const NATIVE = { key: 'x-rdk-client', value: 'native' };
+const BEARER = { key: 'Authorization', value: 'Bearer {{mobileAccessToken}}' };
 const HEADERS: Record<string, { key: string; value: string }[]> = {
+  'GET /api/v1/checkouts/recover': [{ key: 'Idempotency-Key', value: '{{idempotencyKey}}' }],
+  'POST /api/v1/mobile/auth/login': [NATIVE],
+  'POST /api/v1/mobile/auth/refresh': [NATIVE],
+  'POST /api/v1/mobile/auth/otp/verify': [NATIVE],
+  'POST /api/v1/mobile/auth/google/exchange': [NATIVE],
+  'POST /api/v1/mobile/auth/logout': [NATIVE],
+  'PUT /api/v1/me/native-device': [NATIVE, BEARER],
+  'DELETE /api/v1/me/native-device': [NATIVE, BEARER],
   'POST /api/v1/checkouts': [{ key: 'Idempotency-Key', value: '{{idempotencyKey}}' }],
   'GET /api/v1/admin/exports/dac7': [{ key: 'x-totp-code', value: '{{totpCode}}' }],
 };
 
 /** Extra notes shown in Postman's request docs. */
 const NOTES: Record<string, string> = {
+  'POST /api/v1/admin/merchants/{id}/suspend':
+    'Uses the company that applied in folder 3, not Demo Restaurant: a suspension pauses every restaurant of the company, and after "reinstate" the owner has to resume each one.',
+  'GET /api/v1/checkouts/recover':
+    'After a lost response: the same `Idempotency-Key` as the checkout finds the order that was placed.',
+  'POST /api/v1/orders/{orderId}/complaints':
+    'One open report per order, so a second send answers 409. Support sees it under "Complaints" (folder 8).',
+  'GET /api/v1/orders/{orderId}/tracking':
+    'Only while the driver is on the way (`out_for_delivery`), for the customer of the order; otherwise 404. Needs `DELIVERY_GPS_ENABLED=true` in production.',
+  'POST /api/v1/mobile/auth/login':
+    'The app sends `x-rdk-client: native` and gets the tokens in the body instead of cookies (cookies are off for this folder: mixing both answers 403). Saves `mobileAccessToken` and `mobileRefreshToken`.',
+  'POST /api/v1/mobile/auth/refresh':
+    'A refresh token works once: the response has the next one (saved automatically).',
+  'POST /api/v1/mobile/auth/google/exchange':
+    'The one-time code comes from the Google sign-in page inside the app, so the example code is refused.',
+  'PUT /api/v1/me/native-device':
+    'A made-up Expo token; the next request removes it again. Needs `EXPO_PUSH_ENABLED=true` in production.',
+  'POST /api/v1/auth/admin-invite/enrol':
+    'Send "Invite an admin by email" (folder 8), open the email in Mailpit (http://localhost:8025) and paste the token from its link. With the placeholder it answers 400.',
+  'POST /api/v1/auth/admin-invite/accept':
+    'After "enrol": the same token, a code from the authenticator app and a password. With the placeholder it answers 400.',
+  'POST /api/v1/auth/admin/totp/verify':
+    'Run "Sign in as admin, step 1" first. Without a challenge (or with `DEV_SKIP_ADMIN_TOTP=true`, where step 1 already signs in) it is refused.',
   'GET /api/v1/auth/google/start':
     'Postman shows the 302 instead of following it. To sign in with Google, open the URL in a browser (or use the button on /login). With `GOOGLE_SIGNIN_PROVIDER=none` (the default) it redirects to `/login?error=google_unavailable`.',
   'GET /api/v1/auth/google/callback':
@@ -891,7 +1148,8 @@ const NOTES: Record<string, string> = {
     'CSV (`Content-Type: text/csv`) or JSON. `dryRun=true` shows the diff only; set it to `false` to apply. `mode=replace` removes SKUs missing from the file.',
   'POST /api/v1/merchant/applications':
     'Sign in as the **customer** first (an account without a merchant). Uses the unclaimed demo terminal; approve it in Admin.',
-  'POST /api/v1/auth/otp/verify': 'In development the SMS code is printed in the API log.',
+  'POST /api/v1/auth/otp/verify':
+    'In development the SMS code is printed in the API log; with `DEV_SKIP_PHONE_OTP=true` any 6 digits work. `guest_checkout` lets a guest order without an account.',
   'POST /api/v1/auth/verify-email/code':
     'Register a new account, then type the 6-digit code from the email in Mailpit (http://localhost:8025). The demo customer is already verified, so here it answers 400 `OTP_EXPIRED`.',
   'POST /api/v1/auth/verify-email/resend':
@@ -909,7 +1167,7 @@ const NOTES: Record<string, string> = {
   'POST /api/v1/merchant/staff/{membershipId}/deactivate':
     'Uses the demo driver (saved from the staff list). Their sessions end now; "Reactivate" right after gives the access back.',
   'POST /api/v1/checkouts':
-    'The demo customer has a verified phone. COD limit (D10): at most 2 unfinished unpaid checkouts per phone, so after two runs reset the demo data (`npm run db:seed:dev -- --reset`) or expect `COD_LIMIT_REACHED`.',
+    'The demo customer has a verified phone. COD limit (D10): at most 2 unfinished unpaid checkouts per phone, else `COD_LIMIT_REACHED`. Finish or cancel the open orders first.',
   [`POST ${Z}`]:
     'Radius zones: `{ "kind": "radius", "radiusM": 3000, ... }` around the restaurant pin. Polygons: GeoJSON `[lng, lat]`, e.g. drawn on geojson.io. Overlaps: the lowest `priority` wins.',
   [`POST ${Z}/test-point`]:
@@ -936,13 +1194,15 @@ function pathVar(path: string, name: string): string {
   if (name === 'code' && path.includes('/admin/cuisines/')) return 'cuisineCode';
   if (name === 'slot') return 'platformImageSlot';
   if (name === 'userId' && path.includes('/admin/admin-users/')) return 'adminUserId';
+  if (name === 'orderId' && path === '/api/v1/orders/{orderId}/complaints')
+    return 'deliveryOrderId';
+  if (name === 'orderId' && path.endsWith('/tracking')) return 'deliveryOrderId';
   // F23
   if (name === 'orderId' && /\/(review|reorder)$/.test(path)) return 'reviewOrderId';
   if (name === 'txId') return 'terminalTxId';
   // F25: the online checkout placed in "2e".
   if (name === 'checkoutId' && path.endsWith('/payment-status')) return 'onlineCheckoutId';
-  if (name === 'orderId' && path.endsWith('/admin/orders/{orderId}/refunds'))
-    return 'onlineOrderId';
+  if (name === 'orderId' && path.startsWith('/api/v1/admin/orders/')) return 'onlineOrderId';
   if (name === 'provider' && path.includes('/webhooks/')) return 'posProvider';
   if (name === 'id' && path.endsWith('/report')) return 'publicReviewId';
   if (name === 'id' && path.includes('/admin/outbox/')) return 'outboxEventId';
@@ -958,6 +1218,8 @@ function pathVar(path: string, name: string): string {
   if (path.includes('/admin/banners/')) return 'bannerId';
   if (path.includes('/admin/service-areas/')) return 'serviceAreaId';
   if (path.includes('/admin/support-sessions/')) return 'supportSessionId';
+  if (path.includes('/admin/admin-invites/')) return 'adminInviteId';
+  if (/\/merchants\/\{id\}\/(suspend|reinstate)$/.test(path)) return 'applicantMerchantId';
   if (path.includes('/merchants/')) return 'merchantId';
   if (path.includes('/restaurants/')) return 'restaurantId';
   return 'id';
@@ -994,7 +1256,7 @@ function example(schema: Schema | undefined, key = ''): unknown {
       if (schema.format === 'uuid') return `{{${key.replace(/Ids?$/, 'Id') || 'id'}}}`;
       if (schema.format === 'email') return email('customer');
       if (schema.format === 'date-time') return new Date(Date.now() + 3600_000).toISOString();
-      if (schema.format === 'date') return '2026-12-24';
+      if (schema.format === 'date') return '2030-12-24';
       if (schema.pattern?.includes(':[0-5]')) return '11:00';
       if (/reason|note/i.test(key)) return 'Testing from Postman';
       return 'example';
@@ -1011,6 +1273,10 @@ const doc = buildOpenApiDocument() as unknown as {
 
 function folderOf(path: string, op: Operation): string {
   const tag = op.tags?.[0] ?? 'Other';
+  if (path.startsWith('/api/v1/mobile/') || path === '/api/v1/me/native-device')
+    return '1b · Mobile app (tokens, no cookies)';
+  if (path.endsWith('/tracking')) return '4d · Delivery (manager + driver)';
+  if (path === '/api/v1/admin/metrics/worker') return '8 · Admin (sign in as admin)';
   // Reports first (`/reports/drivers` is not the delivery folder).
   if (path.includes('/reports/')) return '4e · Merchant · Payments, cash & reports';
   // F25: support's refund of an online order (not the restaurant's refund endpoint).
@@ -1070,7 +1336,10 @@ function request(method: string, path: string, op: Operation) {
   const query = (op.parameters ?? [])
     .filter((p) => p.in === 'query')
     .map((p) => {
-      const value = QUERY_EXAMPLES[`${method} ${path} ${p.name}`] ?? example(p.schema, p.name);
+      const guess = QUERY_EXAMPLES[`${method} ${path} ${p.name}`] ?? example(p.schema, p.name);
+      // An optional id filter without a saved variable (e.g. `actor`): show what it looks like.
+      const name = /^\{\{(\w+)\}\}$/.exec(String(guess))?.[1];
+      const value = name && !(name in variables) ? '01a2b1ab-ef0b-7100-a487-2e9d33818bd1' : guess;
       return {
         key: p.name,
         value: p.name === 'dryRun' ? 'true' : String(value ?? ''),
@@ -1114,13 +1383,17 @@ function request(method: string, path: string, op: Operation) {
     ...(test.length ? [{ listen: 'test', script: { type: 'text/javascript', exec: test } }] : []),
   ];
   // Browser endpoints that answer with a redirect: show the 302 instead of following it.
+  const noCookies =
+    path.startsWith('/api/v1/mobile/') || path === '/api/v1/me/native-device'
+      ? { protocolProfileBehavior: { disableCookies: true } as PostmanProtocol }
+      : {};
   const redirectOnly = Object.keys(op.responses ?? {}).every((c) => /^3/.test(c));
   return {
     name: op.summary ?? key,
     ...(event.length ? { event } : {}),
     ...(redirectOnly
       ? { protocolProfileBehavior: { followRedirects: false } as PostmanProtocol }
-      : {}),
+      : noCookies),
     request: {
       method,
       header,
@@ -1172,6 +1445,25 @@ const loginRequest = (label: string, emailVar: string) => ({
   },
 });
 
+/** The sign-in at the start of a folder: skipped while that account is still signed in. */
+const signIn = (label: string, emailVar: string) => {
+  const login = loginRequest(label, emailVar);
+  return {
+    ...login,
+    name: `Sign in as ${label} (skipped if already signed in)`,
+    event: [
+      {
+        listen: 'prerequest',
+        script: {
+          type: 'text/javascript',
+          exec: SKIP_IF_SIGNED_IN(emailVar, label === 'customer' ? [] : ['restaurantId']),
+        },
+      },
+      ...login.event,
+    ],
+  };
+};
+
 /** One-step admin sign-in: works only with DEV_SKIP_ADMIN_TOTP=true (local development). */
 const devAdminLogin = (label: string, emailVar: string) => ({
   name: `Sign in as ${label} (dev, no TOTP)`,
@@ -1214,6 +1506,25 @@ const startHere = {
     'Run `npm run db:seed:dev` once, start the API, then pick a sign-in. Merchant requests use the restaurant saved by the sign-in (`restaurantId` = Demo Pizzeria, `burgerRestaurantId` = Demo Burger).',
   item: [
     loginRequest('owner', 'ownerEmail'),
+    {
+      name: 'Open Demo Pizzeria around the clock (once, as owner)',
+      request: {
+        method: 'PUT',
+        header: [],
+        body: {
+          mode: 'raw',
+          raw: JSON.stringify({ intervals: ALWAYS_OPEN }, null, 2),
+          options: { raw: { language: 'json' } },
+        },
+        url: {
+          raw: '{{baseUrl}}/api/v1/merchant/restaurants/{{restaurantId}}/opening-hours',
+          host: ['{{baseUrl}}'],
+          path: ['api', 'v1', 'merchant', 'restaurants', '{{restaurantId}}', 'opening-hours'],
+        },
+        description:
+          'Right after "Sign in as owner". A closed restaurant refuses orders (`RESTAURANT_CLOSED`), so this keeps the demo open day and night. The weekly hours can be changed back in folder 5.',
+      },
+    },
     loginRequest('manager', 'managerEmail'),
     loginRequest('cashier', 'cashierEmail'),
     loginRequest('kitchen', 'kitchenEmail'),
@@ -1281,7 +1592,10 @@ const startHere = {
           listen: 'test',
           script: {
             type: 'text/javascript',
-            exec: ["pm.test('admin session', () => pm.response.to.have.status(200));"],
+            exec: [
+              "pm.test('admin session', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) pm.collectionVariables.set('challengeToken', '');",
+            ],
           },
         },
       ],
@@ -1322,7 +1636,15 @@ const startHere = {
 };
 
 type Item =
-  ReturnType<typeof request> | ReturnType<typeof loginRequest> | (typeof startHere.item)[number];
+  | ReturnType<typeof request>
+  | ReturnType<typeof loginRequest>
+  | (typeof startHere.item)[number]
+  // Hand-written steps.
+  | {
+      name: string;
+      event?: { listen: string; script: { type: string; exec: string[] } }[];
+      request: { method: string; header: never[]; body?: object; url: object };
+    };
 const entries = new Map<string, { key: string; item: Item }[]>();
 for (const [path, ops] of Object.entries(doc.paths)) {
   for (const [m, op] of Object.entries(ops)) {
@@ -1402,6 +1724,9 @@ const CART_ORDER = [
 const CHECKOUT_ORDER = [
   'POST /api/v1/checkouts/quote',
   'POST /api/v1/checkouts',
+  'GET /api/v1/checkouts/recover',
+  'POST /api/v1/orders/{orderId}/complaints',
+  'GET /api/v1/orders/{orderId}/complaints',
   'GET /api/v1/checkouts/{checkoutId}',
   'GET /api/v1/me/orders',
   'POST /api/v1/orders/{orderId}/cancel',
@@ -1424,10 +1749,30 @@ const STAFF_ORDER = [
   'POST /api/v1/merchant/staff/{membershipId}/deactivate',
   'POST /api/v1/merchant/staff/{membershipId}/reactivate',
   `POST ${R}/devices`,
+  `PATCH ${R}/devices/{deviceId}`,
   `POST ${R}/devices/{deviceId}/pairing-code`,
   'POST /api/v1/auth/device/pair',
   'DELETE /api/v1/merchant/staff/invites/{inviteId}',
   `DELETE ${R}/devices/{deviceId}`,
+];
+/** Tokens: sign in, rotate, register the phone, then sign out. */
+const MOBILE_ORDER = [
+  'POST /api/v1/mobile/auth/login',
+  'POST /api/v1/mobile/auth/refresh',
+  'PUT /api/v1/me/native-device',
+  'DELETE /api/v1/me/native-device',
+  'POST /api/v1/mobile/auth/otp/verify',
+  'POST /api/v1/mobile/auth/google/exchange',
+  'POST /api/v1/mobile/auth/logout',
+];
+/** Admin steps that need another one first: refund, then cancel, the online order of "2e". */
+const ADMIN_ORDER = [
+  'POST /api/v1/admin/orders/{orderId}/refunds',
+  'POST /api/v1/admin/orders/{orderId}/cancel',
+  'GET /api/v1/admin/admin-invites',
+  'POST /api/v1/admin/admin-invites',
+  'POST /api/v1/admin/admin-invites/{id}/resend',
+  'POST /api/v1/admin/admin-invites/{id}/revoke',
 ];
 /** Picks an orderable item of Demo Pizzeria (and the options its required groups need). */
 const pickCartItem = {
@@ -1493,6 +1838,13 @@ const rank = (key: string) => {
   if (order >= 0) return order;
   const staff = STAFF_ORDER.indexOf(key);
   if (staff >= 0) return staff;
+  const mobile = MOBILE_ORDER.indexOf(key);
+  if (mobile >= 0) return mobile;
+  const admin = ADMIN_ORDER.indexOf(key);
+  if (admin >= 0) return 1 + admin;
+  // Pause, then resume: the demo restaurant must take orders again afterwards.
+  if (key === `POST ${R}/pause`) return 1;
+  if (key === `POST ${R}/resume`) return 2;
   if (key.endsWith('/logout-all')) return 999; // signing out ends the folder
   if (key.endsWith('/logout')) return 1000;
   if (key.startsWith('DELETE')) return 500;
@@ -1513,7 +1865,7 @@ for (const [folder, list] of entries) {
     // Lookups are public; the saved-address requests need a signed-in customer.
     folders.set(folder, [
       ...pick((k) => !k.includes('/me/')),
-      loginRequest('customer', 'customerEmail'),
+      signIn('customer', 'customerEmail'),
       ...pick((k) => k.includes('/me/')),
     ]);
   } else if (folder.startsWith('2c ')) {
@@ -1552,7 +1904,7 @@ for (const [folder, list] of entries) {
     const items = pick(() => true);
     const at = items.indexOf(add) + 1;
     folders.set(folder, [
-      loginRequest('customer', 'customerEmail'),
+      signIn('customer', 'customerEmail'),
       pickCartItem,
       ...items.slice(0, at),
       secondLine,
@@ -1640,7 +1992,7 @@ for (const [folder, list] of entries) {
     const at = items.indexOf(placeItem) + 1;
     const cancel = sorted.find((e) => e.key === 'POST /api/v1/orders/{orderId}/cancel')!.item;
     folders.set(folder, [
-      loginRequest('customer', 'customerEmail'),
+      signIn('customer', 'customerEmail'),
       pickCartItem,
       cartRequest('Fill the cart (5 × the item)', 'POST', '/api/v1/cart/items', {
         itemId: '{{cartItemId}}',
@@ -1682,7 +2034,7 @@ for (const [folder, list] of entries) {
     const items = pick(() => true);
     const at = items.indexOf(status) + 1;
     folders.set(folder, [
-      loginRequest('owner', 'ownerEmail'),
+      signIn('owner', 'ownerEmail'),
       ...items.slice(0, at),
       ready,
       ...items.slice(at),
@@ -1709,7 +2061,7 @@ for (const [folder, list] of entries) {
       protocolProfileBehavior: { disableCookies: true },
     } as Item;
     folders.set(folder, [
-      loginRequest('owner', 'ownerEmail'),
+      signIn('owner', 'ownerEmail'),
       ...pick(() => true).map((i) => (i === pair ? tablet : i)),
     ]);
   } else if (folder.startsWith('4d ')) {
@@ -1739,12 +2091,12 @@ for (const [folder, list] of entries) {
       },
     } as Item;
     const flow: Item[] = [
-      loginRequest('manager', 'managerEmail'),
+      signIn('manager', 'managerEmail'),
       by(`GET ${R}/drivers`),
       by(`POST ${O}/assign`),
       by(`POST ${O}/unassign`),
       again(`POST ${O}/assign`, 'Assign it again'),
-      loginRequest('driver', 'driverEmail'),
+      signIn('driver', 'driverEmail'),
       by(`POST ${D}/shifts/start`),
       by(`GET ${D}/shifts/current`),
       by(`GET ${D}/tasks`),
@@ -1753,18 +2105,21 @@ for (const [folder, list] of entries) {
       by(`POST ${D}/tasks/{taskId}/picked-up`),
       by(`POST ${D}/tasks/{taskId}/out-for-delivery`),
       by(`PUT ${D}/tasks/{taskId}/location`),
+      signIn('customer', 'customerEmail'),
+      by('GET /api/v1/orders/{orderId}/tracking'),
+      signIn('driver', 'driverEmail'),
       by(`POST ${D}/tasks/{taskId}/fail`),
-      loginRequest('manager', 'managerEmail'),
+      signIn('manager', 'managerEmail'),
       by(`POST ${O}/delivery-retry`),
       again(`POST ${O}/assign`, 'Assign it for a second run'),
-      loginRequest('driver', 'driverEmail'),
+      signIn('driver', 'driverEmail'),
       again(`POST ${D}/tasks/{taskId}/accept`, 'Accept the second run'),
       again(`POST ${D}/tasks/{taskId}/picked-up`, 'Picked up (second run)'),
       again(`POST ${D}/tasks/{taskId}/out-for-delivery`, 'On the way (second run)'),
       by(`POST ${D}/tasks/{taskId}/complete`),
       history,
       by(`POST ${D}/shifts/{shiftId}/end`),
-      loginRequest('manager', 'managerEmail'),
+      signIn('manager', 'managerEmail'),
       by(`POST ${O}/delivery-close`),
     ];
     const used = new Set(flow);
@@ -1797,7 +2152,7 @@ for (const [folder, list] of entries) {
       },
     } as Item;
     const flow: Item[] = [
-      loginRequest('owner', 'ownerEmail'),
+      signIn('owner', 'ownerEmail'),
       toReconcile,
       by(`GET ${S}/{shiftId}`),
       by(`POST ${S}/{shiftId}/reconcile`),
@@ -1838,8 +2193,14 @@ for (const [folder, list] of entries) {
       .find((e) => e.key === 'POST /api/v1/checkouts')!.item as ReturnType<typeof request>;
     const K = `${R}/kitchen/orders/{orderId}`;
     const status = by(`POST ${K}/status`);
+    const from = (prefix: string, key: string) =>
+      [...entries.entries()]
+        .find(([name]) => name.startsWith(prefix))![1]
+        .find((e) => e.key === key)!.item as ReturnType<typeof request>;
+    const paid = from('4e ', `POST ${R}/orders/{orderId}/mark-paid`);
+    const handOver = from('4b ', `POST ${R}/orders/{orderId}/status`);
     folders.set(folder, [
-      loginRequest('customer', 'customerEmail'),
+      signIn('customer', 'customerEmail'),
       pickCartItem,
       {
         name: 'Add the item to the cart',
@@ -1891,7 +2252,7 @@ for (const [folder, list] of entries) {
           },
         },
       },
-      loginRequest('kitchen', 'kitchenEmail'),
+      signIn('kitchen', 'kitchenEmail'),
       by(`GET ${R}/kitchen/queue`),
       by(`GET ${K}/ticket`),
       by(`POST ${K}/accept`),
@@ -1911,6 +2272,34 @@ for (const [folder, list] of entries) {
         },
       },
       by(`POST ${K}/acknowledge`),
+      // Paid and handed over: an unfinished order would count against the customer's COD limit.
+      signIn('owner', 'ownerEmail'),
+      {
+        ...paid,
+        name: 'Paid at the counter in cash (the pickup order)',
+        request: {
+          ...paid.request,
+          body: {
+            mode: 'raw',
+            raw: '{\n  "method": "cash",\n  "amountOre": {{orderTotal}}\n}',
+            options: { raw: { language: 'json' } },
+          },
+          description:
+            'The customer pays the whole amount (`orderTotal`, saved when the order was placed) at the counter.',
+        },
+      },
+      {
+        ...handOver,
+        name: 'Handed over to the customer (picked up)',
+        request: {
+          ...handOver.request,
+          body: {
+            mode: 'raw',
+            raw: '{\n  "to": "picked_up",\n  "version": {{orderVersion}}\n}',
+            options: { raw: { language: 'json' } },
+          },
+        },
+      },
     ]);
   } else if (folder.startsWith('2e ')) {
     // The VAPID key is public; the rest belongs to the signed-in customer. F25 last: the customer
@@ -1928,7 +2317,7 @@ for (const [folder, list] of entries) {
     const status = by('GET /api/v1/checkouts/{checkoutId}/payment-status');
     folders.set(folder, [
       ...pick((k) => k.endsWith('/push/public-key')),
-      loginRequest('customer', 'customerEmail'),
+      signIn('customer', 'customerEmail'),
       ...pick((k) => !k.endsWith('/push/public-key') && !online(k)),
       pickCartItem,
       {
@@ -1996,13 +2385,13 @@ for (const [folder, list] of entries) {
     ]);
   } else if (folder.startsWith('3 ')) {
     folders.set(folder, [
-      loginRequest('customer', 'customerEmail'),
+      signIn('customer', 'customerEmail'),
       ...pick((k) => APPLICANT.has(k)),
-      loginRequest('owner', 'ownerEmail'),
+      signIn('owner', 'ownerEmail'),
       ...pick((k) => !APPLICANT.has(k)),
     ]);
   } else if (folder.includes('Merchant')) {
-    folders.set(folder, [loginRequest('owner', 'ownerEmail'), ...pick(() => true)]);
+    folders.set(folder, [signIn('owner', 'ownerEmail'), ...pick(() => true)]);
   } else if (folder.includes('Admin')) {
     // F21: right after starting a support session, use it on the restaurant's merchant routes.
     const items = pick(() => true);
@@ -2032,7 +2421,17 @@ for (const [folder, list] of entries) {
     };
     const at = start ? items.indexOf(start) + 1 : items.length;
     folders.set(folder, [
-      adminStep1!,
+      {
+        ...adminStep1!,
+        name: 'Sign in as admin, step 1 (skipped if already signed in)',
+        event: [
+          {
+            listen: 'prerequest',
+            script: { type: 'text/javascript', exec: SKIP_IF_SIGNED_IN('adminEmail', []) },
+          },
+          ...((adminStep1 as { event?: object[] }).event ?? []),
+        ],
+      } as Item,
       adminStep2!,
       ...items.slice(0, at),
       actAsSupport,
@@ -2130,118 +2529,50 @@ function f26Examples(sorted: { key: string; item: Item }[]): Item[] {
   ];
 }
 
-const variables: Record<string, string> = {
-  baseUrl,
-  password: DEMO.password,
-  adminEmail: email('admin'),
-  superAdminEmail: email(DEMO.extraAdmins[0].local),
-  supportAdminEmail: email(DEMO.extraAdmins[1].local),
-  salesAdminEmail: email(DEMO.extraAdmins[2].local),
-  ownerEmail: email('owner'),
-  managerEmail: email('manager'),
-  cashierEmail: email('cashier'),
-  kitchenEmail: email('kitchen'),
-  driverEmail: email('driver'),
-  customerEmail: email('customer'),
-  adminTotpSecret: DEMO.adminTotpSecret,
-  slug: 'demo-pizzeria',
-  code: '8000',
-  cvr: DEMO.applyCvr,
-  restaurantId: '',
-  burgerRestaurantId: '',
-  newRestaurantId: '',
-  newPosDeviceId: '',
-  merchantId: '',
-  categoryId: '',
-  itemId: '',
-  variantId: '',
-  groupId: '',
-  optionId: '',
-  specialHoursId: '',
-  mediaId: '',
-  posDeviceId: '',
-  applicationId: '',
-  providerId: '',
-  savedAddressId: '',
-  zoneId: '',
-  couponId: '',
-  couponVersion: '1',
-  couponCode: DEMO.couponCode,
-  cartItemId: '',
-  cartComboId: '',
-  cartComboChoices: '[]',
-  comboId: '',
-  comboVersion: '1',
-  cartOptionIds: '[]',
-  cartLineId: '',
-  cartRestaurantId: '',
-  checkoutExpectedTotal: '0',
-  idempotencyKey: '',
-  checkoutId: '',
-  orderId: '',
-  orderVersion: '1',
-  staffMembershipId: '',
-  inviteId: '',
-  deviceId: '',
-  pairingCode: '',
-  driverUserId: '',
-  taskId: '',
-  taskAmountDue: '0',
-  shiftId: '',
-  shiftExpectedCash: '0',
-  pushSubscriptionId: '',
-  kitchenItemId: '',
-  statementPeriod: '',
-  adminCustomerId: '',
-  exportId: '',
-  terminalTxId: '',
-  posProvider: 'default',
-  terminalOrderId: '',
-  webhookBody: '{}',
-  posSandboxSecret: 'dev-terminal-sandbox-secret',
-  onlineCheckoutId: '',
-  onlineOrderId: '',
-  paymentSessionId: '',
-  paymentWebhookBody: '{}',
-  paymentsSandboxSecret: 'dev-payments-sandbox-secret',
-  publicReviewId: '',
-  reviewOrderId: '',
-  reviewId: '',
-  complaintId: '',
-  complaintVersion: '1',
-  cuisineCode: 'nordic-demo',
-  platformImageSlot: 'app_login',
-  bannerId: '',
-  serviceAreaId: '',
-  settingKey: 'checkout.max_restaurants',
-  settingVersion: '0',
-  adminUserId: '',
-  supportSessionId: '',
-  key: 'order.receipt',
-  channel: 'email',
-  locale: 'da',
-  challengeToken: '',
-  totpCode: '',
-  csrfToken: '',
-  totpStep: '',
-  outboxEventId: '1',
-  categoryIds: '[]',
-  itemIds: '[]',
-  categoryOrder: '[]',
-  itemOrder: '[]',
+/** What a folder is for and who signs in; shown in Postman's folder docs. */
+const FOLDER_DOCS: Record<string, string> = {
+  '1 ': 'Registration, sign-in, password reset, the session and privacy (consents, export, delete). Ends by signing out.',
+  '1b': 'The same sign-in for the phone app: header `x-rdk-client: native`, tokens in the JSON body, no cookies.',
+  '2 ': 'No sign-in needed: health, cities, restaurants, menus, search and banners, with filter examples.',
+  '2b': 'Address search is public; saved addresses belong to the signed-in customer.',
+  '2c': 'A customer’s cart: add, change, choose address and time, remove.',
+  '2d': 'Price the cart, place an order, repeat it safely, report a problem, and cancel a second order. The delivery order continues in 4b, 4d and 4e.',
+  '2e': 'The customer’s messages, reviews, favourites, "order again" and an online payment confirmed by a signed sandbox webhook.',
+  '3 ': 'A customer applies as a restaurant (approved in folder 8); then the owner’s company, restaurants and terminals.',
+  '4 ': 'The owner’s restaurant: profile, pause, preparation time, go live.',
+  '4b': 'The owner accepts, cooks and readies the delivery order of 2d.',
+  '4c': 'Staff list, invitations, roles, and kitchen screens with a pairing code.',
+  '4d': 'The manager assigns the ready order of 4b; the driver delivers it on the second try and ends the shift.',
+  '4e': 'Cash count, refunds, exports, reports, statements and terminal payments (owner).',
+  '4f': 'A new pickup order from the kitchen’s screen: accept, tick items, ready, then paid and handed over.',
+  '5 ': 'Weekly hours and exceptions for single days (owner).',
+  '6 ': 'Image upload in three steps: presign, upload the file to storage, complete.',
+  '7 ': 'Categories, items, variants, options, combos, order and CSV import; what is created here is deleted at the end.',
+  '7b': 'Delivery zones and coupons; what is created here is deleted at the end.',
+  '8 ': 'The back office with the super admin account: applications, orders, customers, complaints, platform content, settings, admins.',
 };
 
 const collection = {
   info: {
-    name: 'Restaurant DK API (local)',
+    name: 'Restaurant DK API',
     description: [
-      'Generated from the OpenAPI document by `npm run postman`. Every API endpoint is included.',
+      'Every endpoint of the API, with example requests, saved example responses and tests. Generated from the OpenAPI document by `npm run postman` in `backend/`.',
       '',
-      '1. `docker compose up -d --wait`, `npm run db:migrate`, `npm run db:seed:dev`, `npm run dev` (and `npm run dev:worker` for events, image processing and revalidation).',
-      `2. Check the \`baseUrl\` collection variable (default ${baseUrl}, from PORT in .env).`,
-      '3. Run a request in **0 · Start here**, then anything else. Created ids are saved into collection variables automatically.',
+      '## Try one endpoint',
+      '1. Start the API (`npm run dev`) and, for messages and images, the worker (`npm run dev:worker`). The demo data comes from `npm run db:seed:dev`.',
+      '2. Run a sign-in in **0 · Start here**: owner, manager, cashier, kitchen, driver, customer or admin. Cookies and the CSRF header are handled for you.',
+      '3. Open any request and press **Send**. Its docs list what it **Needs**: ids such as `{{itemId}}` are saved by earlier requests.',
+      '4. The saved examples under each request show a success and the documented errors.',
       '',
-      `All demo accounts use the password \`${DEMO.password}\`. Docs UI: {{baseUrl}}/api/v1/docs`,
+      '## Run everything',
+      '**Run collection** goes through all folders in order, as one long story (order → kitchen → driver → cash → reports). Set the delay to **250 ms**: the API allows 300 requests per minute, and 30 sign-ins per 15 minutes, so wait 15 minutes before a second full run. Some steps are refused on purpose ("planned error").',
+      '',
+      '## Other environments',
+      `Change the collection variable \`baseUrl\` (now ${baseUrl}). Folders 0–8 create and change data: local or staging only. Against production run only **9 · Safe for production**.`,
+      '',
+      'The two signed webhooks (payments in 2e, terminal in 4e) need `paymentsSandboxSecret` and `posSandboxSecret` to equal `PAYMENTS_SANDBOX_WEBHOOK_SECRET` and `POS_SANDBOX_WEBHOOK_SECRET` in `backend/.env`.',
+      '',
+      `All demo accounts use the password \`${DEMO.password}\`.`,
     ].join('\n'),
     schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
   },
@@ -2250,32 +2581,35 @@ const collection = {
     { listen: 'test', script: { type: 'text/javascript', exec: COLLECTION_TEST } },
   ],
   variable: Object.entries(variables).map(([key, value]) => ({ key, value })),
+  // Some requests appear in several folders.
   item: [
     startHere,
     ...[...folders.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, item]) => ({ name, item })),
-  ],
+      .map(([name, item]) => ({
+        name,
+        description: FOLDER_DOCS[name.split(' ')[0]!.padEnd(2)] ?? '',
+        item,
+      })),
+  ] as unknown as PostmanItem[],
 };
 
-const unmatched = addTests(collection.item, doc as unknown as OpenApiDoc);
+const api = doc as unknown as OpenApiDoc;
+// The JSON round trip gives every request its own copy.
+collection.item = JSON.parse(JSON.stringify(collection.item)) as PostmanItem[];
+const unmatched = addTests(collection.item, api);
 if (unmatched.length) throw new Error(`No documented operation for: ${unmatched.join(', ')}`);
-
-mkdirSync(dirname(OUT), { recursive: true });
-writeFileSync(OUT, `${JSON.stringify(collection, null, 2)}\n`);
-const endpoints = Object.values(doc.paths).reduce((n, ops) => n + Object.keys(ops).length, 0);
-console.log(`Wrote ${OUT} (${endpoints} endpoints, plus sign-in requests).`);
-const extras = writeExtras(doc as unknown as OpenApiDoc, {
-  baseUrl,
-  password: DEMO.password,
-  emails: Object.fromEntries(
-    ['admin', 'owner', 'manager', 'cashier', 'kitchen', 'driver', 'customer'].map((r) => [
-      `${r}Email`,
-      email(r),
-    ]),
-  ),
-  adminTotpSecret: DEMO.adminTotpSecret,
-  posSandboxSecret: variables.posSandboxSecret!,
-  paymentsSandboxSecret: variables.paymentsSandboxSecret!,
+collection.item.push(productionSafeFolder(api) as unknown as PostmanItem);
+assignIds(collection.item);
+addNeeds(collection.item, variables);
+const examples = addExamples(collection.item, api, {
+  previous: OUT,
+  ...(REPORT ? { report: REPORT } : {}),
 });
-for (const path of extras) console.log(`Wrote ${path}`);
+
+writeFileSync(OUT, `${JSON.stringify(collection, null, 1)}\n`);
+const endpoints = Object.values(doc.paths).reduce((n, ops) => n + Object.keys(ops).length, 0);
+console.log(`Wrote ${OUT} (${endpoints} endpoints).`);
+console.log(
+  `Examples: ${examples.recorded} from a real run, ${examples.derived} from the API docs.`,
+);
