@@ -575,6 +575,25 @@ describe('cart · issues (F12 §9 with three restaurants)', () => {
 });
 
 describe('cart · owners', () => {
+  it('forgetting the address: delivery needs a new one, nothing else changes', async () => {
+    const s = await shop('Forget');
+    const g = client();
+    // Nothing to forget: no cart is made for it.
+    const none = await g.call('delete', '/cart/address');
+    expect([none.status, none.body.address, none.body.groups]).toEqual([200, null, []]);
+    await g.call('post', '/cart/items', pizzaBody(s));
+    await g.call('put', '/cart/address', { providerId: HOME.id });
+    const res = await g.call('delete', '/cart/address');
+    expect(res.status).toBe(200);
+    expect(res.body.address).toBeNull();
+    expect(res.body.orderable).toBe(false);
+    expect(codes(groupOf(res.body, s))).toEqual(['ADDRESS_REQUIRED']);
+    expect(groupOf(res.body, s).lines).toHaveLength(1);
+    expect(
+      (await g.call('put', '/cart/address', { providerId: HOME.id })).body.address,
+    ).toBeTruthy();
+  });
+
   it('a customer uses a saved address; a guest cannot', async () => {
     const s = await shop('Saved');
     const c = await customer('saver');

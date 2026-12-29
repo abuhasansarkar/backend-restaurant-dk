@@ -241,6 +241,13 @@ path(
     503: problemResponse('ADDRESS_PROVIDER_UNAVAILABLE'),
   },
 );
+path(
+  'delete',
+  '/address',
+  'Forget the delivery address (the customer now looks at a whole postcode)',
+  {},
+  ok('Cart'),
+);
 registry.registerPath({
   method: 'post',
   path: '/api/v1/cart/merge',

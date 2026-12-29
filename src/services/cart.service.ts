@@ -819,6 +819,23 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
       });
     },
 
+    /**
+     * Forgets the delivery address: the customer now looks at a whole postcode, and an order must
+     * not go to the address they had before.
+     */
+    async clearAddress(owner: CartOwner, now = new Date()): Promise<CartView> {
+      return db.transaction(async (tx) => {
+        const cart = await find(tx, owner, now, true);
+        if (!cart?.address) return view(tx, cart, now);
+        const [fresh] = await tx
+          .update(carts)
+          .set({ address: null, addressPoint: null, addressId: null })
+          .where(eq(carts.id, cart.id))
+          .returning();
+        return view(tx, fresh!, now);
+      });
+    },
+
     /** Bookable slots for one restaurant in the cart. */
     async slots(owner: CartOwner, restaurantId: string, fulfilment: Fulfilment, now = new Date()) {
       const cart = await find(db, owner, now);

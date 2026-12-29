@@ -63,6 +63,9 @@ export function createCartController({
   const setAddress: RequestHandler = async (req, res) =>
     send(res, await carts.setAddress(ownerOf(req), req.valid.body as CartAddressBody));
 
+  const clearAddress: RequestHandler = async (req, res) =>
+    send(res, await carts.clearAddress(ownerOf(req)));
+
   const slots: RequestHandler = async (req, res) => {
     const { fulfilment } = req.valid.query as { fulfilment: 'delivery' | 'pickup' };
     const list = await carts.slots(ownerOf(req), p(req).restaurantId, fulfilment);
@@ -90,6 +93,7 @@ export function createCartController({
     removeRestaurant,
     setPrefs,
     setAddress,
+    clearAddress,
     slots,
     merge,
   };

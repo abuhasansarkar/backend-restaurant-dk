@@ -1784,6 +1784,7 @@ const CART_ORDER = [
   'GET /api/v1/cart',
   'POST /api/v1/cart/items',
   'PATCH /api/v1/cart/items/{lineId}',
+  'DELETE /api/v1/cart/address',
   'PUT /api/v1/cart/address',
   'PUT /api/v1/cart/restaurants/{restaurantId}/prefs',
   'GET /api/v1/cart/restaurants/{restaurantId}/slots',

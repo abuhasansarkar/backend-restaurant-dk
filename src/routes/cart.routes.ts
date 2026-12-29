@@ -39,6 +39,7 @@ export function cartRoutes(controller: CartController): Router {
     controller.slots,
   );
   router.put('/address', validate({ body: cartAddressBody }), controller.setAddress);
+  router.delete('/address', controller.clearAddress);
   router.post('/merge', requireAuth, controller.merge);
   return router;
 }
