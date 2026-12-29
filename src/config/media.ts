@@ -74,18 +74,51 @@ export const imageVariantsFor = (purpose: MediaPurpose): Record<ImageVariantName
 export const ORPHAN_AFTER_MS = 24 * 3600 * 1000;
 export const ORIGINAL_RETENTION_MS = 7 * 24 * 3600 * 1000;
 
+/** Everything under this may be read by everyone. */
+export const PUBLIC_PREFIX = 'public/';
+
 /** Variants never change (new upload = new key), so the CDN may cache them forever. */
 export const VARIANT_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
-export const originalKey = (restaurantId: string | null, mediaId: string) =>
-  `originals/${restaurantId ?? 'platform'}/${mediaId}`;
-export const variantKey = (mediaId: string, variant: string, ext: string) =>
-  `public/media/${mediaId}/${variant}.${ext}`;
-/** F32: outside `public/`, so the CDN never serves it. */
-export const privateVariantKey = (mediaId: string, variant: string, ext: string) =>
-  `private/media/${mediaId}/${variant}.${ext}`;
+/**
+ * How the storage is organised. Every restaurant has one folder with its own name, the platform
+ * has `platform/`:
+ *
+ *   public/restaurants/demo-pizzeria-33818bd1/{logo,cover,menu,combos}/<image>/card.webp
+ *   public/platform/{banners,cuisines,app}/<image>/full.webp
+ *   originals/…  the file as uploaded, deleted after a week
+ *   private/…    complaint photos, never public
+ *
+ * Only keys under `public/` may be read by everyone (see `S3ObjectStorage`).
+ */
+const PURPOSE_FOLDER: Record<MediaPurpose, string> = {
+  logo: 'logo',
+  cover: 'cover',
+  menu_item: 'menu',
+  combo: 'combos',
+  complaint: 'complaints',
+  banner: 'banners',
+  cuisine: 'cuisines',
+  platform: 'app',
+};
+/** The name keeps the storage readable; the end of the id keeps two restaurants apart for good. */
+export const restaurantFolder = (slug: string, restaurantId: string) =>
+  `${slug}-${restaurantId.slice(-8)}`;
+/** `folder`: the restaurant's (`mediaFolder`), or null for an image of the platform. */
+export const originalKey = (folder: string | null, purpose: MediaPurpose, mediaId: string) =>
+  `originals/${folder === null ? 'platform' : `restaurants/${folder}`}/${PURPOSE_FOLDER[purpose]}/${mediaId}`;
 /** F32: the order in the key ties an upload to the order it is a complaint about. */
-export const complaintOriginalKey = (orderId: string, mediaId: string) =>
-  `originals/complaints/${orderId}/${mediaId}`;
+export const complaintKeyEnd = (orderId: string, mediaId: string) =>
+  `/complaints/${orderId}/${mediaId}`;
+export const complaintOriginalKey = (folder: string, orderId: string, mediaId: string) =>
+  `originals/restaurants/${folder}${complaintKeyEnd(orderId, mediaId)}`;
+/** Where the processed sizes go: next to the original, but public (complaint photos: private). */
+export const variantFolder = (original: string, purpose: MediaPurpose) =>
+  original.replace(
+    /^originals\//,
+    purpose === COMPLAINT_MEDIA_PURPOSE ? 'private/' : PUBLIC_PREFIX,
+  );
+export const variantKey = (folder: string, variant: string, ext: string) =>
+  `${folder}/${variant}.${ext}`;
 export const COMPLAINT_PHOTOS_MAX = 3;
 export const PRIVATE_VARIANT_CACHE_CONTROL = 'private, no-store';

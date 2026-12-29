@@ -138,18 +138,23 @@ const envSchema = z.object({
   /** Shared with the web app; sent as the x-revalidate-secret header. */
   REVALIDATE_SECRET: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
 
-  // --- File storage (F07): AWS S3, MinIO locally, or another S3-compatible store that supports
-  // presigned POST uploads (Cloudflare R2 does not) ---
-  /** Unset = uploads answer 503 STORAGE_NOT_CONFIGURED (required in production). */
+  // --- File storage (F07): Cloudflare R2, AWS S3, or MinIO locally ---
+  /** Private bucket. Unset = uploads answer 503 STORAGE_NOT_CONFIGURED (required in production). */
   S3_BUCKET: z.preprocess(emptyToUndefined, z.string().min(3).optional()),
-  S3_REGION: z.string().default('eu-north-1'),
-  /** Custom endpoint (MinIO and other stores); unset = AWS. */
+  /**
+   * Second bucket with the images everyone may see. Required with R2, where a bucket is public as
+   * a whole. Unset = those images live in S3_BUCKET, which then opens its `public/` folder only.
+   */
+  S3_PUBLIC_BUCKET: z.preprocess(emptyToUndefined, z.string().min(3).optional()),
+  /** Not used by R2. */
+  S3_REGION: z.preprocess(emptyToUndefined, z.string().default('eu-north-1')),
+  /** R2: https://<account id>.eu.r2.cloudflarestorage.com. MinIO: its address. Unset = AWS. */
   S3_ENDPOINT: z.preprocess(emptyToUndefined, z.url().optional()),
   S3_FORCE_PATH_STYLE: envBool().transform((v) => v ?? false),
   /** Unset = the AWS SDK default credential chain (e.g. an IAM role). */
   S3_ACCESS_KEY_ID: z.preprocess(emptyToUndefined, z.string().optional()),
   S3_SECRET_ACCESS_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
-  /** Public (CDN) base URL serving the bucket's `public/` prefix, e.g. https://cdn.example.dk */
+  /** Public address of the bucket with the images, e.g. https://media.example.dk (no path on R2) */
   MEDIA_PUBLIC_BASE_URL: z.preprocess(emptyToUndefined, z.url().optional()),
 
   // --- Addresses & geocoding (F09) ---
@@ -213,6 +218,10 @@ const envSchema = z.object({
   DEV_SKIP_PHONE_OTP: envBool().transform((v) => v ?? false),
 });
 
+/** Cloudflare R2, recognised by its S3 endpoint. */
+export const isR2 = (endpoint: string | undefined) =>
+  !!endpoint && new URL(endpoint).hostname.endsWith('.r2.cloudflarestorage.com');
+
 const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
   if (
     (env.STRIPE_LIVE_ENABLED || env.STRIPE_LIVE_KEY || env.STRIPE_LIVE_WEBHOOK_SECRET) &&
@@ -259,6 +268,21 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       path: ['MEDIA_PUBLIC_BASE_URL'],
       message: 'required when S3_BUCKET is set',
     });
+  }
+  if (isR2(env.S3_ENDPOINT)) {
+    // Opening an R2 bucket opens all of it, so originals and complaint photos need their own.
+    if (!env.S3_PUBLIC_BUCKET || env.S3_PUBLIC_BUCKET === env.S3_BUCKET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['S3_PUBLIC_BUCKET'],
+        message: 'R2 needs a second bucket for the public images, different from S3_BUCKET',
+      });
+    }
+    for (const key of ['S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {
+      if (!env[key]) {
+        ctx.addIssue({ code: 'custom', path: [key], message: 'required for Cloudflare R2' });
+      }
+    }
   }
   if (env.ADDRESS_PROVIDER === 'dawa-compatible' && !env.ADDRESS_API_URL) {
     ctx.addIssue({
@@ -445,9 +469,10 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
     'is the development address',
   );
   refuse(
-    'S3_ENDPOINT',
-    !!env.S3_ENDPOINT && new URL(env.S3_ENDPOINT).hostname.endsWith('.r2.cloudflarestorage.com'),
-    'Cloudflare R2 has no presigned POST, which uploads use',
+    'MEDIA_PUBLIC_BASE_URL',
+    !!env.MEDIA_PUBLIC_BASE_URL &&
+      /\.r2\.(dev|cloudflarestorage\.com)$/.test(new URL(env.MEDIA_PUBLIC_BASE_URL).hostname),
+    'must be your own domain connected to the public bucket (r2.dev is for testing only)',
   );
 });
 

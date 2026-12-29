@@ -24,15 +24,21 @@ export const MediaSchema = registry.register(
   }),
 );
 
+export const UploadTargetSchema = registry.register(
+  'UploadTarget',
+  z.object({
+    url: z.string(),
+    method: z.literal('PUT'),
+    headers: z.record(z.string(), z.string()).openapi({ description: 'Send exactly these' }),
+    expiresAt: z.iso.datetime(),
+  }),
+);
+
 export const UploadSlotSchema = registry.register(
   'UploadSlot',
   z.object({
     media: MediaSchema,
-    upload: z.object({
-      url: z.string(),
-      fields: z.record(z.string(), z.string()),
-      expiresAt: z.string(),
-    }),
+    upload: UploadTargetSchema,
   }),
 );
 
@@ -41,10 +47,10 @@ const notFound = { 404: problemResponse('NOT_FOUND') };
 
 registry.registerPath({
   ...route('media.presign'),
-  summary: 'Start an image upload: returns a presigned POST straight to storage',
+  summary: 'Start an image upload: returns a signed PUT straight to the storage',
   description:
-    'POST multipart/form-data to `upload.url` with every field of `upload.fields` first and the file last (field name `file`). ' +
-    'The policy enforces the content type and at most 10 MB; it expires after 10 minutes. ' +
+    'PUT the file itself as the body to `upload.url` with `upload.headers`, without other headers or cookies. ' +
+    'Another content type is refused by the storage, more than 10 MB by …/complete; the URL expires after 10 minutes. ' +
     'Logo/cover need restaurant.write, menu and combo images menu.write. Then call …/complete.',
   request: { params: restaurantParams, body: json(presignBody) },
   responses: {
@@ -67,6 +73,7 @@ registry.registerPath({
   responses: {
     202: { description: 'Processing', ...json(MediaSchema) },
     200: { description: 'Already processed (ready or failed)', ...json(MediaSchema) },
+    400: problemResponse('FILE_TOO_LARGE'),
     409: problemResponse('UPLOAD_MISSING'),
     ...notFound,
     ...tenantErrors,

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { Db } from '../config/db.js';
 import { logger } from '../config/logger.js';
@@ -8,12 +8,14 @@ import {
   ORPHAN_AFTER_MS,
   originalKey,
   PRESIGN_EXPIRES_SECONDS,
+  restaurantFolder,
   UPLOAD_MAX_BYTES,
   type MediaPurpose,
   type UploadContentType,
 } from '../config/media.js';
 import type { ObjectStorage } from '../integrations/storage/object-storage.js';
 import { media, type Media, type MediaAttachmentType } from '../models/media.js';
+import { restaurants } from '../models/merchants.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors } from '../utils/errors.js';
 import { enqueueEvent } from './outbox.service.js';
@@ -41,6 +43,48 @@ const ownedBy = ({ restaurantId }: MediaOwner) =>
     ? // Customers' complaint photos have no restaurant either, but are not the platform's.
       and(isNull(media.restaurantId), ne(media.purpose, COMPLAINT_MEDIA_PURPOSE))
     : eq(media.restaurantId, restaurantId);
+
+/** The restaurant's folder in the storage, named after it at its first upload. */
+export async function mediaFolder(db: DbOrTx, restaurantId: string): Promise<string> {
+  const [row] = await db
+    .select({ slug: restaurants.slug, folder: restaurants.mediaFolder })
+    .from(restaurants)
+    .where(eq(restaurants.id, restaurantId))
+    .limit(1);
+  if (!row) throw Errors.notFound('Restaurant');
+  if (row.folder) return row.folder;
+  const [saved] = await db
+    .update(restaurants)
+    // Two first uploads at the same time: both get the name that was saved first.
+    .set({
+      mediaFolder: sql`coalesce(${restaurants.mediaFolder}, ${restaurantFolder(row.slug, restaurantId)})`,
+      updatedAt: sql`${restaurants.updatedAt}`, // nothing visible changed
+    })
+    .where(eq(restaurants.id, restaurantId))
+    .returning({ folder: restaurants.mediaFolder });
+  return saved!.folder!;
+}
+
+const tooLarge = () =>
+  new AppError('FILE_TOO_LARGE', 400, 'Images can be at most 10 MB', {
+    maxBytes: UPLOAD_MAX_BYTES,
+  });
+
+/** What the client gets to send the file straight to the storage (the API never handles it). */
+export async function uploadSlot(
+  storage: ObjectStorage,
+  key: string,
+  input: { contentType: UploadContentType; size: number },
+  now = new Date(),
+) {
+  if (input.size > UPLOAD_MAX_BYTES) throw tooLarge();
+  const upload = await storage.presignUpload({
+    key,
+    contentType: input.contentType,
+    expiresSeconds: PRESIGN_EXPIRES_SECONDS,
+  });
+  return { ...upload, expiresAt: new Date(now.getTime() + PRESIGN_EXPIRES_SECONDS * 1000) };
+}
 
 /**
  * Attaches a ready image of the same owner to an entity, replacing (detaching) the previous
@@ -142,6 +186,13 @@ export async function startProcessing(
 ): Promise<Media | null> {
   const object = await storage.head(row.originalKey);
   if (!object) throw new AppError('UPLOAD_MISSING', 409, 'Upload the file before completing');
+  // The signed upload cannot limit the size, so it is checked here, before anything reads the file.
+  if (object.size > UPLOAD_MAX_BYTES) {
+    await storage.delete([row.originalKey]).catch((err: unknown) => {
+      logger.warn({ err, mediaId: row.id }, 'Deleting a too large upload failed');
+    });
+    throw tooLarge();
+  }
   const [updated] = await tx
     .update(media)
     .set({ status: 'processing', uploadedBytes: object.size })
@@ -238,25 +289,16 @@ export function createMediaService({ db, storage }: { db: Db; storage: ObjectSto
   }
 
   return {
-    /** Step 1: a presigned POST straight to storage (the API never handles the file bytes). */
+    /** Step 1: a signed upload straight to the storage, into the restaurant's own folder. */
     async presign(
       owner: MediaOwner,
       userId: string,
       input: { purpose: MediaPurpose; contentType: UploadContentType; size: number },
     ) {
-      if (input.size > UPLOAD_MAX_BYTES) {
-        throw new AppError('FILE_TOO_LARGE', 400, 'Images can be at most 10 MB', {
-          maxBytes: UPLOAD_MAX_BYTES,
-        });
-      }
       const id = uuidv7();
-      const key = originalKey(owner.restaurantId, id);
-      const post = await storage.presignPost({
-        key,
-        contentType: input.contentType,
-        maxBytes: UPLOAD_MAX_BYTES,
-        expiresSeconds: PRESIGN_EXPIRES_SECONDS,
-      });
+      const folder = owner.restaurantId && (await mediaFolder(db, owner.restaurantId));
+      const key = originalKey(folder, input.purpose, id);
+      const upload = await uploadSlot(storage, key, input);
       const [row] = await db
         .insert(media)
         .values({
@@ -269,14 +311,7 @@ export function createMediaService({ db, storage }: { db: Db; storage: ObjectSto
           createdBy: userId,
         })
         .returning();
-      return {
-        media: row!,
-        upload: {
-          url: post.url,
-          fields: post.fields,
-          expiresAt: new Date(Date.now() + PRESIGN_EXPIRES_SECONDS * 1000),
-        },
-      };
+      return { media: row!, upload };
     },
 
     /** Step 2: the client uploaded the file; start processing. Idempotent. */

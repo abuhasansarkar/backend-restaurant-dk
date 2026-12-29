@@ -7,7 +7,10 @@ import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainer
 import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setupBucket } from '../../src/integrations/storage/bucket-setup.js';
-import { S3ObjectStorage } from '../../src/integrations/storage/object-storage.js';
+import {
+  S3ObjectStorage,
+  type S3StorageConfig,
+} from '../../src/integrations/storage/object-storage.js';
 import { media } from '../../src/models/media.js';
 import { merchants, restaurants, type StaffRole } from '../../src/models/merchants.js';
 import { posDevices } from '../../src/models/onboarding.js';
@@ -26,12 +29,16 @@ import { createTokenService } from '../../src/services/token.service.js';
 import { startTestInfra, testConfig, type TestInfra } from '../helpers/test-app.js';
 
 const MINIO_IMAGE = 'alpine/minio:latest-release';
-const BUCKET = 'test-media';
+// Two buckets like in production: Cloudflare R2 can only open a bucket as a whole.
+const BUCKET = 'test-private';
+const PUBLIC_BUCKET = 'test-media';
 
 let infra: TestInfra;
 let minio: StartedTestContainer;
 let storage: S3ObjectStorage;
 let publicBase: string;
+let privateBase: string;
+let s3: S3StorageConfig;
 let app: Express;
 let memberships: MembershipService;
 const tokens = createTokenService(testConfig().auth.accessTokenSecret);
@@ -47,16 +54,19 @@ beforeAll(async () => {
       .start(),
   ]);
   const endpoint = `http://${minio.getHost()}:${minio.getMappedPort(9000)}`;
-  publicBase = `${endpoint}/${BUCKET}`;
-  storage = new S3ObjectStorage({
+  publicBase = `${endpoint}/${PUBLIC_BUCKET}`;
+  privateBase = `${endpoint}/${BUCKET}`;
+  s3 = {
     bucket: BUCKET,
+    publicBucket: PUBLIC_BUCKET,
     region: 'eu-north-1',
     endpoint,
     forcePathStyle: true,
     accessKeyId: 'testkey',
     secretAccessKey: 'testsecret123',
     publicBaseUrl: publicBase,
-  });
+  };
+  storage = new S3ObjectStorage(s3);
   await setupBucket(storage, ['http://localhost:3000']);
   app = infra.makeApp({}, { storage });
   memberships = createMembershipService({
@@ -132,17 +142,21 @@ const pngImage = (width = 900, height = 600) =>
     .png()
     .toBuffer();
 
-/** Sends the file the way a browser would: multipart POST with the policy fields first. */
-async function uploadTo(
-  upload: { url: string; fields: Record<string, string> },
-  file: Buffer,
-  overrides: Record<string, string> = {},
-) {
-  const form = new FormData();
-  for (const [k, v] of Object.entries({ ...upload.fields, ...overrides })) form.append(k, v);
-  form.append('file', new Blob([new Uint8Array(file)]), 'photo.png');
-  return fetch(upload.url, { method: 'POST', body: form });
+interface Upload {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
 }
+/** Sends the file the way the website and the app do: exactly as signed. */
+const uploadTo = (upload: Upload, file: Buffer, headers = upload.headers) =>
+  fetch(upload.url, { method: upload.method, headers, body: new Uint8Array(file) });
+
+/** The restaurant's folder in the storage. */
+const folderOf = (f: Fixture) => `${f.restaurant.slug}-${f.restaurant.id.slice(-8)}`;
+const imageUrl = (f: Fixture, folder: string, id: string, file: string) =>
+  `${publicBase}/public/restaurants/${folderOf(f)}/${folder}/${id}/${file}`;
+const originalKeyOf = async (id: string) =>
+  (await infra.deps.db.select().from(media).where(eq(media.id, id)))[0]!.originalKey;
 
 async function presign(f: Fixture, body: object, auth = f.staff.manager) {
   return request(app).post(`${f.base}/uploads/presign`).set('Authorization', auth).send(body);
@@ -153,7 +167,7 @@ async function readyImage(f: Fixture, purpose: string, file?: Buffer) {
   const body = file ?? (await pngImage());
   const res = await presign(f, { purpose, contentType: 'image/png', size: body.length });
   expect(res.status).toBe(201);
-  expect((await uploadTo(res.body.upload, body)).status).toBe(204);
+  expect((await uploadTo(res.body.upload, body)).status).toBe(200);
   const id = res.body.media.id as string;
   await request(app).post(`${f.base}/uploads/${id}/complete`).set('Authorization', f.staff.manager);
   await processMedia({ db: infra.deps.db, storage }, id);
@@ -181,24 +195,112 @@ describe('presign', () => {
     const res = await presign(f, body, f.owner);
     expect(res.status).toBe(201);
     expect(res.body.media).toMatchObject({ purpose: 'logo', status: 'pending', variants: null });
-    expect(res.body.upload.url).toContain(BUCKET);
-    expect(res.body.upload.fields.key).toBe(`originals/${f.restaurant.id}/${res.body.media.id}`);
-    expect(res.body.upload.fields['Content-Type']).toBe('image/jpeg');
-    expect(res.body.upload.fields.Policy).toBeTruthy();
+    const id = res.body.media.id as string;
+    const key = `originals/restaurants/${folderOf(f)}/logo/${id}`;
+    expect(await originalKeyOf(id)).toBe(key);
+    expect(res.body.upload.url).toContain(`${privateBase}/${key}?`);
+    expect(res.body.upload).toMatchObject({
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg' },
+    });
   });
 
-  it('the storage policy enforces the size limit and the content type', async () => {
+  it('the signature fixes the file and its type; a too large file is refused and removed', async () => {
     const f = await fixture('Policy Grill');
     const res = await presign(f, { purpose: 'cover', contentType: 'image/png', size: 1000 });
-    const big = await uploadTo(res.body.upload, Buffer.alloc(10 * 1024 * 1024 + 1));
-    expect(big.status).toBe(400);
-    expect(await big.text()).toContain('EntityTooLarge');
-    const wrongType = await uploadTo(res.body.upload, await pngImage(), {
-      'Content-Type': 'text/html',
+    const { upload, media: row } = res.body;
+    const file = await pngImage();
+    const complete = () =>
+      request(app)
+        .post(`${f.base}/uploads/${row.id}/complete`)
+        .set('Authorization', f.staff.manager);
+    const key = await originalKeyOf(row.id);
+
+    expect((await uploadTo(upload, file, { 'Content-Type': 'text/html' })).status).toBe(403);
+    const elsewhere = { ...upload, url: upload.url.replace(row.id, uuidv7()) };
+    expect((await uploadTo(elsewhere, file)).status).toBe(403);
+    expect(await storage.head(key)).toBeNull();
+
+    const big = Buffer.alloc(10 * 1024 * 1024 + 1);
+    expect((await uploadTo(upload, big)).status).toBe(200);
+    const refused = await complete();
+    expect([refused.status, refused.body.code]).toEqual([400, 'FILE_TOO_LARGE']);
+    expect(await storage.head(key)).toBeNull();
+
+    // Swapped for a large file after "complete": the worker does not read it either.
+    expect((await uploadTo(upload, file)).status).toBe(200);
+    expect((await complete()).status).toBe(202);
+    await uploadTo(upload, big);
+    expect(await processMedia({ db: infra.deps.db, storage }, row.id)).toBe('failed');
+    const [failed] = await infra.deps.db.select().from(media).where(eq(media.id, row.id));
+    expect(failed!.failureReason).toBe('FILE_TOO_LARGE');
+  });
+});
+
+describe('a folder for every restaurant', () => {
+  it('keeps two restaurants apart and survives a new name', async () => {
+    const [a, b] = [await fixture('Mappe A'), await fixture('Mappe B')];
+    const slot = { contentType: 'image/png', size: 1000 };
+    const keyFor = async (f: Fixture, purpose: string) =>
+      originalKeyOf((await presign(f, { ...slot, purpose })).body.media.id);
+    // Two first uploads at once get the same folder.
+    const keys = await Promise.all([keyFor(a, 'logo'), keyFor(a, 'cover')]);
+    keys.push(await keyFor(a, 'menu_item'), await keyFor(a, 'combo'));
+    expect(keys.map((k) => k.split('/').slice(0, 4).join('/'))).toEqual(
+      ['logo', 'cover', 'menu', 'combos'].map((x) => `originals/restaurants/${folderOf(a)}/${x}`),
+    );
+    expect(await keyFor(b, 'logo')).toContain(`originals/restaurants/${folderOf(b)}/logo/`);
+
+    // A renamed restaurant keeps its folder, and another one that takes over the old name gets its own.
+    const { db } = infra.deps;
+    const old = a.restaurant.slug;
+    await db
+      .update(restaurants)
+      .set({ slug: `${old}-ny` })
+      .where(eq(restaurants.id, a.restaurant.id));
+    expect(await keyFor(a, 'logo')).toContain(`/${folderOf(a)}/`);
+    const c = await fixture('Mappe C');
+    await db.update(restaurants).set({ slug: old }).where(eq(restaurants.id, c.restaurant.id));
+    c.restaurant.slug = old;
+    expect(folderOf(c)).not.toBe(folderOf(a));
+    expect(await keyFor(c, 'logo')).toContain(`/${folderOf(c)}/`);
+  });
+
+  it('images stored before there were folders keep working', async () => {
+    const f = await fixture('Gammel Mappe');
+    const { db } = infra.deps;
+    const id = uuidv7();
+    const key = `originals/${f.restaurant.id}/${id}`;
+    await storage.put(key, await pngImage(), 'image/png');
+    await db.insert(media).values({
+      id,
+      restaurantId: f.restaurant.id,
+      purpose: 'logo',
+      originalKey: key,
+      contentType: 'image/png',
+      declaredBytes: 1000,
+      status: 'processing',
     });
-    expect(wrongType.status).toBe(403);
-    expect(await storage.head(res.body.upload.fields.key)).toBeNull();
-    expect((await uploadTo(res.body.upload, await pngImage())).status).toBe(204);
+    expect(await processMedia({ db, storage }, id)).toBe('ready');
+    const [row] = await db.select().from(media).where(eq(media.id, id));
+    expect((await fetch(storage.publicUrl(row!.variants!.card!.webp.key))).status).toBe(200);
+  });
+
+  it('with one bucket (MinIO, AWS S3) only public/ can be opened', async () => {
+    const one = new S3ObjectStorage({
+      ...s3,
+      bucket: 'one-bucket',
+      publicBucket: undefined,
+      publicBaseUrl: s3.publicBaseUrl.replace(PUBLIC_BUCKET, 'one-bucket'),
+    });
+    await setupBucket(one, ['http://localhost:3000']);
+    const status = async (key: string) => {
+      await one.put(key, Buffer.from('x'), 'text/plain');
+      return (await fetch(one.publicUrl(key))).status;
+    };
+    expect(await status('public/a/b.txt')).toBe(200);
+    expect(await status('originals/a/b')).toBe(403);
+    expect(await status('private/a/b.txt')).toBe(403);
   });
 });
 
@@ -235,15 +337,17 @@ describe('complete, process, read', () => {
       .set('Authorization', f.staff.kitchen);
     expect(get.body).toMatchObject({ status: 'ready', width: 1600, height: 1000, attached: false });
     expect(get.body.variants.card).toMatchObject({ width: 480, height: 300 });
-    expect(get.body.variants.card.webp).toBe(`${publicBase}/public/media/${id}/card.webp`);
-    expect(get.body.variants.full.jpeg).toBe(`${publicBase}/public/media/${id}/full.jpg`);
+    expect(get.body.variants.card.webp).toBe(imageUrl(f, 'menu', id, 'card.webp'));
+    expect(get.body.variants.full.jpeg).toBe(imageUrl(f, 'menu', id, 'full.jpg'));
 
     const card = await fetch(get.body.variants.card.webp);
     expect(card.status).toBe(200);
     expect(card.headers.get('content-type')).toBe('image/webp');
     expect(card.headers.get('cache-control')).toContain('immutable');
-    const original = await fetch(`${publicBase}/originals/${f.restaurant.id}/${id}`);
-    expect(original.status).toBe(403);
+    const original = await originalKeyOf(id);
+    expect(await storage.head(original)).not.toBeNull();
+    expect((await fetch(`${privateBase}/${original}`)).status).toBe(403);
+    expect((await fetch(`${publicBase}/${original}`)).ok).toBe(false);
 
     // Another merchant cannot read it, even with the real id.
     const other = await fixture('Other Thai');
@@ -300,8 +404,8 @@ describe('logo and cover', () => {
 
     const ok = await patch({ logoMediaId: logo, coverMediaId: cover });
     expect(ok.status).toBe(200);
-    expect(ok.body.logo.thumb.webp).toBe(`${publicBase}/public/media/${logo}/thumb.webp`);
-    expect(ok.body.cover.full.jpeg).toBe(`${publicBase}/public/media/${cover}/full.jpg`);
+    expect(ok.body.logo.thumb.webp).toBe(imageUrl(f, 'logo', logo, 'thumb.webp'));
+    expect(ok.body.cover.full.jpeg).toBe(imageUrl(f, 'cover', cover, 'full.jpg'));
     expect(await check()).not.toContain('NO_LOGO');
 
     // Another restaurant cannot use it.
@@ -335,7 +439,7 @@ describe('logo and cover', () => {
       .where(eq(restaurants.id, f.restaurant.id));
     expect((await patch({ logoMediaId: null })).body.code).toBe('LOGO_REQUIRED');
     const pub = await request(app).get(`/api/v1/restaurants/${ok.body.slug}`);
-    expect(pub.body.logo.card.avif).toBe(`${publicBase}/public/media/${logo2}/card.avif`);
+    expect(pub.body.logo.card.avif).toBe(imageUrl(f, 'logo', logo2, 'card.avif'));
   });
 });
 
@@ -366,8 +470,11 @@ async function platformImage(call: AdminCall, purpose: string, file?: Buffer) {
     size: body.length,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
-  expect(res.body.upload.fields.key).toBe(`originals/platform/${res.body.media.id}`);
-  expect((await uploadTo(res.body.upload, body)).status).toBe(204);
+  const folder = { banner: 'banners', cuisine: 'cuisines', platform: 'app' }[purpose];
+  expect(await originalKeyOf(res.body.media.id)).toBe(
+    `originals/platform/${folder}/${res.body.media.id}`,
+  );
+  expect((await uploadTo(res.body.upload, body)).status).toBe(200);
   const id = res.body.media.id as string;
   expect((await call('post', `/uploads/${id}/complete`)).status).toBe(202);
   await processMedia({ db: infra.deps.db, storage }, id);
@@ -470,7 +577,7 @@ describe('platform images (super admin)', () => {
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const id = made.body.id as string;
     const shown = await listed(id);
-    expect(shown.imageUrl).toBe(`${publicBase}/public/media/${first}/full.webp`);
+    expect(shown.imageUrl).toBe(`${publicBase}/public/platform/banners/${first}/full.webp`);
     expect(shown.image.full).toMatchObject({ width: 1920, height: 960 }); // larger than a dish photo
     expect((await fetch(shown.imageUrl)).status).toBe(200);
     // The same upload cannot serve two banners.

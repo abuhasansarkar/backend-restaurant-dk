@@ -56,7 +56,7 @@ describe('processImage', () => {
   let result: Awaited<ReturnType<typeof processImage>>;
   beforeAll(async () => {
     photo = await phonePhoto();
-    result = await processImage('m1', photo);
+    result = await processImage('public/restaurants/pizza-1/menu/m1', photo);
   }, 60_000);
 
   it('a ~6–10 MB phone photo becomes all variants, card < 120 KB (F07 §11)', () => {
@@ -67,7 +67,7 @@ describe('processImage', () => {
     expect(result.variants.thumb).toMatchObject({ width: 120, height: 160 });
     expect(result.variants.card).toMatchObject({ width: 360, height: 480 });
     expect(result.variants.full).toMatchObject({ width: 900, height: 1200 });
-    expect(result.variants.full!.jpeg?.key).toBe('public/media/m1/full.jpg');
+    expect(result.variants.full!.jpeg?.key).toBe('public/restaurants/pizza-1/menu/m1/full.jpg');
     expect(result.variants.card!.jpeg).toBeUndefined();
     expect(result.variants.card!.webp.bytes).toBeLessThan(120 * 1024);
     expect(result.variants.card!.avif.bytes).toBeLessThan(120 * 1024);

@@ -74,6 +74,8 @@ export const restaurants = pgTable(
       .references(() => merchants.id, { onDelete: 'restrict' }),
     slug: text('slug').notNull(),
     name: text('name').notNull(),
+    /** Its folder in the file storage: set at the first upload and never changed, so a new name does not split it. */
+    mediaFolder: text('media_folder'),
     status: text('status', { enum: RESTAURANT_STATUSES }).notNull().default('draft'),
     descriptionDa: text('description_da'),
     descriptionEn: text('description_en'),
@@ -105,6 +107,7 @@ export const restaurants = pgTable(
       .on(t.pausedUntil)
       .where(sql`${t.pausedUntil} is not null`),
     uniqueIndex('restaurants_slug_uq').on(t.slug),
+    uniqueIndex('restaurants_media_folder_uq').on(t.mediaFolder),
     index('restaurants_merchant_idx').on(t.merchantId),
     // Target of the composite FK that keeps staff roles inside their merchant.
     unique('restaurants_id_merchant_uq').on(t.id, t.merchantId),

@@ -1,41 +1,64 @@
+import type { Readable } from 'node:stream';
 import {
-  DeleteObjectsCommand,
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
-import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { PUBLIC_PREFIX } from '../../config/media.js';
 import { AppError } from '../../utils/errors.js';
 
-export interface PresignedPost {
+export interface PresignedUpload {
   url: string;
-  /** Form fields to send before the file field (the policy enforces type and size). */
-  fields: Record<string, string>;
+  method: 'PUT';
+  /** To send exactly like this: they are part of the signature. */
+  headers: Record<string, string>;
 }
 
-export interface PresignPostInput {
+export interface PresignUploadInput {
   key: string;
   contentType: string;
-  maxBytes: number;
   expiresSeconds: number;
 }
 
+/** The stored file is larger than the caller is willing to read. */
+export class ObjectTooLargeError extends Error {
+  constructor(
+    readonly key: string,
+    readonly size: number,
+  ) {
+    super(`${key} is ${size} bytes`);
+    this.name = 'ObjectTooLarge';
+  }
+}
+
 /**
- * S3-compatible object storage (F07). Private bucket; only keys under `public/` are served
- * (through the CDN at `publicBaseUrl`).
+ * S3-compatible object storage (F07): Cloudflare R2, AWS S3, or MinIO locally. Only keys under
+ * `public/` are served (through the CDN at `publicBaseUrl`).
+ *
+ * Uploads are a signed PUT, which every store has (R2 has no presigned POST). It fixes the key and
+ * the type but not the size, so whoever uses an upload checks its size first (`head`, `get`).
  */
 export interface ObjectStorage {
-  presignPost(input: PresignPostInput): Promise<PresignedPost>;
+  presignUpload(input: PresignUploadInput): Promise<PresignedUpload>;
   head(key: string): Promise<{ size: number; contentType: string | undefined } | null>;
-  get(key: string): Promise<Buffer>;
+  /** With `maxBytes` a larger file is refused (`ObjectTooLargeError`) before it is read. */
+  get(key: string, maxBytes?: number): Promise<Buffer>;
   put(key: string, body: Buffer, contentType: string, cacheControl?: string): Promise<void>;
   delete(keys: string[]): Promise<void>;
   publicUrl(key: string): string;
 }
 
 export interface S3StorageConfig {
+  /** Private: originals and complaint photos. */
   bucket: string;
+  /**
+   * A second bucket for everything under `public/`. Required where a bucket is public as a whole
+   * (R2); without it the store must open `public/*` of the one bucket only.
+   */
+  publicBucket?: string;
   region: string;
   endpoint?: string;
   forcePathStyle: boolean;
@@ -71,26 +94,29 @@ export class S3ObjectStorage implements ObjectStorage {
   get bucket() {
     return this.config.bucket;
   }
+  get publicBucket() {
+    return this.config.publicBucket ?? this.config.bucket;
+  }
 
-  async presignPost(input: PresignPostInput): Promise<PresignedPost> {
-    const { url, fields } = await createPresignedPost(this.client, {
-      Bucket: this.config.bucket,
-      Key: input.key,
-      Conditions: [
-        ['content-length-range', 1, input.maxBytes],
-        ['eq', '$Content-Type', input.contentType],
-      ],
-      Fields: { 'Content-Type': input.contentType },
-      Expires: input.expiresSeconds,
-    });
-    return { url, fields };
+  private at(key: string) {
+    return {
+      Bucket: key.startsWith(PUBLIC_PREFIX) ? this.publicBucket : this.bucket,
+      Key: key,
+    };
+  }
+
+  async presignUpload(input: PresignUploadInput): Promise<PresignedUpload> {
+    const url = await getSignedUrl(
+      this.client,
+      new PutObjectCommand({ ...this.at(input.key), ContentType: input.contentType }),
+      { expiresIn: input.expiresSeconds, signableHeaders: new Set(['content-type']) },
+    );
+    return { url, method: 'PUT', headers: { 'Content-Type': input.contentType } };
   }
 
   async head(key: string) {
     try {
-      const res = await this.client.send(
-        new HeadObjectCommand({ Bucket: this.config.bucket, Key: key }),
-      );
+      const res = await this.client.send(new HeadObjectCommand(this.at(key)));
       return { size: res.ContentLength ?? 0, contentType: res.ContentType };
     } catch (err) {
       if (isNotFound(err)) return null;
@@ -98,18 +124,19 @@ export class S3ObjectStorage implements ObjectStorage {
     }
   }
 
-  async get(key: string): Promise<Buffer> {
-    const res = await this.client.send(
-      new GetObjectCommand({ Bucket: this.config.bucket, Key: key }),
-    );
+  async get(key: string, maxBytes = Infinity): Promise<Buffer> {
+    const res = await this.client.send(new GetObjectCommand(this.at(key)));
+    if ((res.ContentLength ?? 0) > maxBytes) {
+      (res.Body as Readable).destroy();
+      throw new ObjectTooLargeError(key, res.ContentLength!);
+    }
     return Buffer.from(await res.Body!.transformToByteArray());
   }
 
   async put(key: string, body: Buffer, contentType: string, cacheControl?: string) {
     await this.client.send(
       new PutObjectCommand({
-        Bucket: this.config.bucket,
-        Key: key,
+        ...this.at(key),
         Body: body,
         ContentType: contentType,
         CacheControl: cacheControl,
@@ -118,14 +145,10 @@ export class S3ObjectStorage implements ObjectStorage {
   }
 
   async delete(keys: string[]) {
-    for (let i = 0; i < keys.length; i += 1000) {
-      const chunk = keys.slice(i, i + 1000);
-      if (chunk.length === 0) continue;
-      await this.client.send(
-        new DeleteObjectsCommand({
-          Bucket: this.config.bucket,
-          Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
-        }),
+    // One by one: a delete of many needs a checksum header that not every store accepts.
+    for (let i = 0; i < keys.length; i += 20) {
+      await Promise.all(
+        keys.slice(i, i + 20).map((key) => this.client.send(new DeleteObjectCommand(this.at(key)))),
       );
     }
   }
@@ -135,17 +158,18 @@ export class S3ObjectStorage implements ObjectStorage {
   }
 }
 
-/** In-memory storage for unit tests. presignPost returns a URL that cannot be used. */
+/** In-memory storage for tests. The upload URL cannot be used; it ends with the key. */
 export class MemoryObjectStorage implements ObjectStorage {
   readonly objects = new Map<
     string,
     { body: Buffer; contentType: string; cacheControl?: string }
   >();
 
-  async presignPost(input: PresignPostInput): Promise<PresignedPost> {
+  async presignUpload(input: PresignUploadInput): Promise<PresignedUpload> {
     return {
-      url: 'https://storage.invalid/upload',
-      fields: { key: input.key, 'Content-Type': input.contentType },
+      url: `https://storage.invalid/${input.key}`,
+      method: 'PUT',
+      headers: { 'Content-Type': input.contentType },
     };
   }
 
@@ -154,9 +178,10 @@ export class MemoryObjectStorage implements ObjectStorage {
     return o ? { size: o.body.length, contentType: o.contentType } : null;
   }
 
-  async get(key: string) {
+  async get(key: string, maxBytes = Infinity) {
     const o = this.objects.get(key);
     if (!o) throw Object.assign(new Error(`NoSuchKey: ${key}`), { name: 'NoSuchKey' });
+    if (o.body.length > maxBytes) throw new ObjectTooLargeError(key, o.body.length);
     return o.body;
   }
 
@@ -178,7 +203,7 @@ export class UnconfiguredStorage implements ObjectStorage {
   private fail(): never {
     throw new AppError('STORAGE_NOT_CONFIGURED', 503, 'File storage is not configured');
   }
-  presignPost = async () => this.fail();
+  presignUpload = async () => this.fail();
   head = async () => this.fail();
   get = async () => this.fail();
   put = async () => this.fail();

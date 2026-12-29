@@ -9,12 +9,12 @@ import {
   UPLOAD_MAX_BYTES,
   COMPLAINT_MEDIA_PURPOSE,
   PRIVATE_VARIANT_CACHE_CONTROL,
-  privateVariantKey,
   VARIANT_CACHE_CONTROL,
+  variantFolder,
   variantKey,
   type MediaPurpose,
 } from '../config/media.js';
-import type { ObjectStorage } from '../integrations/storage/object-storage.js';
+import { ObjectTooLargeError, type ObjectStorage } from '../integrations/storage/object-storage.js';
 import { media, type MediaVariant, type MediaVariants } from '../models/media.js';
 
 /** Why an image was refused; stored as `failure_reason`. Retrying will not help. */
@@ -78,9 +78,10 @@ export interface ProcessedImage {
 /**
  * Validates and converts one image: auto-rotate from EXIF, strip all metadata (EXIF/GPS/XMP),
  * resize to the variant sizes (never enlarging), encode WebP + AVIF (+ JPEG for `full`).
+ * `folder`: where the encoded files go (`variantFolder`).
  */
 export async function processImage(
-  mediaId: string,
+  folder: string,
   input: Buffer,
   timeoutMs = PROCESSING_TIMEOUT_MS,
   purpose: MediaPurpose = 'menu_item',
@@ -122,8 +123,7 @@ export async function processImage(
               ? resized().avif({ quality: 50, effort: 4 })
               : resized().jpeg({ quality: 80, mozjpeg: true });
         const { data, info } = await pipeline.toBuffer({ resolveWithObject: true });
-        const keyOf = purpose === COMPLAINT_MEDIA_PURPOSE ? privateVariantKey : variantKey;
-        const key = keyOf(mediaId, name, ext === 'jpeg' ? 'jpg' : ext);
+        const key = variantKey(folder, name, ext === 'jpeg' ? 'jpg' : ext);
         files.set(key, { body: data, contentType: `image/${ext}` });
         return { key, bytes: data.length, width: info.width, height: info.height };
       };
@@ -179,8 +179,9 @@ export async function processMedia(
 
   let input: Buffer;
   try {
-    input = await deps.storage.get(row.originalKey);
+    input = await deps.storage.get(row.originalKey, UPLOAD_MAX_BYTES);
   } catch (err) {
+    if (err instanceof ObjectTooLargeError) return markFailed('FILE_TOO_LARGE');
     const name = (err as { name?: string }).name;
     if (name === 'NoSuchKey' || name === 'NotFound') return markFailed('UPLOAD_MISSING');
     throw err;
@@ -188,7 +189,8 @@ export async function processMedia(
 
   let result: ProcessedImage;
   try {
-    result = await processImage(mediaId, input, opts.timeoutMs, row.purpose);
+    const folder = variantFolder(row.originalKey, row.purpose);
+    result = await processImage(folder, input, opts.timeoutMs, row.purpose);
   } catch (err) {
     if (err instanceof MediaRejection) return markFailed(err.code);
     throw err;

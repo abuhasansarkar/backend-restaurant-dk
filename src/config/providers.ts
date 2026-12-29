@@ -57,7 +57,7 @@ import {
   PaymentProviders,
   SandboxPaymentProvider,
 } from '../integrations/payments/payment-provider.js';
-import type { Env } from './env.js';
+import { isR2, type Env } from './env.js';
 
 /** Chooses external-service adapters from configuration. */
 function smsProvider(env: Env, kind: Env['SMS_PROVIDER']): SmsProvider {
@@ -134,13 +134,26 @@ export function createAddressProvider(env: Env): AddressProvider {
   return new FailoverAddressProvider(primary, fallback);
 }
 
-export function createObjectStorage(env: Env): ObjectStorage {
+export type StorageEnv = Pick<
+  Env,
+  | 'S3_BUCKET'
+  | 'S3_PUBLIC_BUCKET'
+  | 'S3_REGION'
+  | 'S3_ENDPOINT'
+  | 'S3_FORCE_PATH_STYLE'
+  | 'S3_ACCESS_KEY_ID'
+  | 'S3_SECRET_ACCESS_KEY'
+  | 'MEDIA_PUBLIC_BASE_URL'
+>;
+export function createObjectStorage(env: StorageEnv): ObjectStorage {
   if (!env.S3_BUCKET || !env.MEDIA_PUBLIC_BASE_URL) return new UnconfiguredStorage();
   return new S3ObjectStorage({
     bucket: env.S3_BUCKET,
-    region: env.S3_REGION,
+    publicBucket: env.S3_PUBLIC_BUCKET,
+    // R2 has one region name, and its certificate does not cover <bucket>.<account>.eu.….
+    region: isR2(env.S3_ENDPOINT) ? 'auto' : env.S3_REGION,
     endpoint: env.S3_ENDPOINT,
-    forcePathStyle: env.S3_FORCE_PATH_STYLE,
+    forcePathStyle: env.S3_FORCE_PATH_STYLE || isR2(env.S3_ENDPOINT),
     accessKeyId: env.S3_ACCESS_KEY_ID,
     secretAccessKey: env.S3_SECRET_ACCESS_KEY,
     publicBaseUrl: env.MEDIA_PUBLIC_BASE_URL,

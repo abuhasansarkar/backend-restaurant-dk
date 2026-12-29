@@ -26,7 +26,12 @@ import sharp from 'sharp';
 import { v7 as uuidv7 } from 'uuid';
 import { createDb, createPool, type Db } from '../config/db.js';
 import { loadEnv } from '../config/env.js';
-import { originalKey, VARIANT_CACHE_CONTROL, type MediaPurpose } from '../config/media.js';
+import {
+  originalKey,
+  PUBLIC_PREFIX,
+  VARIANT_CACHE_CONTROL,
+  type MediaPurpose,
+} from '../config/media.js';
 import { createAddressProvider, createObjectStorage } from '../config/providers.js';
 import { createRedis } from '../config/redis.js';
 import { UnconfiguredAddressProvider } from '../integrations/address/address-provider.js';
@@ -45,7 +50,7 @@ import { SYSTEM_ACTOR } from '../services/audit.service.js';
 import { createCustomerAddressService } from '../services/customer-address.service.js';
 import { createMembershipService } from '../services/membership.service.js';
 import { processMedia } from '../services/image-processing.js';
-import { attachMedia } from '../services/media.service.js';
+import { attachMedia, mediaFolder } from '../services/media.service.js';
 import { bumpMenuVersion, createMenuService } from '../services/menu.service.js';
 import { createMenuImportService } from '../services/menu-import.service.js';
 import { createZoneService } from '../services/zone.service.js';
@@ -1229,7 +1234,7 @@ async function storeImage(
     .jpeg({ quality: 86 })
     .toBuffer();
   const id = uuidv7();
-  const key = originalKey(restaurantId, id);
+  const key = originalKey(await mediaFolder(db, restaurantId), purpose, id);
   await storage.put(key, body, 'image/jpeg');
   await db.insert(media).values({
     id,
@@ -1384,7 +1389,7 @@ async function seedBanners(
       .where(eq(banners.titleDa, b.titleDa))
       .limit(1);
     if (existing) continue;
-    const key = `public/banners/demo-${i + 1}.webp`;
+    const key = `${PUBLIC_PREFIX}platform/banners/demo-${i + 1}.webp`;
     const body = await sharp(await read(b.image))
       .rotate()
       .resize(1600, 900, { fit: 'cover' })
@@ -1423,8 +1428,8 @@ async function hasRealImage(
     )
     .limit(1);
   if (!row) return false;
-  const key = `public/media/${row.id}/thumb.webp`;
-  return (await storage.head(key)) !== null;
+  const thumb = row.variants?.thumb?.webp.key;
+  return !!thumb && (await storage.head(thumb)) !== null;
 }
 
 async function main() {

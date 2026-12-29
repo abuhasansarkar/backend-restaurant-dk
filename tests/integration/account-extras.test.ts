@@ -260,7 +260,8 @@ describe('F32 · photos with a problem report', () => {
     });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     const storage = infra.deps.storage as MemoryObjectStorage;
-    if (upload) await storage.put(res.body.upload.fields.key as string, file, 'image/jpeg');
+    const key = new URL(res.body.upload.url as string).pathname.slice(1);
+    if (upload) await storage.put(key, file, 'image/jpeg');
     return res.body.id as string;
   }
 
@@ -304,6 +305,22 @@ describe('F32 · photos with a problem report', () => {
     // The restaurant's own media library never lists it.
     const [row] = await db.select().from(media).where(eq(media.id, id));
     expect(row!.restaurantId).toBeNull();
+    // In the restaurant's folder, but never under public/.
+    const folder = `restaurants/${s.slug}-${s.id.slice(-8)}/complaints/${o.id}/${id}`;
+    expect(row!.originalKey).toBe(`originals/${folder}`);
+    expect(row!.variants!.full!.webp.key).toBe(`private/${folder}/full.webp`);
+  });
+
+  it('a photo stored before there were folders can still be reported', async () => {
+    const c = await fx.customer();
+    const o = await fx.placeOrder(await fx.shop(), c);
+    const id = await photo(c, o.id);
+    await infra.deps.db
+      .update(media)
+      .set({ originalKey: `originals/complaints/${o.id}/${id}`, status: 'processing' })
+      .where(eq(media.id, id));
+    const body = { category: 'other', message: 'Noget er galt her', photoIds: [id] };
+    expect((await c.call('post', `/orders/${o.id}/complaints`, body)).status).toBe(201);
   });
 
   it('refuses other people, other orders, reused, missing and too large files', async () => {

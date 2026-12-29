@@ -98,9 +98,33 @@ describe('production configuration', () => {
     ['EMAIL_LEGAL_FOOTER', undefined],
     ['SALES_INBOX_EMAIL', undefined],
     ['MEDIA_PUBLIC_BASE_URL', 'http://cdn.example.dk'],
-    ['S3_ENDPOINT', 'https://account.r2.cloudflarestorage.com'],
+    ['MEDIA_PUBLIC_BASE_URL', 'https://pub-123.r2.dev'],
+    ['MEDIA_PUBLIC_BASE_URL', 'https://account.r2.cloudflarestorage.com/media'],
   ])('refuses an unsafe or left-over %s (%s)', (key, value) => {
     expect(() => loadEnv({ ...production, [key]: value })).toThrow(new RegExp(`- ${key}:`));
+  });
+
+  const refused = (change: Record<string, string | undefined>) => {
+    try {
+      loadEnv({ ...production, ...change });
+      return [];
+    } catch (err) {
+      return [...(err as Error).message.matchAll(/- ([A-Z0-9_]+):/g)].map((m) => m[1]);
+    }
+  };
+
+  it('Cloudflare R2 needs a private and a public bucket and its keys', () => {
+    const r2 = {
+      S3_ENDPOINT: 'https://account.eu.r2.cloudflarestorage.com',
+      S3_BUCKET: 'dk-private',
+      S3_PUBLIC_BUCKET: 'dk-media',
+      S3_ACCESS_KEY_ID: 'id',
+      S3_SECRET_ACCESS_KEY: 'secret',
+    };
+    expect(refused(r2)).toEqual([]);
+    expect(refused({ ...r2, S3_PUBLIC_BUCKET: '' })).toEqual(['S3_PUBLIC_BUCKET']);
+    expect(refused({ ...r2, S3_PUBLIC_BUCKET: 'dk-private' })).toEqual(['S3_PUBLIC_BUCKET']);
+    expect(refused({ ...r2, S3_SECRET_ACCESS_KEY: '' })).toEqual(['S3_SECRET_ACCESS_KEY']);
   });
 });
 

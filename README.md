@@ -154,8 +154,9 @@ npm run postman -- --examples run.json
 
 ## Uploads (F07)
 
-- Browser → presigned POST straight to S3-compatible storage (`POST …/uploads/presign`, then `…/complete`); the API never handles file bytes. The worker's `image-processing` queue (sharp) checks magic bytes, strips EXIF/GPS and writes `thumb`/`card`/`full` as WebP + AVIF (+ JPEG for `full`) under `public/media/{id}/`.
-- Only `public/*` is readable (served via `MEDIA_PUBLIC_BASE_URL`, a CDN in production); originals stay private and are deleted after 7 days, unattached uploads after 24 h.
+- Browser or app → signed PUT straight to the storage (`POST …/uploads/presign`, send the file as told in `upload`, then `…/complete`, which refuses more than 10 MB); the API never handles file bytes. Production uses Cloudflare R2, development MinIO; any S3-compatible store works. The worker's `image-processing` queue (sharp) checks magic bytes, strips EXIF/GPS and writes `thumb`/`card`/`full` as WebP + AVIF (+ JPEG for `full`) next to the original.
+- Every restaurant has its own folder, named after it: `public/restaurants/{slug}-{end of its id}/{logo,cover,menu,combos}/{image}/card.webp`, the same under `originals/`, and complaint photos under `private/…/complaints/{order}/`. The name is fixed at the first upload (`restaurants.media_folder`), so a rename does not split it. Images of the platform are under `public/platform/{banners,cuisines,app}/`.
+- Only `public/*` is readable (served via `MEDIA_PUBLIC_BASE_URL`, a CDN in production; R2 opens a bucket as a whole, so there it has a bucket of its own, `S3_PUBLIC_BUCKET`); originals stay private and are deleted after 7 days, unattached uploads after 24 h.
 - Attach images in the owning transaction with `attachMedia()` / `detachMedia()` from `src/services/media.service.ts` (one image per entity; F08 uses `menu_item`).
 
 ## Menu (F08)

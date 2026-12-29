@@ -5,7 +5,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { authConfigFromEnv } from '../config/app-config.js';
 import { createDb, createPool, type Db } from '../config/db.js';
 import { loadEnv } from '../config/env.js';
-import { originalKey, variantKey } from '../config/media.js';
+import { originalKey, variantFolder, variantKey } from '../config/media.js';
 import { createAddressProvider } from '../config/providers.js';
 import { createRedis } from '../config/redis.js';
 import { UnconfiguredAddressProvider } from '../integrations/address/address-provider.js';
@@ -31,6 +31,7 @@ import { SYSTEM_ACTOR } from '../services/audit.service.js';
 import { createAccessService } from '../services/access.service.js';
 import { createAddressService, syncPostcodes } from '../services/address.service.js';
 import { createCustomerAddressService } from '../services/customer-address.service.js';
+import { mediaFolder } from '../services/media.service.js';
 import { createMembershipService } from '../services/membership.service.js';
 import { createMenuImportService } from '../services/menu-import.service.js';
 import { createZoneService } from '../services/zone.service.js';
@@ -495,15 +496,15 @@ async function reset(db: Db, redis: Redis) {
   console.log('Demo data removed.');
 }
 
-const fakeVariants = (id: string): MediaVariants =>
+const fakeVariants = (folder: string): MediaVariants =>
   Object.fromEntries(
     (['thumb', 'card', 'full'] as const).map((name) => [
       name,
       {
         width: 256,
         height: 256,
-        webp: { key: variantKey(id, name, 'webp'), bytes: 1 },
-        avif: { key: variantKey(id, name, 'avif'), bytes: 1 },
+        webp: { key: variantKey(folder, name, 'webp'), bytes: 1 },
+        avif: { key: variantKey(folder, name, 'avif'), bytes: 1 },
       },
     ]),
   );
@@ -673,6 +674,7 @@ async function main() {
     );
 
     const logoId = uuidv7();
+    const logoKey = originalKey(await mediaFolder(db, pizzeria.id), 'logo', logoId);
     await db.insert(media).values({
       id: logoId,
       restaurantId: pizzeria.id,
@@ -680,8 +682,8 @@ async function main() {
       status: 'ready',
       contentType: 'image/png',
       declaredBytes: 1,
-      originalKey: originalKey(pizzeria.id, logoId),
-      variants: fakeVariants(logoId),
+      originalKey: logoKey,
+      variants: fakeVariants(variantFolder(logoKey, 'logo')),
       width: 256,
       height: 256,
       processedAt: new Date(),

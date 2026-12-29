@@ -9,6 +9,7 @@ import * as cv from '../../validators/complaint.validators.js';
 import { COMPLAINT_PHOTOS_MAX } from '../../config/media.js';
 import { MEDIA_STATUSES } from '../../models/media.js';
 import { problemResponse, registry } from '../registry.js';
+import { UploadTargetSchema } from './media.docs.js';
 
 // ---------- Customer problem reports (C11) ----------
 
@@ -77,7 +78,7 @@ registry.registerPath({
   tags: ['Checkout'],
   summary: 'Start uploading a photo of a problem (F32)',
   description:
-    'POST multipart/form-data to `upload.url` with every field of `upload.fields` first and the file last (field name `file`), then call …/complete, then name the id in `photoIds` of the report. The photo is private: only support sees it. JPEG, PNG, WebP or HEIC up to 10 MB; not used within 24 hours = deleted.',
+    'PUT the file itself as the body to `upload.url` with `upload.headers`, then call …/complete, then name the id in `photoIds` of the report. The photo is private: only support sees it. JPEG, PNG, WebP or HEIC up to 10 MB; not used within 24 hours = deleted.',
   request: {
     params: cv.customerComplaintParams,
     body: { content: { 'application/json': { schema: cv.complaintPhotoBody } } },
@@ -89,11 +90,7 @@ registry.registerPath({
         'application/json': {
           schema: z.object({
             id: z.uuid(),
-            upload: z.object({
-              url: z.string(),
-              fields: z.record(z.string(), z.string()),
-              expiresAt: z.iso.datetime(),
-            }),
+            upload: UploadTargetSchema,
           }),
         },
       },
@@ -121,6 +118,7 @@ registry.registerPath({
         },
       },
     },
+    400: problemResponse('FILE_TOO_LARGE'),
     ...caller,
     409: problemResponse('UPLOAD_MISSING'),
   },

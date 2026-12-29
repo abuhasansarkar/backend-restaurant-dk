@@ -1,12 +1,11 @@
-import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, like, sql, type SQL } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { ADMIN_PAGE_SIZE, CUSTOMER_COMPLAINT_WINDOW_DAYS } from '../config/admin.js';
 import type { Db } from '../config/db.js';
 import {
   COMPLAINT_MEDIA_PURPOSE,
+  complaintKeyEnd,
   complaintOriginalKey,
-  PRESIGN_EXPIRES_SECONDS,
-  UPLOAD_MAX_BYTES,
   type ImageVariantName,
   type UploadContentType,
 } from '../config/media.js';
@@ -28,7 +27,7 @@ import type { CheckoutActor } from './checkout.service.js';
 import { adminUsers, customers } from '../models/users.js';
 import { AppError, Errors } from '../utils/errors.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
-import { startProcessing } from './media.service.js';
+import { mediaFolder, startProcessing, uploadSlot } from './media.service.js';
 
 /*
  * Complaints (F21 §4): support opens a case from a call or email and links it to the order,
@@ -252,19 +251,9 @@ export function createComplaintService({ db, storage }: { db: Db; storage: Objec
       if (!actor) throw Errors.unauthorized();
       const { order } = await customerOrder(db, actor, orderId);
       assertReportable(order, now);
-      if (input.size > UPLOAD_MAX_BYTES) {
-        throw new AppError('FILE_TOO_LARGE', 400, 'Images can be at most 10 MB', {
-          maxBytes: UPLOAD_MAX_BYTES,
-        });
-      }
       const id = uuidv7();
-      const key = complaintOriginalKey(order.id, id);
-      const post = await storage.presignPost({
-        key,
-        contentType: input.contentType,
-        maxBytes: UPLOAD_MAX_BYTES,
-        expiresSeconds: PRESIGN_EXPIRES_SECONDS,
-      });
+      const key = complaintOriginalKey(await mediaFolder(db, order.restaurantId), order.id, id);
+      const upload = await uploadSlot(storage, key, input, now);
       await db.insert(media).values({
         id,
         restaurantId: null,
@@ -274,14 +263,7 @@ export function createComplaintService({ db, storage }: { db: Db; storage: Objec
         originalKey: key,
         createdBy: actor.kind === 'customer' ? actor.userId : null,
       });
-      return {
-        id,
-        upload: {
-          url: post.url,
-          fields: post.fields,
-          expiresAt: new Date(now.getTime() + PRESIGN_EXPIRES_SECONDS * 1000).toISOString(),
-        },
-      };
+      return { id, upload: { ...upload, expiresAt: upload.expiresAt.toISOString() } };
     },
 
     /** F32 step 2: the file is uploaded; processing starts. Idempotent. */
@@ -295,7 +277,7 @@ export function createComplaintService({ db, storage }: { db: Db; storage: Objec
           .where(
             and(
               eq(media.id, photoId),
-              eq(media.originalKey, complaintOriginalKey(order.id, photoId)),
+              like(media.originalKey, `%${complaintKeyEnd(order.id, photoId)}`),
             ),
           )
           .limit(1);
@@ -397,7 +379,7 @@ export function createComplaintService({ db, storage }: { db: Db; storage: Objec
             .where(
               and(
                 eq(media.id, mediaId),
-                eq(media.originalKey, complaintOriginalKey(order.id, mediaId)),
+                like(media.originalKey, `%${complaintKeyEnd(order.id, mediaId)}`),
                 inArray(media.status, ['processing', 'ready']),
                 isNull(media.attachedToId),
               ),

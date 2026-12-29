@@ -1237,7 +1237,7 @@ const NOTES: Record<string, string> = {
   [`POST ${Z}/test-point`]:
     'Which zone applies to an address. Inactive zones are listed in `covering` but never match.',
   [`POST ${R}/uploads/presign`]:
-    'Returns a presigned POST: upload the file to `upload.url` with `upload.fields` + `file` as form-data (needs MinIO running), then call Complete.',
+    'Returns a signed upload: PUT the file (body: binary) to `upload.url` with the headers in `upload.headers` and no Authorization (needs MinIO running), then call Complete.',
 };
 
 const IDS: Record<string, string> = {

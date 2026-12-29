@@ -56,6 +56,7 @@ import { createComboService } from '../services/combo.service.js';
 import { createCouponService } from '../services/coupon.service.js';
 import { createCustomerAddressService } from '../services/customer-address.service.js';
 import { processMedia } from '../services/image-processing.js';
+import { mediaFolder } from '../services/media.service.js';
 import { createMembershipService } from '../services/membership.service.js';
 import { refreshRatingStats } from '../services/review.service.js';
 import { distanceMeters } from '../utils/geo.js';
@@ -233,7 +234,7 @@ async function ensureCombo(
   const cheapest = Math.min(...choices.map((d) => d.priceOre));
   const cover = choices[0]!;
   const imageId = uuidv7();
-  const key = originalKey(restaurant.id, imageId);
+  const key = originalKey(await mediaFolder(db, restaurant.id), 'combo', imageId);
   const body = await storage.get(cover.photo!.key);
   await storage.put(key, body, 'image/webp');
   await db.insert(media).values({
