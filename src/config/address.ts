@@ -9,6 +9,8 @@ export const LOOKUP_RATE_PER_MIN = 60;
 
 /** Provider answers cached in Redis (query → results, id → address). */
 export const ADDRESS_CACHE_TTL_S = 24 * 60 * 60;
+/** The middle of a postcode hardly moves, and finding it takes several provider calls. */
+export const POSTCODE_AREA_CACHE_TTL_S = 30 * 24 * 60 * 60;
 
 /** Reverse geocoding only accepts an address this close to the position. */
 export const REVERSE_MAX_DISTANCE_M = 100;

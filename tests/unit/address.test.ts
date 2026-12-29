@@ -11,6 +11,7 @@ import {
   formatDanishAddress,
   normalizeDoor,
   normalizeFloor,
+  postcodeQuery,
   sanitizeAddressQuery,
 } from '../../src/utils/address.js';
 import { createSavedAddressBody, reverseQuery } from '../../src/validators/address.validators.js';
@@ -145,6 +146,35 @@ describe('DawaCompatibleProvider (contract)', () => {
     ]);
   });
 
+  it('postcodeArea: a home in the middle of the homes; none for a postcode without homes', async () => {
+    const home = (x: number, y: number) => ({
+      ...MINI,
+      postnr: '3000',
+      postnrnavn: 'Helsingør',
+      x,
+      y,
+    });
+    const town = Array.from({ length: 199 }, (_, i) => home(12.6, 56.03 + i / 10_000));
+    const { provider, fetchMock } = dawa((url) => {
+      if (url.searchParams.get('postnr') === '3790')
+        return respond(200, [home(14.9, 55.2), home(14.91, 55.21), home(14.7, 55.0)]);
+      if (url.searchParams.get('postnr') !== '3000') return respond(200, []);
+      // Most homes are in town; one far out must not pull the middle away.
+      return respond(200, url.searchParams.get('side') === '1' ? [...town, home(12.3, 55.9)] : []);
+    });
+    const area = await provider.postcodeArea('3000');
+    expect(area).toMatchObject({ postcode: '3000', city: 'Helsingør' });
+    expect(area!.location.lng).toBe(12.6);
+    expect(area!.location.lat).toBeCloseTo(56.04, 3);
+    const sides = () =>
+      fetchMock.mock.calls.splice(0).map(([u]) => new URL(String(u)).searchParams.get('side'));
+    expect(sides()).toEqual(['1', '15', '50']);
+    // A small postcode is on one page.
+    expect((await provider.postcodeArea('3790'))!.location).toEqual({ lat: 55.2, lng: 14.9 });
+    expect(await provider.postcodeArea('0999')).toBeNull();
+    expect(sides()).toEqual(['1', '1']);
+  });
+
   it('outages (5xx, auth errors, network, timeout, bad JSON) are "unavailable"', async () => {
     for (const handler of [
       () => respond(503),
@@ -257,6 +287,14 @@ describe('FailoverAddressProvider (circuit breaker)', () => {
 });
 
 describe('address rules', () => {
+  it('knows a postcode from a street', () => {
+    expect(postcodeQuery('2200')).toEqual({ code: '2200', city: '' });
+    expect(postcodeQuery('2200, København N')).toEqual({ code: '2200', city: 'København N' });
+    for (const q of ['220', '22000', 'Nørrebrogade 2200', '2200 Nørrebrogade 10', 'København']) {
+      expect(postcodeQuery(q), q).toBeNull();
+    }
+  });
+
   it('sanitises search text', () => {
     expect(sanitizeAddressQuery('  Søndergade\t1 <script>  ')).toBe('Søndergade 1 script');
     expect(sanitizeAddressQuery('Ny\u0000gade "2"; drop')).toBe('Ny gade 2 drop');

@@ -97,6 +97,24 @@ describe('lookups', () => {
     ).toBe(400);
   });
 
+  it('a postcode also gives the whole area, a street does not', async () => {
+    const area = async (q: string) =>
+      (await request(app).get('/api/v1/addresses/autocomplete').query({ q })).body.area;
+    const aarhus = {
+      text: '8000 Aarhus C',
+      postcode: '8000',
+      city: 'Aarhus C',
+      location: { lat: 56.153, lng: 10.203 },
+    };
+    expect(await area('8000')).toEqual(aarhus);
+    expect(await area('8000 aarhus')).toEqual(aarhus);
+    // A postcode without a sample address still has an area.
+    expect(await area('1050')).toMatchObject({ text: '1050 København K' });
+    for (const q of ['8000 Odense', '9999', 'Søndergade', 'Søndergade 8000']) {
+      expect(await area(q), q).toBeNull();
+    }
+  });
+
   it('resolve: the full address with coordinates', async () => {
     const res = await request(app).get(`/api/v1/addresses/resolve/${VEJLE.id}`);
     expect(res.status).toBe(200);

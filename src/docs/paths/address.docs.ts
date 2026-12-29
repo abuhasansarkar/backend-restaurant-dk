@@ -28,6 +28,16 @@ const SuggestionSchema = registry.register(
   }),
 );
 
+const AreaSchema = registry.register(
+  'PostcodeArea',
+  z.object({
+    text: z.string().openapi({ example: '2200 København N' }),
+    postcode: z.string(),
+    city: z.string(),
+    location: Point.openapi({ description: 'The middle of the area' }),
+  }),
+);
+
 const AddressSchema = registry.register(
   'DkAddress',
   z.object({
@@ -71,10 +81,14 @@ registry.registerPath({
   tags: ['Addresses'],
   summary: 'Address suggestions while typing (max 8)',
   description:
-    'At least 3 characters; 30 requests/min per IP; cached 24 h server-side. Cache-Control: private, max-age=300.',
+    'At least 3 characters; 30 requests/min per IP; cached 24 h server-side. Cache-Control: private, max-age=300. ' +
+    '`area` is the whole postcode when only a postcode was typed ("2200", "2200 København N"): use its location to list restaurants. An order still needs an address.',
   request: { query: autocompleteQuery },
   responses: {
-    200: { description: 'Suggestions', ...json(z.object({ items: z.array(SuggestionSchema) })) },
+    200: {
+      description: 'Suggestions',
+      ...json(z.object({ items: z.array(SuggestionSchema), area: AreaSchema.nullable() })),
+    },
     400: problemResponse('VALIDATION_FAILED / QUERY_TOO_SHORT'),
     ...rateLimited,
     ...unavailable,

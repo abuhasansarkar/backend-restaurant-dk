@@ -3,6 +3,7 @@ import { and, eq, notInArray, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import {
   ADDRESS_CACHE_TTL_S,
+  POSTCODE_AREA_CACHE_TTL_S,
   AUTOCOMPLETE_MAX_RESULTS,
   AUTOCOMPLETE_MIN_CHARS,
   GPS_ACCURACY_LIMIT_M,
@@ -18,10 +19,11 @@ import {
   type AddressProvider,
   type AddressSuggestion,
   type DkAddress,
+  type PostcodeArea,
 } from '../integrations/address/address-provider.js';
 import { postcodes } from '../models/addresses.js';
 import type { GeoPoint } from '../models/columns.js';
-import { sanitizeAddressQuery } from '../utils/address.js';
+import { postcodeQuery, sanitizeAddressQuery } from '../utils/address.js';
 import { AppError } from '../utils/errors.js';
 import { distanceMeters } from '../utils/geo.js';
 
@@ -52,6 +54,7 @@ async function cached<T>(
   redis: Redis,
   key: string,
   load: () => Promise<T | null>,
+  ttlS = ADDRESS_CACHE_TTL_S,
 ): Promise<T | null> {
   try {
     const hit = await redis.get(key);
@@ -61,7 +64,7 @@ async function cached<T>(
   }
   const value = await load();
   if (value !== null) {
-    redis.set(key, JSON.stringify(value), 'EX', ADDRESS_CACHE_TTL_S).catch((err: unknown) => {
+    redis.set(key, JSON.stringify(value), 'EX', ttlS).catch((err: unknown) => {
       logger.warn({ err }, 'Address cache write failed');
     });
   }
@@ -97,6 +100,28 @@ export function createAddressService({
           guarded(() => provider.autocomplete(q, { postcode, limit: AUTOCOMPLETE_MAX_RESULTS })),
         )) ?? []
       );
+    },
+
+    /**
+     * The whole postcode, when that is what the customer typed: they can look at restaurants
+     * before giving an address. Only an extra, so a failing lookup leaves the suggestions alone.
+     */
+    async postcodeArea(rawQuery: string): Promise<PostcodeArea | null> {
+      const typed = postcodeQuery(sanitizeAddressQuery(rawQuery));
+      if (!typed) return null;
+      try {
+        const area = await cached(
+          redis,
+          `addr:area:${typed.code}`,
+          () => provider.postcodeArea(typed.code),
+          POSTCODE_AREA_CACHE_TTL_S,
+        );
+        const lower = (s: string) => s.toLocaleLowerCase('da');
+        return area && lower(area.city).startsWith(lower(typed.city)) ? area : null;
+      } catch (err) {
+        logger.warn({ err: (err as Error).message }, 'Postcode area lookup failed');
+        return null;
+      }
     },
 
     resolve,

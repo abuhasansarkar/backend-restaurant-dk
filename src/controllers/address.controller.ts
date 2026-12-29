@@ -10,6 +10,7 @@ import type {
 } from '../validators/address.validators.js';
 import {
   addressView,
+  areaView,
   postcodeView,
   savedAddressView,
   suggestionView,
@@ -31,10 +32,13 @@ export function createAddressController({
   return {
     autocomplete: (async (req, res) => {
       const { q, postcode } = req.valid.query as AutocompleteQuery;
-      const items = await addresses.autocomplete(q, postcode);
+      const [items, area] = await Promise.all([
+        addresses.autocomplete(q, postcode),
+        addresses.postcodeArea(q),
+      ]);
       // What a person types is personal data: browsers may cache it, shared caches may not.
       res.set('Cache-Control', 'private, max-age=300');
-      res.json({ items: items.map(suggestionView) });
+      res.json({ items: items.map(suggestionView), area: area && areaView(area) });
     }) as RequestHandler,
 
     resolve: (async (req, res) => {

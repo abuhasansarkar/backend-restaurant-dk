@@ -31,6 +31,14 @@ export interface Postcode {
   municipalityCode: string | null;
 }
 
+/** A whole postcode, to look around in before the exact address is known. */
+export interface PostcodeArea {
+  postcode: string;
+  city: string;
+  /** The middle of the area. */
+  location: GeoPoint;
+}
+
 /** The address service could not be reached (network, timeout, 5xx): try again or fall back. */
 export class AddressProviderUnavailableError extends Error {
   constructor(message = 'Address provider unavailable') {
@@ -47,6 +55,8 @@ export interface AddressProvider {
   resolve(id: string): Promise<DkAddress | null>;
   /** The nearest address to a point, however far; the caller applies the distance rule. */
   reverse(point: GeoPoint): Promise<DkAddress | null>;
+  /** null = no such postcode, or one without an area (used by a single company). */
+  postcodeArea(code: string): Promise<PostcodeArea | null>;
   /** The official postcode list (for the `postcodes` table). */
   listPostcodes(): Promise<Postcode[]>;
 }
@@ -64,6 +74,9 @@ export class UnconfiguredAddressProvider implements AddressProvider {
     return Promise.resolve().then(() => this.fail());
   }
   reverse(): Promise<DkAddress | null> {
+    return Promise.resolve().then(() => this.fail());
+  }
+  postcodeArea(): Promise<PostcodeArea | null> {
     return Promise.resolve().then(() => this.fail());
   }
   listPostcodes(): Promise<Postcode[]> {

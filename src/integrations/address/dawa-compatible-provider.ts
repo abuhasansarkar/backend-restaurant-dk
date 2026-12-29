@@ -17,6 +17,11 @@ import {
  * (`https://api.danskadresseapi.dk/dawa`, `Authorization: Bearer <live key>`): same field names,
  * DAR UUIDs, WGS84 x/y; unknown or malformed ids answer 404; points outside its bounds answer 400.
  */
+/** Homes looked at to find the middle of a postcode: page 1 and others far apart, as neighbours come together. */
+const AREA_SAMPLE = { more: [15, 50], size: 200 };
+
+const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+
 export interface DawaCompatibleOptions {
   baseUrl: string;
   apiKey?: string;
@@ -167,6 +172,33 @@ export class DawaCompatibleProvider implements AddressProvider {
       { nullOn400: true },
     );
     return m ? toAddress(m) : null;
+  }
+
+  /**
+   * The middle of the homes, not of the map: the service's own centre lies in the sea for coastal
+   * postcodes and often far from the town (Helsingør: 4 % of homes within 3 km, against 96 %).
+   */
+  async postcodeArea(code: string) {
+    const page = async (side: number) =>
+      (await this.get<DawaMini[]>(
+        '/adgangsadresser',
+        { postnr: code, struktur: 'mini', per_side: String(AREA_SAMPLE.size), side: String(side) },
+        { nullOn400: true },
+      )) ?? [];
+    const first = await page(1);
+    // A full page means there are more homes.
+    const more =
+      first.length < AREA_SAMPLE.size ? [] : await Promise.all(AREA_SAMPLE.more.map(page));
+    const homes = [first, ...more]
+      .flat()
+      .filter((a) => typeof a.x === 'number' && typeof a.y === 'number');
+    if (!homes.length) return null;
+    const lng = median(homes.map((a) => a.x));
+    const lat = median(homes.map((a) => a.y));
+    // One degree of longitude is about 0.56 degree of latitude here.
+    const off = (a: DawaMini) => Math.hypot(a.y - lat, (a.x - lng) * 0.56);
+    const home = homes.reduce((best, a) => (off(a) < off(best) ? a : best));
+    return { postcode: code, city: home.postnrnavn, location: { lat: home.y, lng: home.x } };
   }
 
   async listPostcodes(): Promise<Postcode[]> {

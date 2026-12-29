@@ -68,6 +68,9 @@ export class FailoverAddressProvider implements AddressProvider {
   reverse(...args: Parameters<AddressProvider['reverse']>) {
     return this.call((p) => p.reverse(...args));
   }
+  postcodeArea(code: string) {
+    return this.call((p) => p.postcodeArea(code));
+  }
   listPostcodes() {
     return this.call((p) => p.listPostcodes());
   }

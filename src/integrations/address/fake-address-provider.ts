@@ -47,6 +47,37 @@ export const FAKE_POSTCODES: Postcode[] = [
   municipalityCode: municipalityCode!,
 }));
 
+/** Roughly the middle of each postcode. */
+const FAKE_CENTRES: Record<string, [number, number]> = {
+  1050: [55.681, 12.585],
+  1165: [55.679, 12.572],
+  1620: [55.6735, 12.556],
+  2000: [55.6785, 12.525],
+  2100: [55.706, 12.577],
+  2200: [55.694, 12.549],
+  2300: [55.649, 12.6],
+  2400: [55.708, 12.53],
+  2450: [55.65, 12.54],
+  2500: [55.661, 12.505],
+  2800: [55.775, 12.5],
+  2900: [55.73, 12.57],
+  3000: [56.03, 12.59],
+  3700: [55.1, 14.71],
+  4000: [55.642, 12.08],
+  5000: [55.398, 10.388],
+  5200: [55.394, 10.34],
+  6000: [55.49, 9.47],
+  6700: [55.47, 8.45],
+  7100: [55.71, 9.54],
+  8000: [56.153, 10.203],
+  8200: [56.19, 10.19],
+  8210: [56.165, 10.15],
+  8260: [56.125, 10.16],
+  8900: [56.46, 10.036],
+  9000: [57.04, 9.92],
+  9220: [57.03, 9.99],
+};
+
 const city = (postcode: string) => FAKE_POSTCODES.find((p) => p.code === postcode)!;
 const fakeId = (n: number) => `0000a0de-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -134,6 +165,13 @@ export class FakeAddressProvider implements AddressProvider {
         best = a;
     }
     return best;
+  }
+
+  async postcodeArea(code: string) {
+    this.check();
+    const centre = FAKE_CENTRES[code];
+    if (!centre) return null;
+    return { postcode: code, city: city(code).name, location: { lat: centre[0], lng: centre[1] } };
   }
 
   async listPostcodes() {
