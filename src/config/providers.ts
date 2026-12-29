@@ -23,7 +23,7 @@ import {
 import { DawaCompatibleProvider } from '../integrations/address/dawa-compatible-provider.js';
 import { FailoverAddressProvider } from '../integrations/address/failover-provider.js';
 import { FakeAddressProvider } from '../integrations/address/fake-address-provider.js';
-import { SmtpMailer, type Mailer } from '../integrations/email/mailer.js';
+import { SmtpMailer } from '../integrations/email/mailer.js';
 import {
   HibpBreachChecker,
   NoopBreachChecker,
@@ -91,8 +91,22 @@ export function createBreachChecker(env: Env): PasswordBreachChecker {
   return env.HIBP_ENABLED ? new HibpBreachChecker() : new NoopBreachChecker();
 }
 
-export function createMailer(env: Env): Mailer {
-  return new SmtpMailer(env.SMTP_URL, env.EMAIL_FROM);
+export type MailEnv = Pick<
+  Env,
+  'SMTP_HOST' | 'SMTP_PORT' | 'SMTP_USER' | 'SMTP_PASSWORD' | 'SMTP_URL' | 'EMAIL_FROM'
+>;
+export function createMailer(env: MailEnv): SmtpMailer {
+  return new SmtpMailer(
+    env.SMTP_HOST
+      ? {
+          host: env.SMTP_HOST,
+          port: env.SMTP_PORT,
+          user: env.SMTP_USER ?? '',
+          password: env.SMTP_PASSWORD ?? '',
+        }
+      : env.SMTP_URL,
+    env.EMAIL_FROM,
+  );
 }
 
 export function createCvrProvider(env: Env): CvrProvider {

@@ -92,8 +92,6 @@ describe('production configuration', () => {
     ['CORS_ORIGINS', undefined],
     ['CORS_ORIGINS', '*'],
     ['CORS_ORIGINS', 'https://example.dk/'],
-    ['SMTP_URL', undefined],
-    ['SMTP_URL', 'smtp://user:pass@mail.example.dk:587'],
     ['EMAIL_FROM', undefined],
     ['EMAIL_LEGAL_FOOTER', undefined],
     ['SALES_INBOX_EMAIL', undefined],
@@ -112,6 +110,16 @@ describe('production configuration', () => {
       return [...(err as Error).message.matchAll(/- ([A-Z0-9_]+):/g)].map((m) => m[1]);
     }
   };
+
+  it('takes the SMTP login as plain values, and only sends mail over TLS', () => {
+    const login = { SMTP_HOST: 'smtp.example', SMTP_USER: 'a@b.dk', SMTP_PASSWORD: 'p@ss:/#%w' };
+    const env = loadEnv({ ...production, SMTP_URL: '', ...login, SMTP_PORT: '' });
+    expect(env).toMatchObject({ ...login, SMTP_PORT: 465 });
+    expect(refused({ SMTP_URL: '' })).toEqual(['SMTP_HOST']);
+    expect(refused({ SMTP_URL: 'smtp://user:pass@mail.example.dk:587' })).toEqual(['SMTP_HOST']);
+    expect(refused({ ...login, SMTP_PASSWORD: '' })).toEqual(['SMTP_PASSWORD']);
+    expect(refused({ ...login, SMTP_USER: '' })).toEqual(['SMTP_USER']);
+  });
 
   it('Cloudflare R2 needs a private and a public bucket and its keys', () => {
     const r2 = {

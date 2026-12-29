@@ -84,7 +84,16 @@ const envSchema = z.object({
     .transform((value) => (value ? value : undefined)),
 
   // --- Messaging ---
-  SMTP_URL: z.string().default('smtp://localhost:1025'),
+  /**
+   * The mail provider's SMTP login (production: SendPulse). Set as plain values, exactly as the
+   * provider shows them. Port 465 is TLS from the start, any other port must upgrade to TLS.
+   */
+  SMTP_HOST: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  SMTP_PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535).default(465)),
+  SMTP_USER: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  SMTP_PASSWORD: z.preprocess(emptyToUndefined, z.string().optional()),
+  /** The same in one address (Mailpit locally). Not used when SMTP_HOST is set. */
+  SMTP_URL: z.preprocess(emptyToUndefined, z.string().default('smtp://localhost:1025')),
   EMAIL_FROM: z.string().default('Restaurant DK <no-reply@localhost>'),
   /** "console" only logs (refused in production); "gatewayapi" or "twilio" send for real. */
   SMS_PROVIDER: z.enum(['console', 'gatewayapi', 'twilio']).default('console'),
@@ -284,6 +293,13 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
       }
     }
   }
+  if (env.SMTP_HOST && (!env.SMTP_USER || !env.SMTP_PASSWORD)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: [env.SMTP_USER ? 'SMTP_PASSWORD' : 'SMTP_USER'],
+      message: 'required when SMTP_HOST is set',
+    });
+  }
   if (env.ADDRESS_PROVIDER === 'dawa-compatible' && !env.ADDRESS_API_URL) {
     ctx.addIssue({
       code: 'custom',
@@ -453,9 +469,11 @@ const refinedEnvSchema = envSchema.superRefine((env, ctx) => {
     'must list https origins without a path, e.g. https://example.dk',
   );
   refuse(
-    'SMTP_URL',
-    !/^smtps:\/\//.test(env.SMTP_URL) && !/^smtp:\/\/.*[?&]requireTLS=true\b/.test(env.SMTP_URL),
-    'must use TLS in production: smtps://… or smtp://…?requireTLS=true',
+    'SMTP_HOST',
+    !env.SMTP_HOST &&
+      !/^smtps:\/\//.test(env.SMTP_URL) &&
+      !/^smtp:\/\/.*[?&]requireTLS=true\b/.test(env.SMTP_URL),
+    'set SMTP_HOST, SMTP_USER and SMTP_PASSWORD (or an SMTP_URL that uses TLS: smtps://…)',
   );
   refuse('EMAIL_FROM', /@localhost\b/.test(env.EMAIL_FROM), 'is the development address');
   refuse(
