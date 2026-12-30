@@ -490,13 +490,16 @@ describe('activity endpoints', () => {
 
   it('paginates with a cursor without gaps or duplicates', async () => {
     const entityId = uuidv7();
-    for (let i = 0; i < 7; i++) {
-      await recordAudit(infra.deps.db, ctxOf(uuidv7(), 'system'), {
-        action: `page.${i}`,
-        entity: 'paging',
-        entityId,
-      });
-    }
+    // One transaction: every row gets the same microsecond, which a Date cannot hold.
+    await infra.deps.db.transaction(async (tx) => {
+      for (let i = 0; i < 7; i++) {
+        await recordAudit(tx, ctxOf(uuidv7(), 'system'), {
+          action: `page.${i}`,
+          entity: 'paging',
+          entityId,
+        });
+      }
+    });
     const auth = await bearer((await createUser('pager')).id, 'super');
     const seen: string[] = [];
     let cursor: string | null = null;

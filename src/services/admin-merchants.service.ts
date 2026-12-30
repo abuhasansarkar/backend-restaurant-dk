@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, or, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import { merchantMemberships, merchants, restaurants, type Merchant } from '../models/merchants.js';
 import {
@@ -8,7 +8,7 @@ import {
   type ApplicationStatus,
 } from '../models/onboarding.js';
 import { users } from '../models/users.js';
-import { decodeCursor, encodeCursor } from '../utils/cursor.js';
+import { afterCursor, decodeCursor, encodeCursor } from '../utils/cursor.js';
 import { AppError, Errors } from '../utils/errors.js';
 import type { AccessService } from './access.service.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
@@ -79,12 +79,7 @@ export function createAdminMerchantsService({
       if (q.cursor) {
         const c = decodeCursor(q.cursor);
         if (!c) throw Err.invalidCursor();
-        conditions.push(
-          or(
-            gt(merchantApplications.createdAt, c.createdAt),
-            and(eq(merchantApplications.createdAt, c.createdAt), gt(merchantApplications.id, c.id)),
-          )!,
-        );
+        conditions.push(afterCursor(merchantApplications, c, 'asc'));
       }
       const rows = await db
         .select({ application: merchantApplications, merchant: merchants })

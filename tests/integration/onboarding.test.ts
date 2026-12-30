@@ -1,6 +1,6 @@
-import { eq, isNull } from 'drizzle-orm';
+import { eq, isNull, sql } from 'drizzle-orm';
 import type { Express } from 'express';
-import request from 'supertest';
+import request, { type Response } from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MERCHANT_TERMS_VERSION } from '../../src/config/onboarding.js';
@@ -10,7 +10,7 @@ import { MemoryMailer } from '../../src/integrations/email/mailer.js';
 import { auditLogs } from '../../src/models/audit.js';
 import { openingHours } from '../../src/models/hours.js';
 import { merchants, restaurants } from '../../src/models/merchants.js';
-import { posDevices, termsAcceptances } from '../../src/models/onboarding.js';
+import { merchantApplications, posDevices, termsAcceptances } from '../../src/models/onboarding.js';
 import { outbox } from '../../src/models/platform.js';
 import { users, type AdminRole } from '../../src/models/users.js';
 import { createAccessService, type AccessService } from '../../src/services/access.service.js';
@@ -400,6 +400,36 @@ describe('sold-terminal import', () => {
 });
 
 describe('admin review', () => {
+  it('pages through the queue without skipping applications of the same microsecond', async () => {
+    const { owner, merchantId } = await approvedMerchant();
+    const added = await infra.deps.db
+      .insert(merchantApplications)
+      .values(
+        Array.from({ length: 5 }, () => ({
+          merchantId,
+          submittedBy: owner.id,
+          status: 'rejected' as const,
+          checklist: {} as never,
+          createdAt: sql`date_trunc('second', now()) + interval '123456 microseconds'`,
+        })),
+      )
+      .returning({ id: merchantApplications.id });
+    const seen: string[] = [];
+    let cursor: string | null = '';
+    while (cursor !== null) {
+      const page: Response = await request(app)
+        .get(
+          `/api/v1/admin/merchant-applications?status=rejected&limit=2${cursor && `&cursor=${cursor}`}`,
+        )
+        .set('Authorization', salesAuth);
+      expect(page.status).toBe(200);
+      seen.push(...page.body.items.map((a: { id: string }) => a.id));
+      cursor = page.body.nextCursor;
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen).toEqual(expect.arrayContaining(added.map((a) => a.id)));
+  });
+
   it('lists, shows matches, approves with the required checks, and enables restaurants', async () => {
     const owner = await createUser('reviewed');
     const cvr = nextCvr();

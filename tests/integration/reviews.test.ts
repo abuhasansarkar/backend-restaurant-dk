@@ -1,6 +1,6 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Express } from 'express';
-import request from 'supertest';
+import request, { type Response } from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { REVIEW_EVENTS } from '../../src/config/reviews.js';
 import { menuItems } from '../../src/models/menu.js';
@@ -412,13 +412,22 @@ describe('reviews · rating', () => {
     const list = await request(app).get(`/api/v1/restaurants/${s.slug}/reviews?limit=2`);
     expect(list.body.rating).toEqual({ average: 4.2, count: 5 });
     expect(list.body.items).toHaveLength(2);
-    // Paging: newest first, no overlap.
-    const next = await request(app).get(
-      `/api/v1/restaurants/${s.slug}/reviews?limit=2&cursor=${list.body.nextCursor}`,
-    );
-    expect(next.body.items).toHaveLength(2);
-    const seen = [...list.body.items, ...next.body.items].map((r: { id: string }) => r.id);
-    expect(new Set(seen).size).toBe(4);
+    // Paging: every review once, also when they share a microsecond.
+    await infra.deps.db
+      .update(reviews)
+      .set({ createdAt: sql`date_trunc('second', now()) + interval '123456 microseconds'` })
+      .where(eq(reviews.restaurantId, s.id));
+    const seen: string[] = [];
+    let cursor: string | null = '';
+    while (cursor !== null) {
+      const page: Response = await request(app).get(
+        `/api/v1/restaurants/${s.slug}/reviews?limit=2${cursor && `&cursor=${cursor}`}`,
+      );
+      expect(page.status).toBe(200);
+      seen.push(...page.body.items.map((r: { id: string }) => r.id));
+      cursor = page.body.nextCursor;
+    }
+    expect([...seen].sort()).toEqual([...ids, fifth.body.id].sort());
 
     // The discovery card carries it too.
     const cards = await request(app).get('/api/v1/restaurants').query({

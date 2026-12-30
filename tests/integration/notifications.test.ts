@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -293,6 +293,33 @@ describe('notifications · customer journey', () => {
     const all = await c.call('post', '/me/notifications/read', { all: true });
     expect(all.body).toEqual({ updated: 1, unread: 0 });
     expect((await request(app).get('/api/v1/me/notifications')).status).toBe(401);
+  });
+
+  it('in-app list: the next page starts right after the last one, also within one microsecond', async () => {
+    const c = await customer();
+    // One statement: all rows share the same microsecond.
+    const rows = await infra.deps.db
+      .insert(notifications)
+      .values(
+        Array.from({ length: 35 }, (_, i) => ({
+          eventKey: `test:paging-${i}`,
+          userId: c.user.id,
+          recipient: `user:${c.user.id}`,
+          channel: 'in_app' as const,
+          templateKey: 'order.accepted',
+          locale: 'da' as const,
+          payload: {},
+          status: 'sent' as const,
+          createdAt: sql`date_trunc('second', now()) + interval '123456 microseconds'`,
+        })),
+      )
+      .returning({ id: notifications.id });
+    const first = await c.call('get', '/me/notifications');
+    expect(first.body.items).toHaveLength(30);
+    const second = await c.call('get', `/me/notifications?cursor=${first.body.nextCursor}`);
+    expect(second.body.nextCursor).toBeNull();
+    const seen = [...first.body.items, ...second.body.items].map((n: { id: string }) => n.id);
+    expect(seen.sort()).toEqual(rows.map((r) => r.id).sort());
   });
 
   it('guest: language from the checkout, SMS only (no email, no in-app); push by guest cookie', async () => {

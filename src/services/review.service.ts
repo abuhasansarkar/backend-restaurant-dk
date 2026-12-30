@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../config/db.js';
 import {
   FAVORITES_MAX,
@@ -26,6 +26,7 @@ import {
 } from '../models/reviews.js';
 import { adminUsers, users } from '../models/users.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
+import { afterCursor } from '../utils/cursor.js';
 import { AppError, Errors, getPgErrorCode } from '../utils/errors.js';
 import { recordAudit, type AuditContext } from './audit.service.js';
 import { attachedMedia } from './media.service.js';
@@ -215,13 +216,7 @@ export function createReviewService({ db }: { db: Db }) {
       .from(reviews)
       .where(
         after
-          ? and(
-              where,
-              or(
-                lt(reviews.createdAt, after.at),
-                and(eq(reviews.createdAt, after.at), lt(reviews.id, after.id)),
-              ),
-            )
+          ? and(where, afterCursor(reviews, { createdAt: after.at, id: after.id }, 'desc'))
           : where,
       )
       .orderBy(desc(reviews.createdAt), desc(reviews.id))

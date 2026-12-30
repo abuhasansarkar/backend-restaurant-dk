@@ -1,10 +1,10 @@
-import { and, desc, eq, gte, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
 import type { Request } from 'express';
 import { AUDIT_REDACT_KEY, REDACTED } from '../config/audit.js';
 import type { Db } from '../config/db.js';
 import { auditLogs, type AuditLog } from '../models/audit.js';
 import { users } from '../models/users.js';
-import { decodeCursor, encodeCursor } from '../utils/cursor.js';
+import { afterCursor, decodeCursor, encodeCursor } from '../utils/cursor.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 
 /** Who did it and from where. Built once per request with `auditContextFromRequest`. */
@@ -155,12 +155,7 @@ export async function queryAuditLogs(db: Db, q: AuditQuery) {
   if (q.merchantId) conditions.push(eq(auditLogs.merchantId, q.merchantId));
   if (q.restaurantId) conditions.push(eq(auditLogs.restaurantId, q.restaurantId));
   if (q.cursor) {
-    conditions.push(
-      or(
-        lt(auditLogs.createdAt, q.cursor.createdAt),
-        and(eq(auditLogs.createdAt, q.cursor.createdAt), lt(auditLogs.id, q.cursor.id)),
-      )!,
-    );
+    conditions.push(afterCursor(auditLogs, q.cursor, 'desc'));
   }
 
   const rows = await db

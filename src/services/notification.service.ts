@@ -1,6 +1,6 @@
 import { expoEnabled } from '../config/mobile-features.js';
 import { nativeTargets, sendNative } from './native.service.js';
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../config/db.js';
 import { logger } from '../config/logger.js';
@@ -29,7 +29,7 @@ import { users, type Locale } from '../models/users.js';
 import type { RealtimeEmitter } from '../realtime/emitter.js';
 import { ROOMS } from '../realtime/socket.js';
 import { sha256 } from '../utils/crypto.js';
-import { decodeCursor, encodeCursor } from '../utils/cursor.js';
+import { afterCursor, decodeCursor, encodeCursor } from '../utils/cursor.js';
 import { AppError, Errors } from '../utils/errors.js';
 import {
   isTemplateKey,
@@ -422,12 +422,7 @@ export function createNotificationService({ db }: { db: Db }) {
           and(
             eq(notifications.userId, userId),
             eq(notifications.channel, 'in_app'),
-            pos
-              ? or(
-                  lt(notifications.createdAt, pos.createdAt),
-                  and(eq(notifications.createdAt, pos.createdAt), lt(notifications.id, pos.id)),
-                )
-              : undefined,
+            pos ? afterCursor(notifications, pos, 'desc') : undefined,
           ),
         )
         .orderBy(desc(notifications.createdAt), desc(notifications.id))
