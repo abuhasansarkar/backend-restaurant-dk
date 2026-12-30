@@ -20,7 +20,7 @@ export const uploadCorsRules = (origins: string[]) => [
 /**
  * Dev/test setup (F07 §12) for MinIO: the bucket (or both), public read for `public/*` only, CORS
  * for browser uploads and a lifecycle backstop for originals. In production this is set by hand,
- * see LAUNCH.md. Steps a store does not implement are skipped.
+ * see deploy/LAUNCH.md. Steps a store does not implement are skipped.
  */
 export async function setupBucket(storage: S3ObjectStorage, corsOrigins: string[]) {
   const { client, bucket, publicBucket } = storage;
