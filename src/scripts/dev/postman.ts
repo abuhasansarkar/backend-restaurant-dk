@@ -1,8 +1,8 @@
 import 'dotenv/config';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { MERCHANT_TERMS_VERSION } from '../config/onboarding.js';
-import { buildOpenApiDocument } from '../docs/openapi.js';
+import { MERCHANT_TERMS_VERSION } from '../../config/onboarding.js';
+import { buildOpenApiDocument } from '../../docs/openapi.js';
 import { addTests, COLLECTION_CHECKS, type OpenApiDoc, type PostmanItem } from './postman-tests.js';
 import { addExamples, addNeeds, assignIds } from './postman-examples.js';
 import { productionSafeFolder } from './postman-extras.js';
@@ -45,7 +45,7 @@ interface Operation {
   responses?: Record<string, unknown>;
 }
 
-const OUT = resolve(import.meta.dirname, '../../../restaurant-dk.postman_collection.json');
+const OUT = resolve(import.meta.dirname, '../../../../restaurant-dk.postman_collection.json');
 const option = process.argv.indexOf('--examples');
 const REPORT = option > 0 ? process.argv[option + 1] : undefined;
 const baseUrl = `http://localhost:${process.env.PORT ?? 4000}`;

@@ -14,28 +14,28 @@ import 'dotenv/config';
 import { hash } from '@node-rs/argon2';
 import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import { ORDER_NUMBER_START } from '../config/checkout.js';
-import { createDb, createPool, type Db } from '../config/db.js';
-import { loadEnv } from '../config/env.js';
-import { originalKey } from '../config/media.js';
-import { createAddressProvider, createObjectStorage } from '../config/providers.js';
-import { createRedis } from '../config/redis.js';
-import { FAKE_ADDRESSES } from '../integrations/address/fake-address-provider.js';
-import { UnconfiguredAddressProvider } from '../integrations/address/address-provider.js';
-import type { ObjectStorage } from '../integrations/storage/object-storage.js';
-import { complaints } from '../models/admin.js';
-import { combos } from '../models/combos.js';
-import { coupons } from '../models/coupons.js';
+import { ORDER_NUMBER_START } from '../../config/checkout.js';
+import { createDb, createPool, type Db } from '../../config/db.js';
+import { loadEnv } from '../../config/env.js';
+import { originalKey } from '../../config/media.js';
+import { createAddressProvider, createObjectStorage } from '../../config/providers.js';
+import { createRedis } from '../../config/redis.js';
+import { FAKE_ADDRESSES } from '../../integrations/address/fake-address-provider.js';
+import { UnconfiguredAddressProvider } from '../../integrations/address/address-provider.js';
+import type { ObjectStorage } from '../../integrations/storage/object-storage.js';
+import { complaints } from '../../models/admin.js';
+import { combos } from '../../models/combos.js';
+import { coupons } from '../../models/coupons.js';
 import {
   deliveryAssignments,
   deliveryStatusHistory,
   driverShifts,
   paymentTransactions,
   type AssignmentStatus,
-} from '../models/delivery.js';
-import { media } from '../models/media.js';
-import { itemVariants, menuCategories, menuItemAllergens, menuItems } from '../models/menu.js';
-import { merchants, restaurants, type StaffRole } from '../models/merchants.js';
+} from '../../models/delivery.js';
+import { media } from '../../models/media.js';
+import { itemVariants, menuCategories, menuItemAllergens, menuItems } from '../../models/menu.js';
+import { merchants, restaurants, type StaffRole } from '../../models/merchants.js';
 import {
   checkouts,
   orderItems,
@@ -44,25 +44,25 @@ import {
   restaurantOrderCounters,
   restaurantOrders,
   type OrderStatus,
-} from '../models/orders.js';
-import { favorites, reviews } from '../models/reviews.js';
-import { customerAddresses } from '../models/addresses.js';
-import { customers, users } from '../models/users.js';
-import { deliveryZones } from '../models/zones.js';
-import { createAccessService } from '../services/access.service.js';
-import { createAddressService } from '../services/address.service.js';
-import { SYSTEM_ACTOR } from '../services/audit.service.js';
-import { createComboService } from '../services/combo.service.js';
-import { createCouponService } from '../services/coupon.service.js';
-import { createCustomerAddressService } from '../services/customer-address.service.js';
-import { processMedia } from '../services/image-processing.js';
-import { mediaFolder } from '../services/media.service.js';
-import { createMembershipService } from '../services/membership.service.js';
-import { refreshRatingStats } from '../services/review.service.js';
-import { distanceMeters } from '../utils/geo.js';
-import { formatOrderNumber, orderPrefix } from '../utils/order-number.js';
-import { createComboBody } from '../validators/combo.validators.js';
-import { createCouponBody } from '../validators/coupon.validators.js';
+} from '../../models/orders.js';
+import { favorites, reviews } from '../../models/reviews.js';
+import { customerAddresses } from '../../models/addresses.js';
+import { customers, users } from '../../models/users.js';
+import { deliveryZones } from '../../models/zones.js';
+import { createAccessService } from '../../services/access.service.js';
+import { createAddressService } from '../../services/address.service.js';
+import { SYSTEM_ACTOR } from '../../services/audit.service.js';
+import { createComboService } from '../../services/combo.service.js';
+import { createCouponService } from '../../services/coupon.service.js';
+import { createCustomerAddressService } from '../../services/customer-address.service.js';
+import { processMedia } from '../../services/image-processing.js';
+import { mediaFolder } from '../../services/media.service.js';
+import { createMembershipService } from '../../services/membership.service.js';
+import { refreshRatingStats } from '../../services/review.service.js';
+import { distanceMeters } from '../../utils/geo.js';
+import { formatOrderNumber, orderPrefix } from '../../utils/order-number.js';
+import { createComboBody } from '../../validators/combo.validators.js';
+import { createCouponBody } from '../../validators/coupon.validators.js';
 import { DEMO, demoStaffEmail } from './demo-data.js';
 
 /* eslint-disable no-console -- CLI output */

@@ -1,8 +1,8 @@
 import 'dotenv/config';
-import { loadEnv } from '../config/env.js';
-import { createObjectStorage } from '../config/providers.js';
-import { setupBucket } from '../integrations/storage/bucket-setup.js';
-import { S3ObjectStorage } from '../integrations/storage/object-storage.js';
+import { loadEnv } from '../../config/env.js';
+import { createObjectStorage } from '../../config/providers.js';
+import { setupBucket } from '../../integrations/storage/bucket-setup.js';
+import { S3ObjectStorage } from '../../integrations/storage/object-storage.js';
 
 /* eslint-disable no-console -- CLI output */
 

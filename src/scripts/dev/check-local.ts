@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
-import { loadEnv } from '../config/env.js';
-import { createMailer, createObjectStorage } from '../config/providers.js';
+import { loadEnv } from '../../config/env.js';
+import { createMailer, createObjectStorage } from '../../config/providers.js';
 
 // This smoke test writes one disposable object and one message to local Mailpit.
 const env = loadEnv(parseEnv(readFileSync('.env', 'utf8')));

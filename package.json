@@ -10,11 +10,11 @@
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/server.ts",
     "infra:local": "docker compose -f docker-compose.yml -f compose.local.yml up -d --wait",
-    "check:local": "tsx src/scripts/check-local.ts",
+    "check:local": "tsx src/scripts/dev/check-local.ts",
     "check:launch": "tsx src/scripts/check-launch.ts",
     "check:services": "tsx src/scripts/check-services.ts",
     "dev:worker": "tsx watch --clear-screen=false src/worker.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "start:worker": "node dist/worker.js",
     "typecheck": "tsc --noEmit",
@@ -30,12 +30,12 @@
     "db:studio": "drizzle-kit studio",
     "admin:create": "tsx src/scripts/create-admin.ts",
     "admin:create:prod": "node dist/scripts/create-admin.js",
-    "storage:setup": "tsx src/scripts/setup-storage.ts",
-    "db:seed:dev": "tsx src/scripts/seed-dev.ts",
-    "db:seed:food": "tsx src/scripts/seed-food.ts",
-    "db:seed:ecosystem": "tsx src/scripts/seed-ecosystem.ts",
+    "storage:setup": "tsx src/scripts/dev/setup-storage.ts",
+    "db:seed:dev": "tsx src/scripts/dev/seed-dev.ts",
+    "db:seed:food": "tsx src/scripts/dev/seed-food.ts",
+    "db:seed:ecosystem": "tsx src/scripts/dev/seed-ecosystem.ts",
     "postcodes:sync": "tsx src/scripts/sync-postcodes.ts",
-    "postman": "tsx src/scripts/postman.ts"
+    "postman": "tsx src/scripts/dev/postman.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",

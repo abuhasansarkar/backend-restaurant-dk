@@ -1,7 +1,11 @@
+.git
+.github
 node_modules
 dist
 coverage
 tests
+deploy
+unnecessary
 .env
 .env.*
 *.log
