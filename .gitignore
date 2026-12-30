@@ -1,8 +1,28 @@
+# Installed and generated
 node_modules/
 dist/
 coverage/
+*.tsbuildinfo
+*.log
+
+# Settings with secrets; only the empty examples go to GitHub
 .env
 .env.*
 !.env.example
 !.env.production.example
-*.log
+*.pem
+*.key
+*.p8
+
+# Old notes the code does not need: kept on this computer only
+unnecessary/
+
+# Database backups
+*.dump
+*.bak
+
+# Editor and system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
