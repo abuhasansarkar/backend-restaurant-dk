@@ -58,7 +58,7 @@ import { recordCollection } from './payment-collect.js';
  */
 
 export { DELIVERY_EVENTS } from '../config/delivery.js';
-export { activeDeliveries, type DeliverySummary } from './delivery-read.js';
+export type { DeliverySummary } from './delivery-read.js';
 export { PAYMENT_EVENTS } from '../config/payments.js';
 
 export const DeliveryErrors = {

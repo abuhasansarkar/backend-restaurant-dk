@@ -10,20 +10,6 @@ export const COMBO_CHOICES_PER_SLOT = { min: 1, max: 50 } as const;
 /** min_select / max_select of a slot: 1 ≤ min ≤ max ≤ 5. */
 export const COMBO_SLOT_SELECT_MAX = 5;
 
-/** Merchant-facing error codes. */
-export const COMBO_ERRORS = {
-  invalid: 'COMBO_INVALID',
-  limit: 'COMBO_LIMIT',
-} as const;
-
-/** Why a combo line cannot be ordered as chosen (cart issue reason, `MODIFIER_INVALID`). */
-export const COMBO_CHOICE_REASONS = [
-  'SLOT_MIN',
-  'SLOT_MAX',
-  'CHOICE_REMOVED',
-  'REPEAT_NOT_ALLOWED',
-] as const;
-
 /** What a cart line stores: the picked choice and how many of it, per slot. */
 export interface ComboChoicePick {
   slotId: string;

@@ -1,5 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import { restaurants } from '../models/merchants.js';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { orderMessages, type MessageSender } from '../models/messages.js';
 import {
   orderChanges,
@@ -7,7 +6,6 @@ import {
   orderItems,
   orderStatusHistory,
   payments,
-  restaurantOrders,
   type OrderChange,
   type OrderItem,
   type OrderItemModifier,
@@ -82,15 +80,6 @@ export async function loadOrderParts(
       restaurant: unreadFrom(order.id, 'restaurant'),
     },
   }));
-}
-
-/** Orders by a condition, with the restaurant slug. */
-export async function selectOrdersWithSlug(db: DbOrTx, where: SQL | undefined) {
-  return db
-    .select({ order: restaurantOrders, slug: restaurants.slug })
-    .from(restaurantOrders)
-    .leftJoin(restaurants, eq(restaurants.id, restaurantOrders.restaurantId))
-    .where(where);
 }
 
 export async function statusHistory(db: DbOrTx, orderId: string): Promise<StatusHistoryRow[]> {
