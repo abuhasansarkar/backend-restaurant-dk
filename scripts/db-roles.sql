@@ -27,6 +27,11 @@ END $$;
 -- Only the owner creates objects in the schema.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO rdk_migrator;
+-- Every migration run asks for its journal schema ("create if not exists"), which needs this right.
+DO $$
+BEGIN
+  EXECUTE format('GRANT CREATE ON DATABASE %I TO rdk_migrator', current_database());
+END $$;
 GRANT USAGE ON SCHEMA public TO rdk_app;
 
 -- The migrator owns the app's tables, sequences and functions (extension objects stay as they are).
@@ -72,17 +77,17 @@ BEGIN
   END LOOP;
 END $$;
 
--- The drizzle migrations journal (schema "drizzle") belongs to the migrator too.
+-- The drizzle migrations journal (schema "drizzle") belongs to the migrator too. Its sequence follows
+-- the table: changing the owner of a linked sequence by itself is an error.
 DO $$
 DECLARE
   t record;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'drizzle') THEN
     EXECUTE 'ALTER SCHEMA drizzle OWNER TO rdk_migrator';
-    FOR t IN SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-             WHERE n.nspname = 'drizzle' AND c.relkind IN ('r', 'S') LOOP
-      EXECUTE format('ALTER %s drizzle.%I OWNER TO rdk_migrator',
-                     CASE t.relkind WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, t.relname);
+    FOR t IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'drizzle' AND c.relkind = 'r' LOOP
+      EXECUTE format('ALTER TABLE drizzle.%I OWNER TO rdk_migrator', t.relname);
     END LOOP;
   END IF;
 END $$;

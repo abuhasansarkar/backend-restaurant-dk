@@ -3,6 +3,7 @@ import pg from 'pg';
 import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, createPool } from '../../src/config/db.js';
+import { runMigrations } from '../../src/db/migrate.js';
 import { maintainAuditPartitions } from '../../src/services/audit.service.js';
 import { startTestInfra, type TestInfra } from '../helpers/test-app.js';
 
@@ -51,6 +52,23 @@ const insertAudit = (client: pg.Client | pg.Pool, id: string, at = new Date().to
   );
 
 describe('database roles', () => {
+  it('rdk_migrator owns every table and sequence, the migrations journal included', async () => {
+    const { rows } = await infra.deps.pool.query(
+      `select n.nspname, c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname in ('public', 'drizzle') and c.relkind in ('r', 'p', 'S')
+         and pg_get_userbyid(c.relowner) <> 'rdk_migrator'
+         and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e')`,
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it('rdk_migrator can run the migrations of the next release', async () => {
+    await infra.deps.pool.query(`alter role rdk_migrator login password 'mig-test-pw'`);
+    const pool = createPool(urlFor('rdk_migrator', 'mig-test-pw'));
+    pools.push(pool);
+    await expect(runMigrations(createDb(pool))).resolves.toBeUndefined();
+  });
+
   it('rdk_app appends to and reads the audit log; update, delete and truncate are refused', async () => {
     const app = await connect('rdk_app', 'app-test-pw');
     const id = uuidv7();
