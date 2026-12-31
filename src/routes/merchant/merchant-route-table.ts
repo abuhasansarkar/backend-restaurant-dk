@@ -487,6 +487,63 @@ export const MERCHANT_ROUTES = [
     scope: 'restaurant',
     permission: 'coupon.manage',
   },
+  // --- Timed offers (F42): lower prices on chosen days and hours ---
+  {
+    id: 'offer.list',
+    method: 'get',
+    path: '/restaurants/:restaurantId/offers',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'offer.create',
+    method: 'post',
+    path: '/restaurants/:restaurantId/offers',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'offer.preview',
+    method: 'post',
+    path: '/restaurants/:restaurantId/offers/preview',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'offer.get',
+    method: 'get',
+    path: '/restaurants/:restaurantId/offers/:offerId',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'offer.update',
+    method: 'patch',
+    path: '/restaurants/:restaurantId/offers/:offerId',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'offer.pause',
+    method: 'post',
+    path: '/restaurants/:restaurantId/offers/:offerId/pause',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'offer.resume',
+    method: 'post',
+    path: '/restaurants/:restaurantId/offers/:offerId/resume',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
+  {
+    id: 'offer.delete',
+    method: 'delete',
+    path: '/restaurants/:restaurantId/offers/:offerId',
+    scope: 'restaurant',
+    permission: 'coupon.manage',
+  },
   // --- Combos / meal deals (F28): managed with the menu ---
   {
     id: 'combo.list',

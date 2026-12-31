@@ -396,6 +396,11 @@ export const PII_REGISTRY: Record<string, PiiTable> = {
   combos: { personal: {}, notPersonal: ['name_da', 'name_en', 'description_da', 'description_en'] },
   combo_slots: { personal: {}, notPersonal: ['name_da', 'name_en'] },
   combo_slot_choices: { personal: {} },
+  // F42: offers and prices describe the menu, never a person.
+  offers: { personal: {}, notPersonal: ['name_da', 'name_en'] },
+  offer_windows: { personal: {} },
+  offer_items: { personal: {} },
+  menu_price_history: { personal: {} },
   coupon_redemptions: {
     personal: {
       customer_key: {

@@ -118,6 +118,17 @@ const MerchantMenuSchema = registry.register(
   }),
 );
 
+const PublicOfferSchema = z.object({
+  id: z.uuid(),
+  nameDa: z.string(),
+  nameEn: z.string().nullable(),
+  endsAt: z.iso.datetime().openapi({ description: 'When the offer price ends (today’s hours)' }),
+});
+const beforePriceOre = z.number().int().optional().openapi({
+  description:
+    '⚖️ F42: the price that may be struck through (the lowest of the 30 days before the offer). Absent: show no before price and no percentage.',
+});
+
 const PublicMenuSchema = registry.register(
   'PublicMenu',
   z.object({
@@ -136,14 +147,26 @@ const PublicMenuSchema = registry.register(
             nameEn: z.string().nullable(),
             descriptionDa: z.string().nullable(),
             descriptionEn: z.string().nullable(),
-            priceOre: z.number().int(),
+            priceOre: z.number().int().openapi({
+              description: 'What it costs now: the offer price while an offer runs (F42)',
+            }),
+            beforePriceOre,
+            offer: PublicOfferSchema.optional().openapi({
+              description: 'F42: running now on the item, or on one of its sizes',
+            }),
+            upcomingOffer: PublicOfferSchema.extend({
+              startsAt: z.iso.datetime(),
+              priceOre: z.number().int(),
+            })
+              .optional()
+              .openapi({ description: 'F42: starts later today' }),
             dietaryFlags: z.array(z.string()),
             allergens: z.array(AllergenEntry.extend({ nameDa: z.string(), nameEn: z.string() })),
             image: ImageSchema,
             deliveryAllowed: z.boolean(),
             pickupAllowed: z.boolean(),
             minAge,
-            variants: z.array(VariantSchema.omit({ sort: true })),
+            variants: z.array(VariantSchema.omit({ sort: true }).extend({ beforePriceOre })),
             modifierGroups: z.array(
               z.object({
                 id: z.uuid(),
@@ -169,6 +192,10 @@ const PublicMenuSchema = registry.register(
     popular: z.array(z.uuid()).optional().openapi({
       description:
         'Absent without sales data: ids of the items included in the most orders over the last 30 days (at least 3 orders each, at most 6), most ordered first. Only items currently on the returned menu.',
+    }),
+    nextPriceChangeAt: z.iso.datetime().optional().openapi({
+      description:
+        'F42: when an offer starts or ends next. Fetch the menu again then. Absent when no offer is running or coming.',
     }),
     notice: z.object({ da: z.string(), en: z.string() }).optional().openapi({
       description:

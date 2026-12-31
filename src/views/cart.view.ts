@@ -1,6 +1,10 @@
 import type { CartView } from '../services/cart.service.js';
 import type { CartIssue, PricedGroup, PricedLine } from '../services/pricing.service.js';
-import { INFORMATIONAL_ISSUES, lineMinAge } from '../services/pricing.service.js';
+import {
+  INFORMATIONAL_ISSUES,
+  lineMinAge,
+  type LineSelection,
+} from '../services/pricing.service.js';
 import { imageOf, type PublicUrl } from './media.view.js';
 
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
@@ -16,7 +20,19 @@ const issueView = (i: CartIssue) => ({
   ...(i.previousUnitPriceOre !== undefined
     ? { previousUnitPriceOre: i.previousUnitPriceOre, unitPriceOre: i.unitPriceOre }
     : {}),
+  ...(i.offer ? { offer: i.offer } : {}),
 });
+
+/** F42: the offer behind a line's price. The before price is null when none may be shown. */
+export const lineOfferView = (s: LineSelection | null) =>
+  s?.offer
+    ? {
+        nameDa: s.offer.nameDa,
+        nameEn: s.offer.nameEn,
+        beforeUnitPriceOre: s.offer.beforeUnitPriceOre,
+        endsAt: iso(s.offerEndsAt),
+      }
+    : null;
 
 /**
  * F28: a combo line's parts. Priced lines name each part; a line that cannot be ordered shows
@@ -98,6 +114,7 @@ const lineView = (l: PricedLine, view: CartView, url: PublicUrl) => ({
   available: l.available,
   unitPriceOre: l.unitPriceOre,
   lineTotalOre: l.lineTotalOre,
+  offer: lineOfferView(l.selection),
 });
 
 const groupView = (g: PricedGroup, view: CartView, url: PublicUrl) => ({

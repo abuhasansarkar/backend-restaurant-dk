@@ -51,7 +51,9 @@ const CardSchema = registry.register(
       .openapi({ description: 'Delivery mode only; compared with the items subtotal' }),
     etaMin: z.number().int(),
     etaMax: z.number().int(),
-    badges: z.array(z.enum(['free_delivery'])),
+    badges: z.array(z.enum(['free_delivery', 'offer'])).openapi({
+      description: 'offer (F42): something on the menu is on offer right now',
+    }),
   }),
 );
 
@@ -82,8 +84,10 @@ const SearchSchema = registry.register(
             basePriceOre: z.number().int(),
             fromPriceOre: z.number().int().openapi({
               description:
-                'Lowest variant price, or the base price without variants (no modifiers)',
+                'Lowest variant price, or the base price without variants (no modifiers); an offer price while the offer runs (F42)',
             }),
+            onOffer: z.boolean(),
+            hasSizes: z.boolean().openapi({ description: '`fromPriceOre` is a “from” price' }),
           }),
         ),
       }),

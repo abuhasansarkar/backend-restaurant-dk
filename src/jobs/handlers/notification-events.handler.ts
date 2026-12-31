@@ -468,7 +468,14 @@ async function contextFor(
             const variant = i.variant
               ? ` (${locale === 'en' ? (i.variant.nameEn ?? i.variant.nameDa) : i.variant.nameDa})`
               : '';
-            return `${i.qty} × ${name}${variant} – ${formatOre(i.lineTotalOre)}`;
+            // F42: the before price only when it may be shown.
+            const before = i.offer?.beforeUnitPriceOre;
+            const offer = !i.offer
+              ? ''
+              : before
+                ? ` (${locale === 'en' ? 'offer, before' : 'tilbud, før'} ${formatOre(before * i.qty)})`
+                : ` (${locale === 'en' ? 'offer' : 'tilbud'})`;
+            return `${i.qty} × ${name}${variant} – ${formatOre(i.lineTotalOre)}${offer}`;
           })
           .join('\n'),
         paid: formatOre(typeof p.collectedOre === 'number' ? p.collectedOre : order.totalOre),

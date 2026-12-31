@@ -10,6 +10,7 @@ import { PAYMENT_METHODS } from '../../models/orders.js';
 import { ONLINE_METHODS } from '../../integrations/payments/payment-provider.js';
 import { PAYMENT_SESSION_STATUSES } from '../../models/online-payments.js';
 import { problemResponse, registry } from '../registry.js';
+import { LineOfferSchema } from './cart.docs.js';
 import { json } from './merchant.docs.js';
 
 // ---------- Schemas (F13) ----------
@@ -80,6 +81,7 @@ const QuoteSchema = registry.register(
             minAge: z.number().int().nullable(),
             unitPriceOre: z.number().int().nullable(),
             lineTotalOre: z.number().int(),
+            offer: LineOfferSchema.nullable(),
           }),
         ),
         itemsSubtotalOre: z.number().int(),
@@ -94,7 +96,13 @@ const QuoteSchema = registry.register(
             'After the discount, which is split across the food VAT rates in proportion (largest remainder)',
         }),
         coupon: z
-          .object({ code: z.string(), discountOre: z.number().int() })
+          .object({
+            code: z.string(),
+            discountOre: z.number().int(),
+            offersExcluded: z.boolean().openapi({
+              description: 'F42: items on offer in this group did not count for the coupon',
+            }),
+          })
           .nullable()
           .openapi({ description: 'F27: the `couponCode` that applies to this group' }),
         couponError: z
@@ -102,7 +110,7 @@ const QuoteSchema = registry.register(
             code: z.string().openapi({
               example: 'COUPON_MIN_ORDER_NOT_MET',
               description:
-                'COUPON_NOT_FOUND, COUPON_INACTIVE, COUPON_EXPIRED, COUPON_NOT_STARTED, COUPON_MIN_ORDER_NOT_MET, COUPON_USAGE_LIMIT_REACHED, COUPON_CUSTOMER_LIMIT_REACHED, COUPON_NOT_ELIGIBLE, COUPON_FULFILMENT_NOT_ALLOWED',
+                'COUPON_NOT_FOUND, COUPON_INACTIVE, COUPON_EXPIRED, COUPON_NOT_STARTED, COUPON_MIN_ORDER_NOT_MET, COUPON_USAGE_LIMIT_REACHED, COUPON_CUSTOMER_LIMIT_REACHED, COUPON_NOT_ELIGIBLE, COUPON_FULFILMENT_NOT_ALLOWED, COUPON_NOT_FOR_OFFERS (F42: too little that is not on offer)',
             }),
             message: z.string(),
             minSubtotalOre: z.number().int().optional(),
@@ -203,6 +211,9 @@ const OrderSchema = z.object({
       qty: z.number().int(),
       unitPriceOre: z.number().int(),
       lineTotalOre: z.number().int(),
+      offer: LineOfferSchema.omit({ endsAt: true })
+        .nullable()
+        .openapi({ description: 'F42: the offer it was bought on, as it was then' }),
       vatRateBp: z.number().int(),
       note: z.string().nullable(),
       allergens: z.array(
@@ -314,7 +325,7 @@ registry.registerPath({
       'PRICE_CHANGED (groups[] with expected and new totals), COD_LIMIT_REACHED (reason MAX_OPEN_ORDERS or FIRST_ORDER_MAX), CART_RESTAURANT_LIMIT, IDEMPOTENCY_IN_PROGRESS, ONLINE_PAYMENT_UNAVAILABLE (`restaurantId`)',
     ),
     422: problemResponse(
-      'CHECKOUT_INVALID (groups[] with restaurantId and issues[]), CART_EMPTY, IDEMPOTENCY_KEY_REUSED; AGE_CONFIRMATION_REQUIRED (`minAge`; F37: send `ageConfirmed: true`), F27 coupon codes with `restaurantId`: COUPON_INACTIVE, COUPON_EXPIRED, COUPON_NOT_STARTED, COUPON_MIN_ORDER_NOT_MET (`minSubtotalOre`), COUPON_USAGE_LIMIT_REACHED, COUPON_CUSTOMER_LIMIT_REACHED, COUPON_NOT_ELIGIBLE, COUPON_FULFILMENT_NOT_ALLOWED. A refused coupon places nothing.',
+      'CHECKOUT_INVALID (groups[] with restaurantId and issues[]), CART_EMPTY, IDEMPOTENCY_KEY_REUSED; AGE_CONFIRMATION_REQUIRED (`minAge`; F37: send `ageConfirmed: true`), F27 coupon codes with `restaurantId`: COUPON_INACTIVE, COUPON_EXPIRED, COUPON_NOT_STARTED, COUPON_MIN_ORDER_NOT_MET (`minSubtotalOre`), COUPON_USAGE_LIMIT_REACHED, COUPON_CUSTOMER_LIMIT_REACHED, COUPON_NOT_ELIGIBLE, COUPON_FULFILMENT_NOT_ALLOWED, COUPON_NOT_FOR_OFFERS (F42: too little that is not on offer). A refused coupon places nothing.',
     ),
     429: problemResponse('RATE_LIMITED'),
     503: problemResponse(

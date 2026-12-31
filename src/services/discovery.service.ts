@@ -35,6 +35,7 @@ import {
   type WeeklyInterval,
 } from './hours.js';
 import { attachedMedia } from './media.service.js';
+import { itemsOnOffer } from './offer-book.service.js';
 import { specialEntry, weeklyRow } from './restaurant-profile.service.js';
 import { matchZone, pointSql, type ZonePricing } from './zone.service.js';
 
@@ -63,6 +64,8 @@ export interface DiscoveryCard {
   cover: Media | null;
   /** F23: shown from 5 reviews in the last 12 months; null until then. */
   rating?: { average: number; count: number } | null;
+  /** F42: something on the menu is on offer right now. */
+  onOffer?: boolean;
 }
 
 export interface SearchDish {
@@ -71,8 +74,12 @@ export interface SearchDish {
   nameDa: string;
   nameEn: string | null;
   basePriceOre: number;
-  /** F26: lowest variant price, or the base price without variants (no modifiers). */
+  /** F26: lowest variant price, or the base price without variants (no modifiers). F42: now. */
   fromPriceOre: number;
+  /** F42: that price is an offer's. */
+  onOffer: boolean;
+  /** More than one size, so the price is a "from" price. */
+  hasSizes: boolean;
   score: number;
 }
 
@@ -252,7 +259,15 @@ async function matchingDishes(
   if (ids.length === 0) return out;
   const score = sql`greatest(${textScore(q, sql`mi.name_da`)}, ${textScore(q, sql`mi.name_en`)})`;
   const allowed = mode === 'delivery' ? sql`mi.delivery_allowed` : sql`mi.pickup_allowed`;
-  const fromPrice = sql`coalesce((SELECT min(v.price_ore) FROM item_variants v WHERE v.item_id = mi.id), mi.base_price_ore)`;
+  // F42: offer prices are worked out by the same code as the menu and the cart, then joined in.
+  const onOffer = await itemsOnOffer(db, ids, at);
+  const offerJoin = onOffer.length
+    ? sql`LEFT JOIN jsonb_to_recordset(${JSON.stringify(
+        onOffer.map((o) => ({ item_id: o.itemId, price_ore: o.fromPriceOre })),
+      )}::jsonb) AS op(item_id uuid, price_ore int) ON op.item_id = mi.id`
+    : sql``;
+  const offerPrice = onOffer.length ? sql`op.price_ore` : sql`null::int`;
+  const fromPrice = sql`coalesce(${offerPrice}, (SELECT min(v.price_ore) FROM item_variants v WHERE v.item_id = mi.id), mi.base_price_ore)`;
   const range = [
     opts.minPriceOre !== undefined ? sql`AND ${fromPrice} >= ${opts.minPriceOre}` : sql``,
     opts.maxPriceOre !== undefined ? sql`AND ${fromPrice} <= ${opts.maxPriceOre}` : sql``,
@@ -272,14 +287,18 @@ async function matchingDishes(
     name_en: string | null;
     base_price_ore: number;
     from_price_ore: number;
+    on_offer: boolean;
+    has_sizes: boolean;
     score: number;
   }>(sql`
-    SELECT id, restaurant_id, name_da, name_en, base_price_ore, from_price_ore, score FROM (
+    SELECT id, restaurant_id, name_da, name_en, base_price_ore, from_price_ore, on_offer, has_sizes, score FROM (
       SELECT mi.id, mi.restaurant_id, mi.name_da, mi.name_en, mi.base_price_ore,
         ${fromPrice} AS from_price_ore,
+        ${offerPrice} IS NOT NULL AS on_offer,
+        (SELECT count(*) > 1 FROM item_variants v WHERE v.item_id = mi.id) AS has_sizes,
         ${score}::float8 AS score,
         row_number() OVER (PARTITION BY mi.restaurant_id ORDER BY ${order}) AS rn
-      FROM menu_items mi JOIN menu_categories mc ON mc.id = mi.category_id
+      FROM menu_items mi JOIN menu_categories mc ON mc.id = mi.category_id ${offerJoin}
       WHERE mi.restaurant_id IN (${idList(ids)})
         AND mi.deleted_at IS NULL AND mc.deleted_at IS NULL
         AND mi.is_available AND mi.allergens_declared_at IS NOT NULL AND ${allowed}
@@ -296,6 +315,8 @@ async function matchingDishes(
       nameEn: r.name_en,
       basePriceOre: Number(r.base_price_ore),
       fromPriceOre: Number(r.from_price_ore),
+      onOffer: r.on_offer,
+      hasSizes: r.has_sizes,
       score: Number(r.score),
     };
     out.set(r.restaurant_id, [...(out.get(r.restaurant_id) ?? []), dish]);
@@ -462,18 +483,20 @@ export function createDiscoveryService({ db }: { db: Db }) {
     });
   }
 
-  async function withImages(list: DiscoveryCard[]) {
+  async function withImages(list: DiscoveryCard[], at: Date) {
     const ids = list.map((c) => c.restaurant.id);
-    const [logos, covers, ratings] = await Promise.all([
+    const [logos, covers, ratings, offered] = await Promise.all([
       attachedMedia(db, 'restaurant_logo', ids),
       attachedMedia(db, 'restaurant_cover', ids),
       ratingsFor(db, ids),
+      itemsOnOffer(db, ids, at),
     ]);
     return list.map((c) => ({
       ...c,
       logo: logos.get(c.restaurant.id) ?? null,
       cover: covers.get(c.restaurant.id) ?? null,
       rating: c.rating !== undefined ? c.rating : (ratings.get(c.restaurant.id) ?? null),
+      onOffer: offered.some((o) => o.restaurantId === c.restaurant.id),
     }));
   }
 
@@ -546,7 +569,7 @@ export function createDiscoveryService({ db }: { db: Db }) {
       }
       all.sort(compareCards(query.sort));
       const offset = query.cursor ?? 0;
-      const page = await withImages(all.slice(offset, offset + DISCOVERY_PAGE_SIZE));
+      const page = await withImages(all.slice(offset, offset + DISCOVERY_PAGE_SIZE), at);
       const nextOffset = offset + DISCOVERY_PAGE_SIZE;
       return {
         items: page,
@@ -578,7 +601,7 @@ export function createDiscoveryService({ db }: { db: Db }) {
       );
       const list = await cards(matched, query.mode, at, { deliveryIds, pickupIds });
       list.sort(compareSearch(query.sort, relevance, dishes));
-      const page = await withImages(list.slice(0, SEARCH_LIMIT));
+      const page = await withImages(list.slice(0, SEARCH_LIMIT), at);
       return {
         items: page.map((card) => {
           const s = matchedOn.get(card.restaurant.id) ?? { name: 0, cuisine: 0 };

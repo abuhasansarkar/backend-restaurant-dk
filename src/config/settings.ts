@@ -11,6 +11,7 @@ import {
   DAC7_EXCLUSIONS_SETTING,
   DAC7_PERIOD_SETTING,
 } from './dac7.js';
+import { OFFER_BEFORE_DAYS, OFFER_BEFORE_DAYS_SETTING } from './offers.js';
 import { ONLINE_ENABLED_SETTING } from './online-payments.js';
 import { ACK_ESCALATION_MINUTES, AUTO_EXPIRE_MINUTES } from './orders.js';
 
@@ -116,6 +117,14 @@ export const SETTINGS = {
     unit: 'on/off',
     description:
       'Items with an age limit (16/18) can be ordered online (F37). ⚖️ Danish law requires an effective age check for online sales; keep it off until one is in place',
+  },
+  [OFFER_BEFORE_DAYS_SETTING]: {
+    default: OFFER_BEFORE_DAYS,
+    min: 14,
+    max: 90,
+    unit: 'days',
+    description:
+      'Offers (F42): the struck-through before price is the lowest price used in this many days before the offer. ⚖️ 30 by default; lower it only after legal advice',
   },
   [APP_BUILD_SETTINGS.android.min]: {
     default: 0,

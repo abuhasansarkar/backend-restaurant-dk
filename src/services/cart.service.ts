@@ -428,7 +428,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
     const restaurant = await orderableRestaurant(tx, comboRow.restaurantId);
     if (!restaurant) throw CartErrors.comboNotFound();
     const data = await loadComboData(tx, [input.comboId]);
-    const menu = await loadMenuData(tx, [restaurant.id], comboItemIds(data));
+    const menu = await loadMenuData(tx, [restaurant.id], comboItemIds(data), now);
     const picks = sortedPicks(input.choices);
     const c = selectCombo(menu, data, restaurant.id, input.comboId, picks, { at: now });
     if (!c.ok) {
@@ -447,6 +447,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
 
   async function itemLine(
     tx: DbOrTx,
+    cart: Cart,
     input: { itemId: string; variantId: string | null; optionIds: string[]; note: string | null },
     now: Date,
   ) {
@@ -459,7 +460,18 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
     const restaurant = await orderableRestaurant(tx, itemRow.restaurantId);
     if (!restaurant) throw CartErrors.itemNotFound();
 
-    const menu = await loadMenuData(tx, [restaurant.id], [input.itemId]);
+    const menu = await loadMenuData(tx, [restaurant.id], [input.itemId], now);
+    // F42: the cart may already be for later; offers count at that time.
+    const [prefs] = await tx
+      .select({ scheduledFor: cartRestaurantPrefs.scheduledFor })
+      .from(cartRestaurantPrefs)
+      .where(
+        and(
+          eq(cartRestaurantPrefs.cartId, cart.id),
+          eq(cartRestaurantPrefs.restaurantId, restaurant.id),
+        ),
+      )
+      .limit(1);
     let variantId = input.variantId;
     if (!variantId) {
       const variants = menu.variantsByItem.get(input.itemId) ?? [];
@@ -467,6 +479,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
     }
     const s = selectLine(menu, restaurant.id, input.itemId, variantId, input.optionIds, {
       at: now,
+      priceAt: prefs?.scheduledFor ?? now,
     });
     if (!s.ok) {
       if (s.code === 'MODIFIER_INVALID') throw CartErrors.modifier(s.reason, s.groupId);
@@ -499,7 +512,7 @@ export function createCartService({ db, addresses }: { db: Db; addresses: Addres
     const { restaurant, unitPriceOre, values, ...config } =
       input.comboId !== undefined
         ? await comboLine(tx, input, now)
-        : await itemLine(tx, input, now);
+        : await itemLine(tx, cart, input, now);
     const hash = forParticipant(config.hash, participantId);
     const [existing] = await tx
       .select()

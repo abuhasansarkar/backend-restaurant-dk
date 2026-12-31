@@ -31,7 +31,8 @@ export type CouponErrorCode =
   | 'COUPON_USAGE_LIMIT_REACHED'
   | 'COUPON_CUSTOMER_LIMIT_REACHED'
   | 'COUPON_NOT_ELIGIBLE'
-  | 'COUPON_FULFILMENT_NOT_ALLOWED';
+  | 'COUPON_FULFILMENT_NOT_ALLOWED'
+  | 'COUPON_NOT_FOR_OFFERS';
 
 const MESSAGES: Record<CouponErrorCode, string> = {
   COUPON_NOT_FOUND: 'This restaurant has no coupon with that code',
@@ -43,6 +44,8 @@ const MESSAGES: Record<CouponErrorCode, string> = {
   COUPON_CUSTOMER_LIMIT_REACHED: 'You have already used this coupon',
   COUPON_NOT_ELIGIBLE: 'This coupon is for a first order at this restaurant only',
   COUPON_FULFILMENT_NOT_ALLOWED: 'This coupon is not valid for this kind of order',
+  COUPON_NOT_FOR_OFFERS:
+    'Items on offer do not count for this coupon, and there is too little else in the order',
 };
 
 /** A coupon problem in a checkout: 404 for an unknown code, 422 otherwise. */
@@ -98,10 +101,18 @@ export function couponDiscountOre(
   return Math.max(0, Math.min(capped, foodSubtotalOre));
 }
 
-/** The rules that need no other data, in the order customers should hear about them. */
+/**
+ * The rules that need no other data, in the order customers should hear about them.
+ * `foodSubtotalOre` is what the coupon counts; `offersOre` the items on offer it does not (F42).
+ */
 export function couponStateError(
   c: Coupon,
-  o: { now: Date; fulfilment: 'delivery' | 'pickup'; foodSubtotalOre: number },
+  o: {
+    now: Date;
+    fulfilment: 'delivery' | 'pickup';
+    foodSubtotalOre: number;
+    offersOre?: number;
+  },
 ): CouponErrorCode | null {
   if (!c.active) return 'COUPON_INACTIVE';
   if (c.validFrom && o.now < c.validFrom) return 'COUPON_NOT_STARTED';
@@ -109,7 +120,14 @@ export function couponStateError(
   if (c.fulfilment !== 'any' && c.fulfilment !== o.fulfilment)
     return 'COUPON_FULFILMENT_NOT_ALLOWED';
   if (c.usageLimit !== null && c.usedCount >= c.usageLimit) return 'COUPON_USAGE_LIMIT_REACHED';
-  if (o.foodSubtotalOre < c.minSubtotalOre) return 'COUPON_MIN_ORDER_NOT_MET';
+  const offersOre = o.offersOre ?? 0;
+  if (offersOre > 0 && o.foodSubtotalOre === 0) return 'COUPON_NOT_FOR_OFFERS';
+  if (o.foodSubtotalOre < c.minSubtotalOre) {
+    // Enough food, but too much of it is on offer: say so instead of "below the minimum".
+    return o.foodSubtotalOre + offersOre >= c.minSubtotalOre
+      ? 'COUPON_NOT_FOR_OFFERS'
+      : 'COUPON_MIN_ORDER_NOT_MET';
+  }
   return null;
 }
 
@@ -142,7 +160,9 @@ export async function checkCoupon(
     restaurantId: string;
     code: string;
     fulfilment: 'delivery' | 'pickup';
+    /** The food the coupon counts, and (F42) the items on offer it does not. */
     foodSubtotalOre: number;
+    offersOre?: number;
     now: Date;
     customer: CouponCustomer;
     lock: boolean;
@@ -173,7 +193,9 @@ export async function checkCoupon(
   if (state) {
     return fail(
       state,
-      state === 'COUPON_MIN_ORDER_NOT_MET' ? { minSubtotalOre: coupon.minSubtotalOre } : {},
+      state === 'COUPON_MIN_ORDER_NOT_MET' || state === 'COUPON_NOT_FOR_OFFERS'
+        ? { minSubtotalOre: coupon.minSubtotalOre }
+        : {},
     );
   }
 

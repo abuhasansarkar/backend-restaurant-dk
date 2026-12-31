@@ -30,7 +30,11 @@ export function cardView(c: DiscoveryCard, url: PublicUrl) {
     minOrderOre: c.zone?.minOrderOre ?? null,
     etaMin: c.etaMin,
     etaMax: c.etaMax,
-    badges: c.zone?.deliveryFeeOre === 0 ? ['free_delivery'] : [],
+    badges: [
+      ...(c.zone?.deliveryFeeOre === 0 ? ['free_delivery' as const] : []),
+      // F42: something on the menu is on offer right now.
+      ...(c.onOffer ? ['offer' as const] : []),
+    ],
   };
 }
 
@@ -72,6 +76,8 @@ export const searchView = (r: SearchResult, url: PublicUrl) => ({
       basePriceOre: d.basePriceOre,
       /** F26: lowest variant price, or the base price (no modifiers). */
       fromPriceOre: d.fromPriceOre,
+      onOffer: d.onOffer,
+      hasSizes: d.hasSizes,
     })),
   })),
   total: r.total,

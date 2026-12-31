@@ -227,6 +227,8 @@ describe('F26 · ordering', () => {
       nameEn: null,
       basePriceOre: fromPriceOre,
       fromPriceOre,
+      onOffer: false,
+      hasSizes: false,
       score: 1,
     });
     const dishes = new Map([

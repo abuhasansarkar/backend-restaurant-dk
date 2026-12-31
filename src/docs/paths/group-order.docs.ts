@@ -8,7 +8,7 @@ import {
 } from '../../validators/cart.validators.js';
 import * as gv from '../../validators/group-order.validators.js';
 import { problemResponse, registry } from '../registry.js';
-import { CartSchema } from './cart.docs.js';
+import { CartSchema, LineOfferSchema } from './cart.docs.js';
 import { ComboLineSchema } from './combo.docs.js';
 import { json } from './merchant.docs.js';
 
@@ -38,6 +38,7 @@ const shared = z.object({
       available: z.boolean(),
       unitPriceOre: z.number().int().nullable(),
       lineTotalOre: z.number().int(),
+      offer: LineOfferSchema.nullable(),
     }),
   ),
   subtotalOre: z.number().int(),

@@ -12,6 +12,7 @@ import './paths/menu.docs.js';
 import './paths/address.docs.js';
 import './paths/zone.docs.js';
 import './paths/coupon.docs.js';
+import './paths/offer.docs.js';
 import './paths/discovery.docs.js';
 import './paths/cart.docs.js';
 import './paths/group-order.docs.js';

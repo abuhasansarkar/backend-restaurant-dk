@@ -479,7 +479,11 @@ describe('discovery · F26 price and rating', () => {
     expect(relevance.status).toBe(200);
     expect(relevance.body.items[0].restaurant.name).toBe('Pizza Hytten');
     const beta0 = (relevance.body.items as Hit[]).find((h) => h.restaurant.name === 'Beta')!;
-    expect(beta0.dishes[0]).toMatchObject({ basePriceOre: 15000, fromPriceOre: 6000 });
+    expect(beta0.dishes[0]).toMatchObject({
+      basePriceOre: 15000,
+      fromPriceOre: 6000,
+      hasSizes: true,
+    });
 
     expect(hits(await search(spot, { q: 'pizza', sort: 'price_asc' }))).toEqual([
       ['Beta', [6000]],

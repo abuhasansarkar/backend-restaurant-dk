@@ -12,10 +12,13 @@ import { createMenuController } from '../controllers/menu.controller.js';
 import { createZoneController } from '../controllers/zone.controller.js';
 import { createComboController } from '../controllers/combo.controller.js';
 import { createCouponController } from '../controllers/coupon.controller.js';
+import { createOfferController } from '../controllers/offer.controller.js';
 import { createComboService } from '../services/combo.service.js';
 import { createCouponService } from '../services/coupon.service.js';
+import { createOfferService } from '../services/offer.service.js';
 import * as comboV from '../validators/combo.validators.js';
 import * as couponV from '../validators/coupon.validators.js';
+import * as offerV from '../validators/offer.validators.js';
 import { createCartController } from '../controllers/cart.controller.js';
 import { createDiscoveryController } from '../controllers/discovery.controller.js';
 import { createMerchantController } from '../controllers/merchant.controller.js';
@@ -278,6 +281,9 @@ export function apiRoutes(deps: AppDeps): Router {
   });
   const couponController = createCouponController({
     coupons: createCouponService({ db: deps.db }),
+  });
+  const offerController = createOfferController({
+    offers: createOfferService({ db: deps.db, redis: deps.redis }),
   });
   const addressService = createAddressService({
     db: deps.db,
@@ -621,6 +627,17 @@ export function apiRoutes(deps: AppDeps): Router {
         couponController.deactivate,
       ],
       'coupon.delete': [validate({ params: couponV.couponParams }), couponController.remove],
+      'offer.list': offerController.list,
+      'offer.create': [validate({ body: offerV.createOfferBody }), offerController.create],
+      'offer.preview': [validate({ body: offerV.previewOfferBody }), offerController.preview],
+      'offer.get': [validate({ params: offerV.offerParams }), offerController.get],
+      'offer.update': [
+        validate({ params: offerV.offerParams, body: offerV.updateOfferBody }),
+        offerController.update,
+      ],
+      'offer.pause': [validate({ params: offerV.offerParams }), offerController.pause],
+      'offer.resume': [validate({ params: offerV.offerParams }), offerController.resume],
+      'offer.delete': [validate({ params: offerV.offerParams }), offerController.remove],
       'combo.list': comboController.list,
       'combo.create': [validate({ body: comboV.createComboBody }), comboController.create],
       'combo.get': [validate({ params: comboV.comboParams }), comboController.get],

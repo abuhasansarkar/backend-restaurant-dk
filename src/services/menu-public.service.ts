@@ -25,6 +25,8 @@ import { imageOf, type PublicUrl } from '../views/media.view.js';
 import { attachedMedia } from './media.service.js';
 import { filterCombos, filterMenu, hasMenuFilters, type MenuFilters } from './menu-filter.js';
 import { menuVersion, windowOpen } from './menu.service.js';
+import { loadOfferBook } from './offer-book.service.js';
+import { offersAt, type OfferBook, type OfferPrice } from './offer-price.js';
 import { strictestAge } from './pricing.service.js';
 
 export interface PublicMenuItem {
@@ -33,8 +35,17 @@ export interface PublicMenuItem {
   nameEn: string | null;
   descriptionDa: string | null;
   descriptionEn: string | null;
-  /** Base price, or the default variant's price. Øre including VAT. */
+  /**
+   * Base price, or the default variant's price. Øre including VAT. F42: what it costs now, so apps
+   * that know nothing about offers show the right price.
+   */
   priceOre: number;
+  /** F42 ⚖️: the price that may be struck through; left out when there is none. */
+  beforePriceOre?: number;
+  /** F42: the offer running now, on the item or on one of its sizes. */
+  offer?: PublicOffer;
+  /** F42: an offer that starts later today. */
+  upcomingOffer?: PublicOffer & { startsAt: string; priceOre: number };
   dietaryFlags: string[];
   allergens: { code: string; level: string; nameDa: string; nameEn: string }[];
   image: ReturnType<typeof imageOf>;
@@ -47,6 +58,7 @@ export interface PublicMenuItem {
     nameDa: string;
     nameEn: string | null;
     priceOre: number;
+    beforePriceOre?: number;
     isDefault: boolean;
   }[];
   modifierGroups: {
@@ -57,6 +69,13 @@ export interface PublicMenuItem {
     maxSelect: number;
     options: { id: string; nameDa: string; nameEn: string | null; priceDeltaOre: number }[];
   }[];
+}
+
+export interface PublicOffer {
+  id: string;
+  nameDa: string;
+  nameEn: string | null;
+  endsAt: string;
 }
 
 interface CachedItem extends PublicMenuItem {
@@ -109,6 +128,8 @@ export interface PublicMenuCombo extends CachedCombo {
 interface CachedMenu {
   categories: CachedCategory[];
   combos: CachedCombo[];
+  /** F42: current and coming offers; judged per request, like sold-out marks. */
+  offers: OfferBook;
 }
 
 interface CachedCategory {
@@ -130,7 +151,53 @@ const hm = (t: string) => t.slice(0, 5);
 async function buildTree(db: Db, restaurantId: string, url: PublicUrl): Promise<CachedMenu> {
   const categories = await buildCategories(db, restaurantId, url);
   const published = new Map(categories.flatMap((c) => c.items.map((i) => [i.id, i] as const)));
-  return { categories, combos: await buildCombos(db, restaurantId, published, url) };
+  return {
+    categories,
+    combos: await buildCombos(db, restaurantId, published, url),
+    offers: await loadOfferBook(db, { restaurantIds: [restaurantId], at: new Date() }),
+  };
+}
+
+const publicOffer = (p: OfferPrice): PublicOffer => ({
+  id: p.offer.id,
+  nameDa: p.offer.nameDa,
+  nameEn: p.offer.nameEn,
+  endsAt: p.endsAt.toISOString(),
+});
+
+/** F42: an item at today's price: offers running now lower it, one later today is announced. */
+function withOffer(item: PublicMenuItem, clock: ReturnType<typeof offersAt>): PublicMenuItem {
+  const sizes = item.variants.map((v) => ({ v, p: clock.price(item.id, v.id, v.priceOre) }));
+  const main = sizes.find((s) => s.v.isDefault) ?? sizes[0];
+  const own = main ? main.p : clock.price(item.id, null, item.priceOre);
+  // The default size may keep its price while another one is on offer.
+  const shown = own ?? sizes.find((s) => s.p)?.p ?? null;
+  if (shown) {
+    return {
+      ...item,
+      priceOre: own?.priceOre ?? item.priceOre,
+      ...(own?.beforeOre ? { beforePriceOre: own.beforeOre } : {}),
+      offer: publicOffer(shown),
+      variants: sizes.map(({ v, p }) =>
+        p
+          ? { ...v, priceOre: p.priceOre, ...(p.beforeOre ? { beforePriceOre: p.beforeOre } : {}) }
+          : v,
+      ),
+    };
+  }
+  const later = main
+    ? sizes.map((s) => clock.laterToday(item.id, s.v.id, s.v.priceOre)).find((p) => p)
+    : clock.laterToday(item.id, null, item.priceOre);
+  return later
+    ? {
+        ...item,
+        upcomingOffer: {
+          ...publicOffer(later),
+          startsAt: later.startsAt.toISOString(),
+          priceOre: later.priceOre,
+        },
+      }
+    : item;
 }
 
 /**
@@ -474,8 +541,8 @@ export function createPublicMenuService({
   async function cachedTree(restaurantId: string): Promise<CachedMenu> {
     let key: string | null;
     try {
-      // v3: categories, combos (F28) and the combos' own photos.
-      key = `menu:public:v3:${restaurantId}:${await menuVersion(redis, restaurantId)}`;
+      // v4: categories, combos (F28) with their own photos, and offers (F42).
+      key = `menu:public:v4:${restaurantId}:${await menuVersion(redis, restaurantId)}`;
       const hit = await redis.get(key);
       if (hit) return JSON.parse(hit) as CachedMenu;
     } catch (err) {
@@ -510,6 +577,7 @@ export function createPublicMenuService({
         .limit(1);
       if (!restaurant) return null;
       const tree = await cachedTree(restaurant.id);
+      const clock = offersAt(tree.offers, at);
       const categories = tree.categories
         .filter((c) =>
           windowOpen(c.availableWindow?.from ?? null, c.availableWindow?.until ?? null, at),
@@ -518,7 +586,7 @@ export function createPublicMenuService({
           ...c,
           items: c.items
             .filter((i) => !i.soldOutUntil || new Date(i.soldOutUntil) <= at)
-            .map(({ soldOutUntil: _soldOut, ...item }) => item as PublicMenuItem),
+            .map(({ soldOutUntil: _soldOut, ...item }) => withOffer(item, clock)),
         }))
         .filter((c) => c.items.length > 0);
       const visible = new Map(categories.flatMap((c) => c.items.map((i) => [i.id, i] as const)));
@@ -539,6 +607,8 @@ export function createPublicMenuService({
         combos: filtered ? filterCombos(combos, filters) : combos,
         popular,
         filtered,
+        /** F42: when an offer starts or ends next; null = no price will change by itself. */
+        nextPriceChangeAt: clock.nextChangeAt,
       };
     },
   };

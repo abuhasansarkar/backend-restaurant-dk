@@ -1,5 +1,6 @@
 import type { CouponSnapshot } from '../config/coupons.js';
 import type { OrderComboSnapshot } from '../config/combos.js';
+import type { OrderOfferSnapshot } from '../config/offers.js';
 import { notInArray, sql } from 'drizzle-orm';
 import {
   boolean,
@@ -279,12 +280,25 @@ export const orderItems = pgTable(
     minAge: integer('min_age'),
     /** F39: who in a group order this line is for. */
     forName: text('for_name'),
+    /** F42: the unit price without the offer; `unit_price_ore` is what is paid. Null = no offer. */
+    normalUnitPriceOre: integer('normal_unit_price_ore'),
+    offer: jsonb('offer').$type<OrderOfferSnapshot>(),
+    /** F42: whether coupons count this line (items on offer usually do not). */
+    couponEligible: boolean('coupon_eligible').notNull().default(true),
     sort: integer('sort').notNull().default(0),
   },
   (t) => [
     index('order_items_order_idx').on(t.restaurantOrderId),
+    // F42: what each offer sold.
+    index('order_items_offer_idx')
+      .on(sql`(${t.offer}->>'offerId')`)
+      .where(sql`${t.offer} is not null`),
     check('order_items_line_total', sql`${t.lineTotalOre} = ${t.unitPriceOre} * ${t.qty}`),
     check('order_items_qty', sql`${t.qty} > 0`),
+    check(
+      'order_items_offer',
+      sql`(${t.offer} is null) = (${t.normalUnitPriceOre} is null) and (${t.normalUnitPriceOre} is null or ${t.normalUnitPriceOre} > ${t.unitPriceOre})`,
+    ),
     check(
       'order_items_kind',
       sql`(${t.itemId} is null) <> (${t.comboId} is null) and (${t.comboId} is null) = (${t.combo} is null)`,

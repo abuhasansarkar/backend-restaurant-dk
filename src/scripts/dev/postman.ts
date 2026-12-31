@@ -91,6 +91,10 @@ const variables: Record<string, string> = {
   couponId: '',
   couponVersion: '1',
   couponCode: DEMO.couponCode,
+  offerId: '',
+  offerVersion: '1',
+  offerStartsOn: '',
+  offerEndsOn: '',
   cartItemId: '',
   cartComboId: '',
   cartComboChoices: '[]',
@@ -336,6 +340,11 @@ function saveIds(method: string, path: string): string[] {
   if (/\/coupons(\/\{couponId\}(\/(activate|deactivate))?)?$/.test(path) && method !== 'GET') {
     lines.push(...set('couponVersion', 'b.version && String(b.version)'));
   }
+  // F42: the offer created in "7b", and its version for the next change.
+  if (is('POST', '/offers')) lines.push(...set('offerId', 'b.id'));
+  if (/\/offers(\/\{offerId\}(\/(pause|resume))?)?$/.test(path) && method !== 'GET') {
+    lines.push(...set('offerVersion', 'b.version && String(b.version)'));
+  }
   if (path.startsWith('/api/v1/cart') && !path.endsWith('/slots')) {
     // The newest line and its restaurant, for the line and group requests.
     lines.push(
@@ -519,6 +528,27 @@ const R = '/api/v1/merchant/restaurants/{restaurantId}';
 const M = `${R}/menu`;
 const Z = `${R}/delivery-zones`;
 const C = `${R}/coupons`;
+const O = `${R}/offers`;
+
+/** F42: 20 % off the dish the cart uses, 14–17 and 18–22, in a week about two months from now. */
+const HAPPY_HOUR = {
+  kind: 'percent',
+  percent: 20,
+  items: [{ itemId: '{{cartItemId}}' }],
+  startsOn: '{{offerStartsOn}}',
+  endsOn: '{{offerEndsOn}}',
+  windows: [
+    { from: '14:00', until: '17:00' },
+    { from: '18:00', until: '22:00' },
+  ],
+};
+/** Far enough ahead that no other request meets the lower price. */
+const OFFER_DAYS = [
+  '// A week about two months ahead.',
+  'const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);',
+  "pm.collectionVariables.set('offerStartsOn', day(60));",
+  "pm.collectionVariables.set('offerEndsOn', day(66));",
+];
 
 /** Around Demo Pizzeria (Vesterbro): a closed ring, GeoJSON [lng, lat]. */
 const FREDERIKSBERG = {
@@ -954,6 +984,15 @@ const BODIES: Record<string, unknown> = {
       '{{couponVersion}}',
     ),
   ),
+  // F42: created, tried and deleted at the end of "7b".
+  [`POST ${O}/preview`]: HAPPY_HOUR,
+  [`POST ${O}`]: { nameDa: 'Happy hour', nameEn: 'Happy hour', ...HAPPY_HOUR },
+  [`PATCH ${O}/{offerId}`]: rawJson(
+    JSON.stringify({ version: '__V__', percent: 25 }, null, 2).replace(
+      '"__V__"',
+      '{{offerVersion}}',
+    ),
+  ),
   [`PATCH ${Z}/{zoneId}`]: { deliveryFeeOre: 3500, name: 'Frederiksberg (kampagne)' },
   'POST /api/v1/admin/restaurants/{id}/menu/import': MENU_CSV,
   'POST /api/v1/admin/sold-terminals/import': [
@@ -1064,6 +1103,8 @@ const PRE: Record<string, string[]> = {
     '// A day about two months ahead (at most a year is allowed).',
     "pm.collectionVariables.set('specialDate', new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10));",
   ],
+  [`POST ${O}/preview`]: OFFER_DAYS,
+  [`POST ${O}`]: OFFER_DAYS,
   'POST /api/v1/auth/admin/totp/verify': [
     '// Without a challenge (see "Sign in as admin, step 1") this shows the refusal.',
     "if (!pm.collectionVariables.get('challengeToken')) pm.variables.set('challengeToken', 'run-sign-in-as-admin-step-1-first');",
@@ -1378,8 +1419,8 @@ function folderOf(path: string, op: Operation): string {
   if (tag === 'Auth' || tag === 'Me') return '1 · Auth';
   if (tag === 'Admin') return '8 · Admin (sign in as admin)';
   if (path.includes('/menu')) return '7 · Merchant · Menu';
-  // F27: coupons ride in the zones folder, so they need no sign-in of their own.
-  if (path.includes('/delivery-zones') || path.includes('/coupons'))
+  // F27, F42: coupons and offers ride in the zones folder, so they need no sign-in of their own.
+  if (path.includes('/delivery-zones') || path.includes('/coupons') || path.includes('/offers'))
     return '7b · Merchant · Delivery zones & coupons';
   if (path.includes('/orders')) return '4b · Merchant · Orders';
   if (path.includes('/uploads')) return '6 · Merchant · Uploads';
@@ -1779,6 +1820,17 @@ const COUPON_ORDER = [
   `POST ${C}/{couponId}/activate`,
   `DELETE ${C}/{couponId}`,
 ];
+/** Timed offers: list, try out, create, read, edit, pause and resume, then delete the one created here. */
+const OFFER_ORDER = [
+  `GET ${O}`,
+  `POST ${O}/preview`,
+  `POST ${O}`,
+  `GET ${O}/{offerId}`,
+  `PATCH ${O}/{offerId}`,
+  `POST ${O}/{offerId}/pause`,
+  `POST ${O}/{offerId}/resume`,
+  `DELETE ${O}/{offerId}`,
+];
 /** Cart: fill, edit, choose address and mode, slots, merge; removals last. */
 const CART_ORDER = [
   'GET /api/v1/cart',
@@ -1914,6 +1966,8 @@ const rank = (key: string) => {
   const coupon = COUPON_ORDER.indexOf(key);
   // F27: coupons share the zones folder (its owner sign-in), after the zones.
   if (coupon >= 0) return ZONE_ORDER.length + coupon;
+  const offer = OFFER_ORDER.indexOf(key);
+  if (offer >= 0) return ZONE_ORDER.length + COUPON_ORDER.length + offer;
   const cart = CART_ORDER.indexOf(key);
   if (cart >= 0) return cart;
   const checkout = CHECKOUT_ORDER.indexOf(key);
@@ -2633,7 +2687,7 @@ const FOLDER_DOCS: Record<string, string> = {
   '5 ': 'Weekly hours and exceptions for single days (owner).',
   '6 ': 'Image upload in three steps: presign, upload the file to storage, complete.',
   '7 ': 'Categories, items, variants, options, combos, order and CSV import; what is created here is deleted at the end.',
-  '7b': 'Delivery zones and coupons; what is created here is deleted at the end.',
+  '7b': 'Delivery zones, coupons and timed offers; what is created here is deleted at the end.',
   '8 ': 'The back office with the super admin account: applications, orders, customers, complaints, platform content, settings, admins.',
 };
 

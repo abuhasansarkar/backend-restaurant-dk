@@ -3,6 +3,7 @@ import { getSetting } from './settings.service.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { SCHEDULE_DAYS_AHEAD, SLOT_MINUTES } from '../config/cart.js';
 import type { ComboChoicePick } from '../config/combos.js';
+import type { OrderOfferSnapshot } from '../config/offers.js';
 import {
   comboSlotChoices,
   comboSlots,
@@ -34,12 +35,15 @@ import {
   type WeeklyInterval,
 } from './hours.js';
 import { windowOpen } from './menu.service.js';
+import { loadOfferBook } from './offer-book.service.js';
+import { discountedOre, NO_OFFERS, offersAt, type OfferBook } from './offer-price.js';
 import { matchZone } from './zone.service.js';
 
 /*
  * Pricing and validation of a cart (F12 §3), shared with checkout (F13) so the cart total is
  * always what checkout charges. Prices come from the live menu, never from the cart:
  * unit price = variant price (or the item's base price) + the chosen options' deltas; × qty.
+ * F42: an offer running at the order's time lowers the variant or base price, never the options.
  * A combo line (F28): the combo price + the picked parts' supplements; × qty.
  * All amounts are integer øre including VAT.
  */
@@ -96,6 +100,8 @@ export interface CartIssue {
   nextOpenAt?: Date | null;
   previousUnitPriceOre?: number;
   unitPriceOre?: number;
+  /** F42: the offer whose price the customer saw is over (with reason OFFER_ENDED). */
+  offer?: { nameDa: string; nameEn: string | null };
 }
 
 // ---------- menu data ----------
@@ -115,17 +121,20 @@ export interface MenuData {
   options: Map<string, OptionRow>;
   /** F37: items with an age limit can be ordered online (platform setting). */
   ageRestrictedAllowed: boolean;
+  /** F42: offers on these items, judged for the time a line is priced for. */
+  offers: OfferBook;
 }
 
 /** F37: the highest age limit, or null when nothing has one. */
 export const strictestAge = (ages: readonly (number | null | undefined)[]): number | null =>
   ages.reduce<number | null>((max, a) => (a && a > (max ?? 0) ? a : max), null);
 
-/** Everything needed to price lines of these items (one query per table). */
+/** Everything needed to price lines of these items at `at` or later (one query per table). */
 export async function loadMenuData(
   db: DbOrTx,
   restaurantIds: string[],
   itemIds: string[],
+  at: Date,
 ): Promise<MenuData> {
   const empty: MenuData = {
     items: new Map(),
@@ -135,6 +144,7 @@ export async function loadMenuData(
     groups: new Map(),
     options: new Map(),
     ageRestrictedAllowed: false,
+    offers: NO_OFFERS,
   };
   if (itemIds.length === 0 || restaurantIds.length === 0) return empty;
   const items = await db.select().from(menuItems).where(inArray(menuItems.id, itemIds));
@@ -174,6 +184,7 @@ export async function loadMenuData(
     groups: new Map(groups.map((g) => [g.id, g])),
     options: new Map(options.map((o) => [o.id, o])),
     ageRestrictedAllowed: (await getSetting(db, AGE_RESTRICTED_SETTING)) === 1,
+    offers: await loadOfferBook(db, { restaurantIds, itemIds, at }),
   };
 }
 
@@ -183,7 +194,15 @@ export interface LineSelection {
   item: ItemRow;
   variant: VariantRow | null;
   options: OptionRow[];
+  /** What one costs: the offer price if an offer runs at the checked time. */
   unitPriceOre: number;
+  /** F42: what one costs without the offer; null when no offer applies. */
+  normalUnitPriceOre: number | null;
+  offer: OrderOfferSnapshot | null;
+  /** When that offer (or its hours today) ends. */
+  offerEndsAt: Date | null;
+  /** Coupons count this line (not for an item on offer, unless the offer allows it). */
+  couponEligible: boolean;
 }
 
 export type SelectionResult =
@@ -203,6 +222,8 @@ export type SelectionResult =
  */
 export interface LineCheck {
   at?: Date;
+  /** F42: price it for this time instead of `at` (a cart scheduled for later). */
+  priceAt?: Date;
   fulfilment?: Fulfilment;
 }
 
@@ -275,9 +296,69 @@ export function selectLine(
     if (n < group.minSelect) return fail('MODIFIER_INVALID', 'GROUP_MIN', groupId);
     if (n > group.maxSelect) return fail('MODIFIER_INVALID', 'GROUP_MAX', groupId);
   }
+  const extras = chosen.reduce((sum, o) => sum + o.priceDeltaOre, 0);
+  return {
+    ok: true,
+    item,
+    variant,
+    options: chosen,
+    ...unitPrice(menu, item, variant, extras, check.priceAt ?? check.at),
+  };
+}
+
+/**
+ * The price of one item with its options (F42: at `at`, with the best offer running then). Only
+ * the item or size is discounted. Options that take money off can at most make it free.
+ */
+export function unitPrice(
+  menu: Pick<MenuData, 'offers'>,
+  item: Pick<ItemRow, 'id' | 'basePriceOre'>,
+  variant: Pick<VariantRow, 'id' | 'priceOre'> | null,
+  extrasOre: number,
+  at: Date | undefined,
+): Pick<
+  LineSelection,
+  'unitPriceOre' | 'normalUnitPriceOre' | 'offer' | 'offerEndsAt' | 'couponEligible'
+> {
   const base = variant?.priceOre ?? item.basePriceOre;
-  const unitPriceOre = base + chosen.reduce((sum, o) => sum + o.priceDeltaOre, 0);
-  return { ok: true, item, variant, options: chosen, unitPriceOre };
+  const normal = base + extrasOre;
+  const found = at ? offersAt(menu.offers, at).price(item.id, variant?.id ?? null, base) : null;
+  const unitPriceOre = found ? Math.max(0, found.priceOre + extrasOre) : normal;
+  if (!found || unitPriceOre >= normal) {
+    return {
+      unitPriceOre: normal,
+      normalUnitPriceOre: null,
+      offer: null,
+      offerEndsAt: null,
+      couponEligible: true,
+    };
+  }
+  const before = found.beforeOre === null ? null : found.beforeOre + extrasOre;
+  return {
+    unitPriceOre,
+    normalUnitPriceOre: normal,
+    offer: {
+      offerId: found.offer.id,
+      nameDa: found.offer.nameDa,
+      nameEn: found.offer.nameEn,
+      kind: found.offer.kind,
+      percent: found.offer.percent,
+      beforeUnitPriceOre: before !== null && before > unitPriceOre ? before : null,
+    },
+    offerEndsAt: found.endsAt,
+    couponEligible: found.offer.combineWithCoupons,
+  };
+}
+
+/** F42: the offer that explains why a line now costs more than the customer saw, if one does. */
+function endedOffer(menu: MenuData, s: LineSelection, seenOre: number) {
+  if (s.offer || seenOre >= s.unitPriceOre) return undefined;
+  const base = s.variant?.priceOre ?? s.item.basePriceOre;
+  const extras = s.unitPriceOre - base;
+  return menu.offers.offers.find((o) => {
+    const price = discountedOre(o, s.item.id, s.variant?.id ?? null, base);
+    return price !== null && Math.max(0, price + extras) === seenOre;
+  });
 }
 
 // ---------- combos (F28) ----------
@@ -493,6 +574,8 @@ export interface PricedLine {
   lineTotalOre: number;
   /** The line total per VAT rate (one rate for an item; a combo may span several). */
   vatParts: { rateBp: number; grossOre: number }[];
+  /** F42: whether coupons count this line. */
+  couponEligible: boolean;
 }
 
 export interface PricedGroup {
@@ -501,6 +584,8 @@ export interface PricedGroup {
   prefs: PricingPrefs;
   lines: PricedLine[];
   subtotalOre: number;
+  /** F42: the part of the subtotal coupons count (without items on offer, unless allowed). */
+  couponSubtotalOre: number;
   deliveryFeeOre: number;
   totalOre: number;
   minOrderOre: number | null;
@@ -571,7 +656,7 @@ export async function priceCart(
     ...comboItemIds(comboData),
   ]);
   const restaurantRows = await loadRestaurants(db, restaurantIds);
-  const menu = await loadMenuData(db, restaurantIds, [...itemIds]);
+  const menu = await loadMenuData(db, restaurantIds, [...itemIds], at);
   const hours = await hoursFor(db, restaurantIds, at);
   const speed = await getSetting(db, 'discovery.delivery_speed_kmh');
 
@@ -610,15 +695,23 @@ export async function priceCart(
             unitPriceOre: null,
             lineTotalOre: 0,
             vatParts: [],
+            couponEligible: true,
           };
         };
-        const priceNotice = (unitPriceOre: number) => {
+        const priceNotice = (unitPriceOre: number, s?: LineSelection) => {
           if (line.priceSeenOre !== null && line.priceSeenOre !== unitPriceOre) {
+            const ended = s && endedOffer(menu, s, line.priceSeenOre);
             issues.push({
               code: 'PRICE_CHANGED',
               lineId: line.id,
               previousUnitPriceOre: line.priceSeenOre,
               unitPriceOre,
+              ...(ended
+                ? {
+                    reason: 'OFFER_ENDED',
+                    offer: { nameDa: ended.nameDa, nameEn: ended.nameEn },
+                  }
+                : {}),
             });
           }
         };
@@ -644,6 +737,8 @@ export async function priceCart(
             unitPriceOre: c.unitPriceOre,
             lineTotalOre,
             vatParts: comboVatParts(c.components, lineTotalOre),
+            // Combos have their own price; offers on their parts do not touch it.
+            couponEligible: true,
           };
         }
         const s = selectLine(
@@ -655,7 +750,7 @@ export async function priceCart(
           check,
         );
         if (!s.ok) return unavailable(s, { item: s.item, combo: null });
-        priceNotice(s.unitPriceOre);
+        priceNotice(s.unitPriceOre, s);
         const lineTotalOre = s.unitPriceOre * line.qty;
         return {
           line,
@@ -667,9 +762,14 @@ export async function priceCart(
           unitPriceOre: s.unitPriceOre,
           lineTotalOre,
           vatParts: [{ rateBp: s.item.vatRateBp, grossOre: lineTotalOre }],
+          couponEligible: s.couponEligible,
         };
       });
     const subtotalOre = priced.reduce((sum, l) => sum + l.lineTotalOre, 0);
+    const couponSubtotalOre = priced.reduce(
+      (sum, l) => sum + (l.couponEligible ? l.lineTotalOre : 0),
+      0,
+    );
 
     let deliveryFeeOre = 0;
     let minOrderOre: number | null = null;
@@ -748,6 +848,7 @@ export async function priceCart(
       prefs,
       lines: priced,
       subtotalOre,
+      couponSubtotalOre,
       deliveryFeeOre,
       totalOre,
       minOrderOre,

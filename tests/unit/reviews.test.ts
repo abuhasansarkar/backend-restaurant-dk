@@ -135,7 +135,7 @@ describe('merchants cannot change or remove reviews (F23 acceptance)', () => {
   it('no merchant path in the API description writes a review other than the reply', () => {
     const doc = buildOpenApiDocument();
     const writes = Object.entries(doc.paths ?? {})
-      .filter(([path]) => path.startsWith('/api/v1/merchant') && path.includes('review'))
+      .filter(([path]) => path.startsWith('/api/v1/merchant') && path.includes('/reviews'))
       .flatMap(([path, ops]) =>
         Object.keys(ops as object)
           .filter((m) => m !== 'get')

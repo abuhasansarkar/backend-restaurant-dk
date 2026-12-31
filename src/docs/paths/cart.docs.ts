@@ -38,13 +38,30 @@ const IssueSchema = registry.register(
     lineId: z.uuid().optional(),
     reason: z.string().optional().openapi({
       description:
-        'ITEM_UNAVAILABLE: REMOVED, UNAVAILABLE, SOLD_OUT, OUTSIDE_HOURS, NOT_FOR_DELIVERY, NOT_FOR_PICKUP, VARIANT_REMOVED, AGE_RESTRICTED (F37: the platform does not sell 16+/18+ items online). MODIFIER_INVALID: OPTION_REMOVED, OPTION_NOT_ALLOWED, OPTION_UNAVAILABLE, GROUP_MIN, GROUP_MAX.',
+        'ITEM_UNAVAILABLE: REMOVED, UNAVAILABLE, SOLD_OUT, OUTSIDE_HOURS, NOT_FOR_DELIVERY, NOT_FOR_PICKUP, VARIANT_REMOVED, AGE_RESTRICTED (F37: the platform does not sell 16+/18+ items online). MODIFIER_INVALID: OPTION_REMOVED, OPTION_NOT_ALLOWED, OPTION_UNAVAILABLE, GROUP_MIN, GROUP_MAX. PRICE_CHANGED: OFFER_ENDED (F42) when the price seen was an offer’s.',
     }),
     groupId: z.uuid().optional(),
     missingOre: z.number().int().optional(),
     nextOpenAt: z.iso.datetime().nullable().optional(),
     previousUnitPriceOre: z.number().int().optional(),
     unitPriceOre: z.number().int().optional(),
+    offer: z
+      .object({ nameDa: z.string(), nameEn: z.string().nullable() })
+      .optional()
+      .openapi({ description: 'F42: PRICE_CHANGED with reason OFFER_ENDED: the offer that ended' }),
+  }),
+);
+
+export const LineOfferSchema = registry.register(
+  'LineOffer',
+  z.object({
+    nameDa: z.string(),
+    nameEn: z.string().nullable(),
+    beforeUnitPriceOre: z.number().int().nullable().openapi({
+      description:
+        '⚖️ The price that may be struck through (extras included): the lowest of the 30 days before the offer. Null: show no before price and no saving.',
+    }),
+    endsAt: z.iso.datetime().nullable().openapi({ description: 'When the offer price ends' }),
   }),
 );
 
@@ -72,6 +89,9 @@ const LineSchema = z.object({
   minAge: z.number().int().nullable().openapi({ description: 'F37: 16, 18 or null' }),
   unitPriceOre: z.number().int().nullable(),
   lineTotalOre: z.number().int(),
+  offer: LineOfferSchema.nullable().openapi({
+    description: 'F42: the offer behind the price; null = the normal price',
+  }),
 });
 
 const GroupSchema = z.object({

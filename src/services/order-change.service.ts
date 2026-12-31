@@ -17,6 +17,7 @@ import {
   type OrderChangeLine,
   type OrderItem,
   type OrderStatus,
+  type RestaurantOrder,
 } from '../models/orders.js';
 import type { DbOrTx } from '../repositories/users.repository.js';
 import { AppError, Errors } from '../utils/errors.js';
@@ -28,7 +29,7 @@ import { couponDiscountOre } from './coupon.service.js';
 import { orderEventPayload } from './order-read.js';
 import { OrderErrors, type OrderService, type StaffContext } from './order.service.js';
 import { enqueueEvent } from './outbox.service.js';
-import { itemAvailability, loadMenuData, strictestAge } from './pricing.service.js';
+import { itemAvailability, loadMenuData, strictestAge, unitPrice } from './pricing.service.js';
 
 /*
  * F34: the restaurant cannot deliver part of an order. It takes a line off, lowers its quantity,
@@ -98,16 +99,29 @@ export function lineVatParts(
 
 const sum = (lines: { lineTotalOre: number }[]) => lines.reduce((s, l) => s + l.lineTotalOre, 0);
 
+/** F42: the lines the order's coupon counts. */
+const couponLines = (lines: OrderItem[]) => lines.filter((l) => l.couponEligible);
+
 export function createOrderChangeService({ db, orders }: { db: Db; orders: OrderService }) {
   /** The dish that takes a line's place: orderable now, same kind of order, no higher age limit. */
   async function replacementFor(
     tx: DbOrTx,
     line: OrderItem,
     pick: { itemId: string; variantId?: string | null | undefined },
-    order: { restaurantId: string; fulfilment: 'delivery' | 'pickup'; minAge: number | null },
+    order: Pick<
+      RestaurantOrder,
+      'restaurantId' | 'fulfilment' | 'minAge' | 'scheduledFor' | 'createdAt'
+    >,
     now: Date,
   ) {
-    const menu = await loadMenuData(tx, [order.restaurantId], [pick.itemId]);
+    // F42: at the price the customer would have had when they ordered (or for the time they chose).
+    const orderTime = order.scheduledFor ?? order.createdAt;
+    const menu = await loadMenuData(
+      tx,
+      [order.restaurantId],
+      [pick.itemId],
+      orderTime < now ? orderTime : now,
+    );
     const found = itemAvailability(menu, order.restaurantId, pick.itemId, {
       at: now,
       fulfilment: order.fulfilment,
@@ -127,7 +141,7 @@ export function createOrderChangeService({ db, orders }: { db: Db; orders: Order
       .from(menuItemAllergens)
       .where(eq(menuItemAllergens.itemId, item.id))
       .orderBy(asc(menuItemAllergens.allergenCode));
-    return { item, variant, allergens };
+    return { item, variant, allergens, price: unitPrice(menu, item, variant, 0, orderTime) };
   }
 
   return {
@@ -182,7 +196,7 @@ export function createOrderChangeService({ db, orders }: { db: Db; orders: Order
           if (edit.replacement) {
             if (!body.customerAgreed) throw OrderChangeErrors.notAgreed();
             if (line.combo) throw OrderChangeErrors.combo(line.id);
-            const { item, variant, allergens } = await replacementFor(
+            const { item, variant, allergens, price } = await replacementFor(
               tx,
               line,
               edit.replacement,
@@ -190,10 +204,7 @@ export function createOrderChangeService({ db, orders }: { db: Db; orders: Order
               now,
             );
             // Never dearer than what the customer ordered.
-            const unitPriceOre = Math.min(
-              line.unitPriceOre,
-              variant?.priceOre ?? item.basePriceOre,
-            );
+            const unitPriceOre = Math.min(line.unitPriceOre, price.unitPriceOre);
             const next: OrderItem = {
               ...line,
               itemId: item.id,
@@ -207,6 +218,9 @@ export function createOrderChangeService({ db, orders }: { db: Db; orders: Order
               vatRateBp: item.vatRateBp,
               allergens,
               minAge: item.minAge,
+              // Coupons go on counting the line, or not, as they did when it was ordered.
+              normalUnitPriceOre: price.normalUnitPriceOre,
+              offer: price.offer,
             };
             after.set(line.id, next);
             // The dish changed: its options are gone and the kitchen starts it again.
@@ -257,17 +271,22 @@ export function createOrderChangeService({ db, orders }: { db: Db; orders: Order
                 ...(next.combo ? { combo: { ...next.combo, vat } } : {}),
                 allergens: next.allergens,
                 minAge: next.minAge,
+                normalUnitPriceOre: next.normalUnitPriceOre,
+                offer: next.offer,
               })
               .where(eq(orderItems.id, line.id));
           }
         }
 
         // The coupon stays, also below its minimum: the customer did not choose the change.
-        const discount = (food: number) =>
-          order.couponSnapshot ? couponDiscountOre(order.couponSnapshot, food) : 0;
+        const discount = (lines: OrderItem[]) =>
+          order.couponSnapshot
+            ? couponDiscountOre(order.couponSnapshot, sum(couponLines(lines)))
+            : 0;
         const rest = [...after.values()];
         const [foodBefore, foodAfter] = [sum(before), sum(rest)];
-        const amountOre = foodBefore - discount(foodBefore) - (foodAfter - discount(foodAfter));
+        const discountAfter = discount(rest);
+        const amountOre = foodBefore - discount(before) - (foodAfter - discountAfter);
         // Refunds of earlier changes may still be on their way.
         const [pending] = await tx
           .select({ ore: sql<number>`coalesce(sum(${orderChanges.refundOre}), 0)::int` })
@@ -297,12 +316,13 @@ export function createOrderChangeService({ db, orders }: { db: Db; orders: Order
           ? {}
           : {
               itemsSubtotalOre: foodAfter,
-              discountOre: discount(foodAfter),
+              discountOre: discountAfter,
               totalOre: order.totalOre - amountOre,
               vatBreakdown: orderVat(
                 rest.flatMap(lineVatParts),
                 order.deliveryFeeOre,
-                discount(foodAfter),
+                discountAfter,
+                couponLines(rest).flatMap(lineVatParts),
               ),
             };
         const [updated] = await tx

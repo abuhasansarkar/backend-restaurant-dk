@@ -287,6 +287,7 @@ export async function buildExport(db: DbOrTx, userId: string, now = new Date()) 
             qty: item.qty,
             unitPriceOre: item.unitPriceOre,
             lineTotalOre: item.lineTotalOre,
+            ...(item.offer ? { offer: item.offer.nameDa } : {}),
             note: item.note,
             forName: item.forName,
           })),

@@ -267,9 +267,15 @@ export function createMenuController({
   const publicGet: RequestHandler = async (req, res) => {
     const { slug } = req.valid.params as { slug: string };
     const filters = (req.valid.query ?? {}) as PublicMenuQuery;
-    const result = await publicMenu.getBySlug(slug, new Date(), filters);
+    const now = new Date();
+    const result = await publicMenu.getBySlug(slug, now, filters);
     if (!result) throw Errors.notFound('Restaurant');
-    res.set('Cache-Control', `public, max-age=${PUBLIC_MENU_MAX_AGE_S}`);
+    const next = result.nextPriceChangeAt;
+    // F42: no cache may keep an offer price past the moment it changes.
+    const maxAge = next
+      ? Math.min(PUBLIC_MENU_MAX_AGE_S, Math.floor((next.getTime() - now.getTime()) / 1000))
+      : PUBLIC_MENU_MAX_AGE_S;
+    res.set('Cache-Control', `public, max-age=${maxAge}`);
     // Without filters the response is exactly what it was before F26.
     const notice = filters.dietary?.length || filters.excludeAllergens?.length;
     // F28: `combos` only when the restaurant has some to show, so menus without combos are exactly
@@ -279,6 +285,8 @@ export function createMenuController({
       categories: result.categories,
       ...(result.combos.length ? { combos: result.combos } : {}),
       ...(result.popular.length ? { popular: result.popular } : {}),
+      // F42: only while an offer is running or coming.
+      ...(next ? { nextPriceChangeAt: next.toISOString() } : {}),
     };
     res.json(notice ? { ...body, notice: ALLERGEN_FILTER_NOTICE } : body);
   };

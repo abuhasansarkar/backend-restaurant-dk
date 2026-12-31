@@ -1,5 +1,5 @@
 import type { OrderComboSnapshot } from '../config/combos.js';
-import { comboLineView } from './cart.view.js';
+import { comboLineView, lineOfferView } from './cart.view.js';
 import type {
   CheckoutDetail,
   CheckoutIssue,
@@ -52,6 +52,7 @@ const quotedGroupView = (g: QuotedGroup, online: ReadonlySet<string>) => {
       minAge: lineMinAge(l),
       unitPriceOre: l.unitPriceOre,
       lineTotalOre: l.lineTotalOre,
+      offer: lineOfferView(l.selection),
     })),
     itemsSubtotalOre: p?.subtotalOre ?? 0,
     deliveryFeeOre: p?.deliveryFeeOre ?? 0,
@@ -60,7 +61,14 @@ const quotedGroupView = (g: QuotedGroup, online: ReadonlySet<string>) => {
     totalOre: g.totalOre,
     vatBreakdown: g.vat,
     /** F27: the code that applies, or why it does not (the group is then not orderable). */
-    coupon: g.coupon ? { code: g.coupon.coupon.code, discountOre: g.coupon.discountOre } : null,
+    coupon: g.coupon
+      ? {
+          code: g.coupon.coupon.code,
+          discountOre: g.coupon.discountOre,
+          /** F42: items on offer in this group did not count for the coupon. */
+          offersExcluded: !!p && p.couponSubtotalOre < p.subtotalOre,
+        }
+      : null,
     couponError: g.couponError
       ? {
           code: g.couponError.code,
@@ -178,6 +186,14 @@ export const orderView = ({ order, slug, payment, items, changes }: DetailOrder)
     qty: item.qty,
     unitPriceOre: item.unitPriceOre,
     lineTotalOre: item.lineTotalOre,
+    /** F42: the offer it was bought on, as it was then. */
+    offer: item.offer
+      ? {
+          nameDa: item.offer.nameDa,
+          nameEn: item.offer.nameEn,
+          beforeUnitPriceOre: item.offer.beforeUnitPriceOre,
+        }
+      : null,
     vatRateBp: item.vatRateBp,
     note: item.note,
     /** F39: who in the group order it is for. */

@@ -156,17 +156,26 @@ export function groupVat(
   discountOre = 0,
 ): VatLine[] {
   // F28: a combo line contributes one part per VAT rate of its components.
-  const food = g.lines.filter((l) => l.available).flatMap((l) => l.vatParts);
-  return orderVat(food, g.deliveryFeeOre, discountOre);
+  const lines = g.lines.filter((l) => l.available);
+  return orderVat(
+    lines.flatMap((l) => l.vatParts),
+    g.deliveryFeeOre,
+    discountOre,
+    lines.filter((l) => l.couponEligible).flatMap((l) => l.vatParts),
+  );
 }
 
-/** The VAT of an order from its food parts, delivery fee and discount. */
+/**
+ * The VAT of an order from its food parts, delivery fee and discount. `discounted` are the food
+ * parts the discount was given on (F42: a coupon may not count items on offer).
+ */
 export function orderVat(
   food: { grossOre: number; rateBp: number }[],
   deliveryFeeOre: number,
   discountOre: number,
+  discounted = food,
 ): VatLine[] {
-  const shares = [...allocateDiscount(discountOre, food)].map(([rateBp, share]) => ({
+  const shares = [...allocateDiscount(discountOre, discounted)].map(([rateBp, share]) => ({
     grossOre: -share,
     rateBp,
   }));
@@ -366,7 +375,8 @@ export function createCheckoutService({
           restaurantId: g.restaurantId,
           code: g.couponCode,
           fulfilment: g.fulfilment,
-          foodSubtotalOre: priced.subtotalOre,
+          foodSubtotalOre: priced.couponSubtotalOre,
+          offersOre: priced.subtotalOre - priced.couponSubtotalOre,
           now,
           customer,
           lock,
@@ -780,6 +790,9 @@ export function createCheckoutService({
                       note: l.line.note,
                       forName: forName(l),
                       minAge: lineMinAge(l),
+                      normalUnitPriceOre: null,
+                      offer: null,
+                      couponEligible: l.couponEligible,
                       allergens: allergensOf(c.components.map((p) => p.item.id)),
                       sort,
                     };
@@ -806,6 +819,10 @@ export function createCheckoutService({
                     note: l.line.note,
                     forName: forName(l),
                     minAge: lineMinAge(l),
+                    // F42: what it cost without the offer, and which offer it was.
+                    normalUnitPriceOre: s.normalUnitPriceOre,
+                    offer: s.offer,
+                    couponEligible: l.couponEligible,
                     allergens: allergensOf([s.item.id]),
                     sort,
                   };

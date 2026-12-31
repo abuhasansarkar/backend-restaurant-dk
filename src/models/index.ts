@@ -26,3 +26,4 @@ export * from './combos.js';
 export * from './mobile.js';
 export * from './messages.js';
 export * from './loyalty.js';
+export * from './offers.js';

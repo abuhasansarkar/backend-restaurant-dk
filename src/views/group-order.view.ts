@@ -1,5 +1,5 @@
 import type { SharedGroup } from '../services/group-order.service.js';
-import { comboLineView } from './cart.view.js';
+import { comboLineView, lineOfferView } from './cart.view.js';
 
 /** F39: what everyone with the link sees. Never the host's address, phone, fees or notes. */
 export const sharedGroupView = (s: SharedGroup) => {
@@ -29,6 +29,7 @@ export const sharedGroupView = (s: SharedGroup) => {
       available: l.available,
       unitPriceOre: l.unitPriceOre,
       lineTotalOre: l.lineTotalOre,
+      offer: lineOfferView(l.selection),
     })),
     subtotalOre: s.priced?.subtotalOre ?? 0,
   };

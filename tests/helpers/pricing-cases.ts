@@ -1,3 +1,4 @@
+import { NO_OFFERS } from '../../src/services/offer-price.js';
 import type { MenuData } from '../../src/services/pricing.service.js';
 
 /*
@@ -170,6 +171,7 @@ export const PRICING_MENU = {
       }),
     ].map((o) => [o.id, o]),
   ),
+  offers: NO_OFFERS,
 } as unknown as MenuData;
 
 export interface PricingCase {
