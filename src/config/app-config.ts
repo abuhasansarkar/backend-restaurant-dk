@@ -41,6 +41,23 @@ export function authConfigFromEnv(env: Env): AuthConfig {
   };
 }
 
+/**
+ * With the API on its own subdomain, cookies must belong to the parent domain: the website has to
+ * read the CSRF cookie. Without it, browsing works but every change after signing in or filling a
+ * cart is refused (CSRF_INVALID). Returns what is wrong, or null.
+ */
+export function cookieDomainProblem(
+  env: Pick<Env, 'APP_PUBLIC_URL' | 'API_PUBLIC_URL' | 'COOKIE_DOMAIN'>,
+): string | null {
+  const app = new URL(env.APP_PUBLIC_URL).hostname;
+  const api = new URL(env.API_PUBLIC_URL).hostname;
+  if (app === api && !env.COOKIE_DOMAIN) return null;
+  const domain = env.COOKIE_DOMAIN?.replace(/^\./, '').toLowerCase();
+  const covers = (host: string) => !!domain && (host === domain || host.endsWith(`.${domain}`));
+  if (covers(app) && covers(api)) return null;
+  return `COOKIE_DOMAIN must be a parent domain of both ${app} and ${api}`;
+}
+
 export function appConfigFromEnv(env: Env): AppConfig {
   return {
     nodeEnv: env.NODE_ENV,

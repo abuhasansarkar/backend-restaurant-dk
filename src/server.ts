@@ -2,7 +2,7 @@ import 'dotenv/config';
 import './instrument.js';
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
-import { appConfigFromEnv } from './config/app-config.js';
+import { appConfigFromEnv, cookieDomainProblem } from './config/app-config.js';
 import { createDb, createPool } from './config/db.js';
 import { loadEnv } from './config/env.js';
 import { logger } from './config/logger.js';
@@ -20,6 +20,7 @@ import {
   createPaymentProviders,
 } from './config/providers.js';
 import { createApiRedis } from './config/redis.js';
+import { warnIfNotMigrated } from './db/migrate.js';
 import { attachRealtime } from './realtime/socket.js';
 import { createAccessService } from './services/access.service.js';
 import { createTokenService } from './services/token.service.js';
@@ -63,6 +64,9 @@ const io = attachRealtime(server, {
 
 server.listen({ port: env.PORT, host: env.HOST }, () => {
   logger.info({ port: env.PORT, env: env.NODE_ENV }, 'API listening');
+  const cookieProblem = cookieDomainProblem(env);
+  if (cookieProblem) logger.error(`Sign-in will fail on the website: ${cookieProblem}`);
+  void warnIfNotMigrated(pool, logger);
 });
 
 onShutdown(async () => {

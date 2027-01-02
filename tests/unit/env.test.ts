@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { authConfigFromEnv } from '../../src/config/app-config.js';
+import { authConfigFromEnv, cookieDomainProblem } from '../../src/config/app-config.js';
 import { InvalidEnvironmentError, loadEnv } from '../../src/config/env.js';
 
 const valid = {
@@ -59,6 +59,28 @@ describe('loadEnv', () => {
     );
     expect(authConfigFromEnv({ ...dev, NODE_ENV: 'production' }).skipPhoneOtp).toBe(false);
   });
+});
+
+describe('cookieDomainProblem', () => {
+  const urls = (api: string, domain?: string) => ({
+    APP_PUBLIC_URL: 'https://shop.example.dk',
+    API_PUBLIC_URL: api,
+    COOKIE_DOMAIN: domain,
+  });
+
+  it('accepts one shared address, or a parent domain of both', () => {
+    expect(cookieDomainProblem(loadEnv(valid))).toBeNull();
+    expect(cookieDomainProblem(urls('https://shop.example.dk'))).toBeNull();
+    expect(cookieDomainProblem(urls('https://api.example.dk', '.example.dk'))).toBeNull();
+    expect(cookieDomainProblem(urls('https://api.example.dk', 'example.dk'))).toBeNull();
+  });
+
+  it.each([undefined, '.api.example.dk', '.other.dk', 'ample.dk'])(
+    'reports an API on its own subdomain with COOKIE_DOMAIN %s',
+    (domain) => {
+      expect(cookieDomainProblem(urls('https://api.example.dk', domain))).toMatch(/COOKIE_DOMAIN/);
+    },
+  );
 });
 
 describe('production configuration', () => {

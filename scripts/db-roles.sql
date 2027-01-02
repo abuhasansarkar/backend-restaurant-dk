@@ -89,6 +89,9 @@ BEGIN
              WHERE n.nspname = 'drizzle' AND c.relkind = 'r' LOOP
       EXECUTE format('ALTER TABLE drizzle.%I OWNER TO rdk_migrator', t.relname);
     END LOOP;
+    -- /health/ready compares the journal with the release.
+    GRANT USAGE ON SCHEMA drizzle TO rdk_app;
+    GRANT SELECT ON ALL TABLES IN SCHEMA drizzle TO rdk_app;
   END IF;
 END $$;
 

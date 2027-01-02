@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createDb, createPool } from '../../src/config/db.js';
+import { runMigrations } from '../../src/db/migrate.js';
 import { relayOutboxBatch } from '../../src/jobs/outbox-relay.job.js';
 import { outbox, type OutboxRow } from '../../src/models/platform.js';
 import { enqueueEvent } from '../../src/services/outbox.service.js';
@@ -52,7 +54,38 @@ describe('health endpoints', () => {
   it('GET /health/ready → 200 when database and Redis are up', async () => {
     const res = await request(infra.makeApp()).get('/health/ready');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'ok', checks: { database: 'up', redis: 'up' } });
+    expect(res.body).toEqual({
+      status: 'ok',
+      checks: { database: 'up', migrations: 'up', redis: 'up' },
+    });
+  });
+
+  it('GET /health/ready → 503 when the database has no tables or misses a migration', async () => {
+    const ready = async (pool: TestInfra['deps']['pool']) =>
+      request(infra.makeApp({}, { pool })).get('/health/ready');
+    const notMigrated = {
+      status: 'degraded',
+      checks: { database: 'up', migrations: 'down', redis: 'up' },
+    };
+
+    await infra.deps.pool.query('create database empty_db');
+    const url = new URL(infra.pgContainer.getConnectionUri());
+    url.pathname = '/empty_db';
+    const empty = createPool(url.href, 2);
+    try {
+      const res = await ready(empty);
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual(notMigrated);
+
+      await runMigrations(createDb(empty));
+      expect((await ready(empty)).status).toBe(200);
+      await empty.query(
+        'delete from drizzle.__drizzle_migrations where created_at = (select max(created_at) from drizzle.__drizzle_migrations)',
+      );
+      expect((await ready(empty)).body).toEqual(notMigrated);
+    } finally {
+      await empty.end();
+    }
   });
 
   it('sets security headers and no x-powered-by', async () => {

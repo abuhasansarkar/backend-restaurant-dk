@@ -39,6 +39,8 @@ npm run start                             # API
 npm run start:worker                      # worker, always next to the API
 ```
 
+`dist/` is not in Git, so build on the server, also after every update: `git pull`, `npm ci --include=dev`, `npm run build`, `npm run db:migrate:prod`, then restart both processes. `/health/ready` answers 503 with `"migrations": "down"` when the database is empty or behind.
+
 Copy `.env.production.example` for the settings. With Docker it is one image and three commands: `node dist/server.js`, `node dist/worker.js` and `node dist/db/migrate.cli.js`.
 
 ## Work on it locally

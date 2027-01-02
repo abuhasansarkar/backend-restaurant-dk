@@ -3,7 +3,7 @@ import pg from 'pg';
 import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, createPool } from '../../src/config/db.js';
-import { runMigrations } from '../../src/db/migrate.js';
+import { isMigrated, runMigrations } from '../../src/db/migrate.js';
 import { maintainAuditPartitions } from '../../src/services/audit.service.js';
 import { startTestInfra, type TestInfra } from '../helpers/test-app.js';
 
@@ -67,6 +67,21 @@ describe('database roles', () => {
     const pool = createPool(urlFor('rdk_migrator', 'mig-test-pw'));
     pools.push(pool);
     await expect(runMigrations(createDb(pool))).resolves.toBeUndefined();
+  });
+
+  it('rdk_app can tell whether the migrations have run, also without the right to the journal', async () => {
+    const pool = createPool(urlFor('rdk_app', 'app-test-pw'), 2);
+    pools.push(pool);
+    await expect(isMigrated(pool)).resolves.toBe(true);
+    await expect(pool.query('delete from drizzle.__drizzle_migrations')).rejects.toMatchObject({
+      code: '42501',
+    });
+    await infra.deps.pool.query('revoke usage on schema drizzle from rdk_app');
+    try {
+      await expect(isMigrated(pool)).resolves.toBe(true);
+    } finally {
+      await infra.deps.pool.query('grant usage on schema drizzle to rdk_app');
+    }
   });
 
   it('rdk_app appends to and reads the audit log; update, delete and truncate are refused', async () => {

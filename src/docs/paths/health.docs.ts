@@ -12,6 +12,7 @@ export const ReadyResponseSchema = registry.register(
     status: z.enum(['ok', 'degraded']),
     checks: z.object({
       database: z.enum(['up', 'down']),
+      migrations: z.enum(['up', 'down']),
       redis: z.enum(['up', 'down']),
     }),
   }),
@@ -31,7 +32,7 @@ registry.registerPath({
   method: 'get',
   path: '/health/ready',
   tags: ['Health'],
-  summary: 'Dependencies (database, Redis) are reachable',
+  summary: 'Database (migrated) and Redis are ready',
   responses: {
     200: { description: 'Ready', content: { 'application/json': { schema: ReadyResponseSchema } } },
     503: {

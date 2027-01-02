@@ -22,6 +22,7 @@ import {
 } from './config/providers.js';
 import { CHANNEL_PRIORITY } from './config/notifications.js';
 import { createRedis } from './config/redis.js';
+import { warnIfNotMigrated } from './db/migrate.js';
 import { handleDomainEvent } from './jobs/domain-events.js';
 import { relayOutboxBatch, type PublishFn } from './jobs/outbox-relay.job.js';
 import { outboxAlerts, outboxMetrics } from './services/outbox.service.js';
@@ -75,6 +76,7 @@ const env = loadEnv();
 const authConfig = authConfigFromEnv(env);
 const pool = createPool(env.DATABASE_URL, 5);
 const db = createDb(pool);
+void warnIfNotMigrated(pool, logger);
 const queueConnection = createRedis(env.REDIS_URL, 'restaurant-dk-worker-queue');
 const workerConnection = createRedis(env.REDIS_URL, 'restaurant-dk-worker');
 const mailer = createMailer(env);

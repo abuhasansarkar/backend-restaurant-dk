@@ -21,7 +21,13 @@ unnecessary/
 *.dump
 *.bak
 
+# Temporary files and archives
+tmp/
+*.tmp
+*.zip
+
 # Editor and system files
+.claude/
 .vscode/
 .idea/
 .DS_Store
